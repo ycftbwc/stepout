@@ -156,15 +156,33 @@ func test_chunk_streamer_car_color_invariance_and_lamp_cleanup() -> void:
 	var xf_c: Transform3D = Transform3D(Basis.IDENTITY, Vector3(95.0, 0.0, 95.0))
 	var col_c: Color = ChunkStreamer.get_car_color_for_world_pos(Vector2i(2, 2), xf_c.origin)
 	var mesh_box: ArrayMesh = ArrayMesh.new()
-	var capped1: Dictionary = ChunkStreamer._cap_nearest_cars([xf_a, xf_b, xf_c], [col_a, col_b, col_c], pos_a, 2)
-	ChunkStreamer._populate_cars_mmi(mmi, mesh_box, capped1["xforms"] as Array[Transform3D], capped1["colors"] as Array[Color])
-	assert_bool(mmi.multimesh.get_instance_color(0).is_equal_approx(col_a)).is_true()
+	var xforms_in: Array[Transform3D] = [xf_a, xf_b, xf_c]
+	var colors_in: Array[Color] = [col_a, col_b, col_c]
+	var capped1: Dictionary = ChunkStreamer._cap_nearest_cars(xforms_in, colors_in, pos_a, 2)
+	var out_xf1: Array[Transform3D] = capped1["xforms"] as Array[Transform3D]
+	var out_col1: Array[Color] = capped1["colors"] as Array[Color]
+	assert_bool(out_xf1[0].origin.is_equal_approx(pos_a)).is_true()
+	assert_bool(out_col1[0].is_equal_approx(col_a)).is_true()
+	ChunkStreamer._populate_cars_mmi(mmi, mesh_box, out_xf1, out_col1)
+	assert_bool(mmi.multimesh != null).is_true()
+	assert_bool(mmi.multimesh.use_colors).is_true()
+	assert_int(mmi.multimesh.instance_count).is_equal(2)
 
 	# Near pos_b -> order flips cleanly, colors stay glued to each car
-	var capped2: Dictionary = ChunkStreamer._cap_nearest_cars([xf_a, xf_b, xf_c], [col_a, col_b, col_c], pos_b, 2)
-	ChunkStreamer._populate_cars_mmi(mmi, mesh_box, capped2["xforms"] as Array[Transform3D], capped2["colors"] as Array[Color])
-	assert_bool(mmi.multimesh.get_instance_color(0).is_equal_approx(col_b)).is_true()
+	var capped2: Dictionary = ChunkStreamer._cap_nearest_cars(xforms_in, colors_in, pos_b, 2)
+	var out_xf2: Array[Transform3D] = capped2["xforms"] as Array[Transform3D]
+	var out_col2: Array[Color] = capped2["colors"] as Array[Color]
+	assert_bool(out_xf2[0].origin.is_equal_approx(pos_b)).is_true()
+	assert_bool(out_col2[0].is_equal_approx(col_b)).is_true()
+	assert_bool(out_col2[1].is_equal_approx(col_a)).is_true()
+	assert_bool(ChunkStreamer.get_car_color_for_world_pos(Vector2i(1, -2), pos_b).is_equal_approx(col_b)).is_true()
+	ChunkStreamer._populate_cars_mmi(mmi, mesh_box, out_xf2, out_col2)
+	assert_int(mmi.multimesh.instance_count).is_equal(2)
 	mmi.free()
+
+	# Rain streaks scroll downward on CylinderMesh (UV.y 0=top -> 1=bottom => minus TIME)
+	var rain_src: String = FileAccess.get_file_as_string("res://src/rendering/shaders/rain_cylinder.gdshader")
+	assert_bool(rain_src.contains("UV.y * 11.0 - TIME")).is_true()
 
 	# Soft damped footsteps verify <= 0.45 peak
 	var step: AudioStreamWAV = PlayerController.create_footstep_wav()

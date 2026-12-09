@@ -14,6 +14,7 @@ varying float v_wear;
 varying float v_bldg_seed;
 varying float v_open_ratio;
 varying float v_col_idx;
+varying float v_face_door;
 
 float hash31(vec3 p) {
 	vec3 q = fract(p * 0.1031);
@@ -29,20 +30,27 @@ void vertex() {
 	v_col_idx = floor(UV2.x);
 	v_bldg_seed = fract(UV2.x);
 	v_open_ratio = UV2.y;
+	vec3 face_key = vec3(floor(NORMAL.xz * 4.0 + 0.5) + vec2(3.0), v_bldg_seed * 29.0);
+	float face_thresh = mix(0.58, 0.35, step(0.7, v_open_ratio));
+	v_face_door = step(face_thresh, hash31(face_key));
 }
 
 void fragment() {
 	float is_roof = step(2.5, v_col_idx);
 	float is_ground = 1.0 - step(1.0, UV.y);
+	float bay_idx = floor(UV.x);
+	float is_door_bay = step(0.5, is_ground) * step(0.5, v_face_door) * (1.0 - step(0.25, abs(mod(bay_idx, 8.0) - 1.0)));
 
 	float col_u0 = clamp(v_col_idx, 0.0, 3.0) * 0.25;
 	float row_v0 = 0.0;
 	float v_frac = fract(UV.y);
 	if (is_roof < 0.5) {
-		// Ground floor (y=base_y -> top=3m): flip fract(UV.y) so door thresholds touch the sidewalk!
+		// Flip fract(UV.y) so door thresholds touch sidewalk & upper windows align bottom-up.
 		v_frac = 1.0 - fract(UV.y);
-		if (is_ground > 0.5) {
+		if (is_door_bay > 0.5) {
 			row_v0 = 0.75;
+		} else if (is_ground > 0.5) {
+			row_v0 = 0.50;
 		} else {
 			row_v0 = mod(floor(UV.y), 3.0) * 0.25;
 		}
@@ -64,7 +72,9 @@ void fragment() {
 
 	float height_ao = mix(0.84, 1.0, COLOR.a);
 	float eave_ao = 1.0 - smoothstep(0.93, 1.0, COLOR.a) * 0.18 * (1.0 - is_roof);
+	float base_plinth = is_ground * (1.0 - is_door_bay) * (1.0 - is_roof) * (1.0 - win_mask) * (1.0 - smoothstep(0.08, 0.18, UV.y));
 	vec3 base_albedo = tex.rgb * mix(vec3(1.0), COLOR.rgb, 0.55) * mix(1.0, 0.92, v_wear) * height_ao * eave_ao;
+	base_albedo = mix(base_albedo, vec3(0.30, 0.29, 0.28), base_plinth * 0.65);
 	vec3 sky_tinted = mix(base_albedo, base_albedo * vec3(0.88, 0.95, 1.05), win_mask * 0.28);
 
 	ALBEDO = min(vec3(0.92), sky_tinted);

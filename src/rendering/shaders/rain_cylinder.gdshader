@@ -10,14 +10,15 @@ float hash21(vec2 p) {
 }
 
 void fragment() {
-	vec2 uv = vec2(UV.x * 165.0 + UV.y * 2.5, UV.y * 11.0 + TIME * 5.2);
+	// CylinderMesh UV.y runs 0.0 (top +Y) -> 1.0 (bottom -Y); subtract TIME so streaks fall downward.
+	vec2 uv = vec2(UV.x * 165.0 + UV.y * 1.8, UV.y * 11.0 - TIME * 5.2);
 	vec2 cell = floor(uv);
 	vec2 f = fract(uv);
 
 	float rnd = hash21(vec2(cell.x, floor(cell.y * 0.35)));
 	float rnd_off = (hash21(cell.xx) - 0.5) * 0.35;
-	float streak_x = smoothstep(0.085, 0.0, abs(f.x - (0.5 + rnd_off)));
-	float streak_y = smoothstep(0.0, 0.25, f.y) * smoothstep(1.0, 0.30, f.y);
+	float streak_x = 1.0 - smoothstep(0.0, 0.085, abs(f.x - (0.5 + rnd_off)));
+	float streak_y = smoothstep(0.0, 0.72, f.y) * (1.0 - smoothstep(0.80, 1.0, f.y));
 	float streak = streak_x * streak_y * step(0.62, rnd);
 
 	float rim_fade = sin(clamp(UV.y, 0.0, 1.0) * PI);
