@@ -11,7 +11,6 @@ env:
   GODOT_TEMPLATES_DIR: "4.7.2.stable"
   GDUNIT4_VERSION: "v6.2.3"
   APPIMAGETOOL_VERSION: "1.9.1"
-  TOOLCHAIN_DIR: "${{ runner.temp }}/stepout-toolchain"
 
 jobs:
   build-and-test:
@@ -41,7 +40,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            ${{ env.TOOLCHAIN_DIR }}
+            ${{ runner.temp }}/stepout-toolchain
             ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}
           key: stepout-toolchain-godot-${{ env.GODOT_VERSION }}-gdunit-${{ env.GDUNIT4_VERSION }}-ait-${{ env.APPIMAGETOOL_VERSION }}-v1
 
@@ -49,15 +48,15 @@ jobs:
         if: steps.cache-toolchain.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          mkdir -p "${{ env.TOOLCHAIN_DIR }}"
+          mkdir -p "${{ runner.temp }}/stepout-toolchain"
           mkdir -p "${HOME}/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}"
 
           # Godot 4.7.2-stable Linux editor
           curl -fsSL -o /tmp/godot.zip \
             "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip"
           unzip -q /tmp/godot.zip -d /tmp/godot_extract
-          mv /tmp/godot_extract/Godot_v4.7.2-stable_linux.x86_64 "${{ env.TOOLCHAIN_DIR }}/godot"
-          chmod +x "${{ env.TOOLCHAIN_DIR }}/godot"
+          mv /tmp/godot_extract/Godot_v4.7.2-stable_linux.x86_64 "${{ runner.temp }}/stepout-toolchain/godot"
+          chmod +x "${{ runner.temp }}/stepout-toolchain/godot"
           rm -rf /tmp/godot.zip /tmp/godot_extract
 
           # Godot 4.7.2-stable export templates
@@ -73,8 +72,8 @@ jobs:
             "https://github.com/godot-gdunit-labs/gdUnit4/archive/refs/tags/v6.2.3.tar.gz"
           mkdir -p /tmp/gdunit4_extract
           tar -xzf /tmp/gdunit4.tar.gz -C /tmp/gdunit4_extract --strip-components=1
-          rm -rf "${{ env.TOOLCHAIN_DIR }}/gdUnit4"
-          mv /tmp/gdunit4_extract/addons/gdUnit4 "${{ env.TOOLCHAIN_DIR }}/gdUnit4"
+          rm -rf "${{ runner.temp }}/stepout-toolchain/gdUnit4"
+          mv /tmp/gdunit4_extract/addons/gdUnit4 "${{ runner.temp }}/stepout-toolchain/gdUnit4"
           rm -rf /tmp/gdunit4.tar.gz /tmp/gdunit4_extract
 
           # appimagetool 1.9.1 (extracted because runners lack /dev/fuse)
@@ -82,16 +81,16 @@ jobs:
             "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
           chmod +x /tmp/appimagetool-x86_64.AppImage
           (cd /tmp && ./appimagetool-x86_64.AppImage --appimage-extract >/dev/null)
-          rm -rf "${{ env.TOOLCHAIN_DIR }}/appimagetool"
-          mv /tmp/squashfs-root "${{ env.TOOLCHAIN_DIR }}/appimagetool"
+          rm -rf "${{ runner.temp }}/stepout-toolchain/appimagetool"
+          mv /tmp/squashfs-root "${{ runner.temp }}/stepout-toolchain/appimagetool"
           rm -f /tmp/appimagetool-x86_64.AppImage
 
       - name: Install gdUnit4 into workspace and expose toolchain on PATH
         run: |
           mkdir -p addons
           rm -rf addons/gdUnit4
-          cp -r "${{ env.TOOLCHAIN_DIR }}/gdUnit4" addons/gdUnit4
-          echo "${{ env.TOOLCHAIN_DIR }}" >> "$GITHUB_PATH"
+          cp -r "${{ runner.temp }}/stepout-toolchain/gdUnit4" addons/gdUnit4
+          echo "${{ runner.temp }}/stepout-toolchain" >> "$GITHUB_PATH"
 
       - name: Import Godot project resources
         run: godot --headless --path . --import --quit
@@ -203,7 +202,7 @@ jobs:
           fi
 
           desktop-file-validate build/AppDir/stepout.desktop
-          ARCH=x86_64 "${{ env.TOOLCHAIN_DIR }}/appimagetool/AppRun" --no-appstream \
+          ARCH=x86_64 "${{ runner.temp }}/stepout-toolchain/appimagetool/AppRun" --no-appstream \
             build/AppDir build/StepOut-x86_64.AppImage
           chmod +x build/StepOut-x86_64.AppImage
 

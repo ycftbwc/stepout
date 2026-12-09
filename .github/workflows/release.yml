@@ -13,7 +13,6 @@ env:
   GODOT_VERSION: "4.7.2-stable"
   GODOT_TEMPLATES_DIR: "4.7.2.stable"
   APPIMAGETOOL_VERSION: "1.9.1"
-  TOOLCHAIN_DIR: "${{ runner.temp }}/stepout-release-toolchain"
 
 jobs:
   release-linux:
@@ -32,7 +31,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            ${{ env.TOOLCHAIN_DIR }}
+            ${{ runner.temp }}/stepout-release-toolchain
             ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}
           key: stepout-release-godot-${{ env.GODOT_VERSION }}-ait-${{ env.APPIMAGETOOL_VERSION }}-v1
 
@@ -40,14 +39,14 @@ jobs:
         if: steps.cache-release-tools.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          mkdir -p "${{ env.TOOLCHAIN_DIR }}"
+          mkdir -p "${{ runner.temp }}/stepout-release-toolchain"
           mkdir -p "${HOME}/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}"
 
           curl -fsSL -o /tmp/godot.zip \
             "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip"
           unzip -q /tmp/godot.zip -d /tmp/godot_extract
-          mv /tmp/godot_extract/Godot_v4.7.2-stable_linux.x86_64 "${{ env.TOOLCHAIN_DIR }}/godot"
-          chmod +x "${{ env.TOOLCHAIN_DIR }}/godot"
+          mv /tmp/godot_extract/Godot_v4.7.2-stable_linux.x86_64 "${{ runner.temp }}/stepout-release-toolchain/godot"
+          chmod +x "${{ runner.temp }}/stepout-release-toolchain/godot"
           rm -rf /tmp/godot.zip /tmp/godot_extract
 
           curl -fsSL -o /tmp/templates.tpz \
@@ -61,15 +60,15 @@ jobs:
             "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
           chmod +x /tmp/appimagetool-x86_64.AppImage
           (cd /tmp && ./appimagetool-x86_64.AppImage --appimage-extract >/dev/null)
-          rm -rf "${{ env.TOOLCHAIN_DIR }}/appimagetool"
-          mv /tmp/squashfs-root "${{ env.TOOLCHAIN_DIR }}/appimagetool"
+          rm -rf "${{ runner.temp }}/stepout-release-toolchain/appimagetool"
+          mv /tmp/squashfs-root "${{ runner.temp }}/stepout-release-toolchain/appimagetool"
           rm -f /tmp/appimagetool-x86_64.AppImage
 
       - name: Import and export Linux release
         run: |
-          "${{ env.TOOLCHAIN_DIR }}/godot" --headless --path . --import --quit
+          "${{ runner.temp }}/stepout-release-toolchain/godot" --headless --path . --import --quit
           mkdir -p build/tarball/stepout
-          "${{ env.TOOLCHAIN_DIR }}/godot" --headless --path . --export-release "Linux" build/tarball/stepout/stepout.x86_64
+          "${{ runner.temp }}/stepout-release-toolchain/godot" --headless --path . --export-release "Linux" build/tarball/stepout/stepout.x86_64
 
       - name: Build .tar.xz, .AppImage, and SHA256SUMS.txt
         run: |
@@ -94,7 +93,7 @@ jobs:
           fi
 
           desktop-file-validate build/AppDir/stepout.desktop
-          ARCH=x86_64 "${{ env.TOOLCHAIN_DIR }}/appimagetool/AppRun" --no-appstream \
+          ARCH=x86_64 "${{ runner.temp }}/stepout-release-toolchain/appimagetool/AppRun" --no-appstream \
             build/AppDir dist/StepOut-x86_64.AppImage
           chmod +x dist/StepOut-x86_64.AppImage
 

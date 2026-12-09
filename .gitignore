@@ -3,5 +3,7 @@ addons/gdUnit4/
 build/
 ci_artifacts/
 reports/
+__pycache__/
+*.pyc
 *.tmp
 *.tmp.*
