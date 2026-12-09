@@ -2,14 +2,26 @@
 
 > *Tracking file for pause/resume safety across power interruptions or user pauses.*
 
-- **Current Phase:** Phase 1 / Tier 1A COMPLETE — Ready for Phase 2 / Tier 1B (`vehicle_driving`, `props_interaction`)
-- **Active Gate:** Awaiting user confirmation of real N5000 `F3` perf on `StepOut-x86_64.AppImage` or go-ahead for Phase 2 / Tier 1B
-- **Last Green CI Run:** `359364f` — CI Run [`48328994045`](https://github.com/ycftbwc/stepout/actions/runs/48328994045) (`33/33` `gdUnit4` tests, `0` orphans, 5 Phase 1 PNGs + `AppImage` smoke green) & Assets Run [`48325191386`](https://github.com/ycftbwc/stepout/actions/runs/48325191386)
+- **Current Phase:** Phase 1 / Tier 1A POLISHED & VERIFIED — Ready for Phase 2 / Tier 1B (`vehicle_driving`, `props_interaction`)
+- **Active Gate:** Awaiting user confirmation of real N5000 `F3` perf or go-ahead for Phase 2 / Tier 1B
+- **Last Green CI Run:** `f483492` — CI Run [`48349823656`](https://github.com/ycftbwc/stepout/actions/runs/48349823656) (`34/34` `gdUnit4` tests, `0` orphans, 5 Phase 1 PNGs, standalone embedded binary smoke + `AppImage` smoke green) & Assets Run [`48348524165`](https://github.com/ycftbwc/stepout/actions/runs/48348524165)
 - **Active Branch:** `main`
 - **Repository:** `https://github.com/ycftbwc/stepout`
 - **Pinned Toolchain:** Godot `4.7.2-stable` (`gl_compatibility` / `opengl3`), `gdUnit4 v6.2.3`, Blender `5.2.4` LTS, `appimagetool v1.9.1`
 
-## Phase 1 Visual & Telemetry Sign-Off (`359364f`, Run `48328994045`)
+## Phase 1 Visual, Feel & Binary Parity Sign-Off (`f483492`, Run `48349823656`)
+- **Standalone Binary vs AppImage Parity Fix:** Set `binary_format/embed_pck=true` in `export_presets.cfg` and locked `rendering/gl_compatibility/driver.linuxbsd="opengl3"` in `project.godot`, so bare `./stepout.x86_64` renders identically (`cam_01.png`, `opengl3`, `6` buildings, `3` roads, `79` draw calls, `31,584` tris, `355.4 MB` RSS) to `StepOut-x86_64.AppImage` (`352.4 MB` RSS) without external `.pck` or shell wrapper drift.
+- **Visual, Animation & Audio Polish Audit (`f483492`):**
+  - **`01_street_eye_day.png`**: Custom `sky_uber.gdshader` gradient + clouds + sun disc, orthogonal directional shadows across all presets (`shadow_bias=0.04`), normal-mapped `building_uber.gdshader` with ground-floor storefront vitrines/doors (`0.38m` plinth), intersecting-road sidewalk clipping, zebra crosswalks, parked sedans, street benches, and 8-sided tiered swaying foliage.
+  - **`02_street_eye_rain_dusk.png`**: Fine 165-column `rain_cylinder.gdshader` streaks, wet puddle specular highlights, warm amber sidewalk `GlobalLampPools`, and alternating lit windows at dusk (`20:05 UTC`).
+  - **`03_intersection_elevated.png` & `04_horizon_ring1.png`**: Smooth world-space grass-to-courtyard transition, open intersection corners with 14 cm curbs, crisp roof cornices/HVAC boxes, and Ring 0 -> Ring 1 fog blend.
+  - **`05_closeup_hero.png`**: Ankle pivots with sneakers/soles, biomechanical gait bounce curve, lateral pelvis shift & counter-yaw, turn banking, spring landing squash, synthesized concrete footsteps, camera shoulder offset/headbob/sprint FOV kick, procedural ambient breeze/rain audio, and cohesive dark-glass `GoOutsideHud` (`Location [Tab]` focus-free, compass strip, contextual stamina bar).
+- **Measured CI Telemetry (`f483492`, Run `48349823656`):**
+  - `gdUnit4`: **`34/34` tests passed**, `0` failures, `0` errors, **`0` orphan leaks** across 8 suites.
+  - Rendering (`gl_compatibility` / `opengl3` on `llvmpipe`): **`79` draw calls** (`<= 90`, including orthogonal directional shadows & 5 global pooled prop MMIs), **`31,584` tris** (`<= 85,000`), **`29.10 MB` VRAM** (`<= 400 MB`), **`532.2 MB` editor RSS** (**`352.4 MB` AppImage RSS** / **`355.4 MB` bare binary RSS** vs `<= 1300 MB` UMA budget).
+  - Sync target: Up-to-date `StepOut-x86_64.AppImage` (`27.2 MB`) and `StepOut-linux-x86_64.tar.xz` (`20.8 MB`) copied cleanly to `/home/user/testgta/build/`.
+
+## Phase 1 Baseline Sign-Off (`359364f`, Run `48328994045`)
 - **5-Angle Screenshot Critique (`STYLE_GUIDE.md`):** Inspected all 5 `1280×720` OpenGL3 renders (`ci_artifacts/phase1/01_street_eye_day.png` through `05_closeup_hero.png`):
   - **`01_street_eye_day.png`**: Warm sunlit plaster (`#C7C4BC` / `#B8AFA2`) & slate towers frame the cross-street clearly; column-isolated building UVs ensure slate roofs stay unlit (`no window tiles on roofs`), sky-matched horizon fog (`140–260 m`) reads cleanly, and the top-right corner bar (`"2024-06-15 12:00 UTC | Clear · 18.2°C  Setup [Tab]"`) + OSM/Open-Meteo attribution sit inside the right border without clipping.
   - **`02_street_eye_rain_dusk.png`**: Twilight sky (`~20:05 UTC`), glossy wet asphalt highlights (`u_wetness = 0.85`), unlit rooftops (`orm.b = 0.0`), and seeded warm tungsten window lighting across open commercial/residential buildings match `STYLE_GUIDE.md`.
@@ -37,7 +49,8 @@
 | P1.3 | OpenGL3 Shaders, Atlases, Modular Buildings & 2-Thread `ChunkStreamer` | **DONE** | `359364f` | Run `48328994045` | `repeat_disable` fix, per-type atlas cols, `road_slabs` colliders |
 | P1.4 | Walkable `PlayerController`, `ThirdPersonCamera`, `AdaptiveQuality`, `F3` Overlay | **DONE** | `359364f` | Run `48328994045` | Hysteresis Tier 3–6 restore, arms/neck silhouette, radial blob shadow |
 | P1.5 | Go Outside Integration, `MainScene`, `GoOutsideHud`, `main.tscn`, 5-Angle CI | **DONE** | `359364f` | Run `48328994045` | `33/33` tests, `26` draws, `13,040` tris, `298.1 MB` AppImage RSS |
-| **P1.0** | **Phase 1 / Tier 1A (Walkable digital twin + Go Outside + weather/sun)** | **DONE** | `359364f` | **Run `48328994045`** | Visual & budget critique passed; ready for Phase 2 |
+| P1.6 | Binary Parity (`embed_pck=true`, `opengl3`), Quality Polish, Pooled Props, HUD/SFX | **DONE** | `f483492` | Run `48349823656` | `34/34` tests, `79` draws (shadows ON), `31,584` tris, `352.4 MB` AppImage RSS |
+| **P1.0** | **Phase 1 / Tier 1A (Walkable digital twin + Go Outside + weather/sun)** | **DONE** | `f483492` | **Run `48349823656`** | Polished visual & feel critique passed; `/home/user/testgta/build` synced |
 | P2.0 | Phase 2 / Tier 1B (Raycast vehicles, Tag/Verb props, Phone, Photo mode) | PENDING | — | — | Next up on user go-ahead |
 | P3.0 | Phase 3 / Tier 2A (Traffic/Ped AI, GTFS transit, 1-slot interiors) | PENDING | — | — | Blocked on P2.0 |
 | P4.0 | Phase 4 / Tier 2B & 3 (Crowd model, Trip Report, Scenarios, Jobs/Economy) | PENDING | — | — | Blocked on P3.0 |
