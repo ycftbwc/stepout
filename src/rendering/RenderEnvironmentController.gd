@@ -11,6 +11,7 @@ var _rain_mesh: MeshInstance3D
 var _rain_mat: ShaderMaterial
 var _base_fog_end: float = 260.0
 var _shadows_allowed: bool = true
+var _preset_wants_shadows: bool = false
 
 
 func _ready() -> void:
@@ -38,11 +39,11 @@ func _setup_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.94
+	env.tonemap_exposure = 0.96
 	env.tonemap_white = 2.4
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.80
-	env.ambient_light_energy = 0.42
+	env.ambient_light_sky_contribution = 0.78
+	env.ambient_light_energy = 0.44
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
@@ -53,7 +54,7 @@ func _setup_environment() -> void:
 	if lut_tex != null:
 		env.adjustment_enabled = true
 		env.adjustment_color_correction = lut_tex
-		env.adjustment_saturation = 1.12
+		env.adjustment_saturation = 1.08
 
 
 func _setup_rain_cylinder() -> void:
@@ -83,23 +84,29 @@ func _setup_rain_cylinder() -> void:
 func set_shadows_allowed(allowed: bool) -> void:
 	_shadows_allowed = allowed
 	if sun_light != null:
-		sun_light.shadow_enabled = _shadows_allowed
+		sun_light.shadow_enabled = _shadows_allowed and _preset_wants_shadows
 
 
 func apply_preset(preset_index: int) -> void:
+	# Zero expensive PCF shadow pass on LOW preset (Pentium N5000 / UHD 605 target)
+	_preset_wants_shadows = preset_index >= 1
+	var detail: float = 1.0 if preset_index >= 1 else 0.0
+	if material_library != null:
+		material_library.set_detail_level(detail)
+	if _sky_material != null:
+		_sky_material.set_shader_parameter("u_detail_level", detail)
+
 	if sun_light != null:
-		sun_light.shadow_enabled = _shadows_allowed
+		sun_light.shadow_enabled = _shadows_allowed and _preset_wants_shadows
 		sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 		sun_light.directional_shadow_fade_start = 0.75
 		sun_light.directional_shadow_blend_splits = false
 		sun_light.shadow_bias = 0.04
 		sun_light.shadow_normal_bias = 1.2
-		if preset_index <= 0:
-			sun_light.directional_shadow_max_distance = 45.0
-		elif preset_index == 1:
-			sun_light.directional_shadow_max_distance = 65.0
+		if preset_index <= 1:
+			sun_light.directional_shadow_max_distance = 55.0
 		else:
-			sun_light.directional_shadow_max_distance = 95.0
+			sun_light.directional_shadow_max_distance = 85.0
 
 	if world_environment != null and world_environment.environment != null:
 		var env: Environment = world_environment.environment
@@ -161,32 +168,20 @@ func update_from_sim(
 		var up_vec: Vector3 = Vector3.FORWARD if absf(light_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		sun_light.transform = Transform3D(Basis.looking_at(-light_dir, up_vec), Vector3.ZERO)
 
-		var day_energy: float = 1.38 * lerpf(1.0, 0.52, cloud_cover)
+		var day_energy: float = 1.36 * lerpf(1.0, 0.54, cloud_cover)
 		var night_energy: float = 0.46
 		sun_light.light_energy = lerpf(day_energy, night_energy, night_factor)
 		sun_light.light_color = active_light_col
 
 	var horizon_col: Color = Color(0.62, 0.74, 0.86).lerp(Color(0.15, 0.20, 0.31), night_factor)
 	horizon_col = horizon_col.lerp(Color(0.55, 0.58, 0.62), cloud_cover * 0.45 * day_factor)
-	horizon_col = Color(
-		maxf(horizon_col.r, 0.16),
-		maxf(horizon_col.g, 0.21),
-		maxf(horizon_col.b, 0.32)
-	)
+	horizon_col = Color(maxf(horizon_col.r, 0.15), maxf(horizon_col.g, 0.20), maxf(horizon_col.b, 0.31))
 
 	var sky_top_col: Color = Color(0.18, 0.42, 0.74).lerp(Color(0.07, 0.11, 0.20), night_factor)
-	sky_top_col = Color(
-		maxf(sky_top_col.r, 0.08),
-		maxf(sky_top_col.g, 0.12),
-		maxf(sky_top_col.b, 0.21)
-	)
+	sky_top_col = Color(maxf(sky_top_col.r, 0.07), maxf(sky_top_col.g, 0.11), maxf(sky_top_col.b, 0.20))
 
 	var ground_bot_col: Color = Color(0.14, 0.16, 0.18).lerp(Color(0.09, 0.11, 0.15), night_factor)
-	ground_bot_col = Color(
-		maxf(ground_bot_col.r, 0.09),
-		maxf(ground_bot_col.g, 0.11),
-		maxf(ground_bot_col.b, 0.15)
-	)
+	ground_bot_col = Color(maxf(ground_bot_col.r, 0.09), maxf(ground_bot_col.g, 0.11), maxf(ground_bot_col.b, 0.15))
 
 	if _sky_material != null:
 		_sky_material.set_shader_parameter("u_sky_top_col", sky_top_col)
@@ -199,7 +194,7 @@ func update_from_sim(
 
 	if world_environment != null and world_environment.environment != null:
 		var env: Environment = world_environment.environment
-		env.ambient_light_energy = lerpf(0.42, 0.28, night_factor)
+		env.ambient_light_energy = lerpf(0.44, 0.28, night_factor)
 		env.fog_light_color = horizon_col
 		env.fog_depth_end = minf(_base_fog_end, maxf(80.0, visibility_m * 0.25))
 

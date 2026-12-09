@@ -10,6 +10,11 @@ signal modal_toggled(is_open: bool)
 var _http: RateLimitedHttp
 var _theme: Theme
 
+# Top-left real-world street & GPS plaque
+var _top_left_panel: PanelContainer
+var _street_label: Label
+var _place_gps_label: Label
+
 # Top-center compass & weather pill
 var _top_center_panel: PanelContainer
 var _compass_label: Label
@@ -147,6 +152,39 @@ func set_status_full(unix_utc: int, weather_label: String, temp_c: float, status
 	_current_temp_c = temp_c
 	_current_status_badge = status_badge
 	_refresh_corner_bar()
+
+
+func set_live_location(ctx: Dictionary) -> void:
+	if _street_label == null or _place_gps_label == null:
+		return
+	var street: String = str(ctx.get("street", "")).strip_edges()
+	var near_poi: String = str(ctx.get("near_poi", "")).strip_edges()
+	var place: String = str(ctx.get("place", "Châtelet · Paris, FR")).strip_edges()
+	var lat: float = float(ctx.get("lat", default_lat))
+	var lon: float = float(ctx.get("lon", default_lon))
+	var local_unix: int = int(ctx.get("local_unix", _current_unix_utc))
+	var tz_h: int = int(ctx.get("tz_hours", 0))
+
+	if not street.is_empty() and not near_poi.is_empty():
+		_street_label.text = "%s · Near %s" % [street, near_poi]
+	elif not street.is_empty():
+		_street_label.text = street
+	elif not near_poi.is_empty():
+		_street_label.text = "Near %s" % near_poi
+	else:
+		_street_label.text = place
+
+	var lat_hem: String = "N" if lat >= 0.0 else "S"
+	var lon_hem: String = "E" if lon >= 0.0 else "W"
+	var ldt: Dictionary = Time.get_datetime_dict_from_unix_time(local_unix)
+	var tz_str: String = "UTC" if tz_h == 0 else ("UTC+%d" % tz_h if tz_h > 0 else "UTC%d" % tz_h)
+	_place_gps_label.text = "%s · %.4f°%s %.4f°%s · %02d:%02d (%s)" % [
+		place,
+		absf(lat), lat_hem,
+		absf(lon), lon_hem,
+		int(ldt.get("hour", 12)), int(ldt.get("minute", 0)),
+		tz_str,
+	]
 
 
 func set_compass_yaw(yaw_rad: float) -> void:
@@ -382,6 +420,34 @@ func _build_dark_glass_theme() -> Theme:
 
 
 func _build_ui() -> void:
+	# Top-left real-world street, neighborhood, GPS & local solar time plaque
+	_top_left_panel = PanelContainer.new()
+	_top_left_panel.theme = _theme
+	_top_left_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_left_panel.anchor_left = 0.0
+	_top_left_panel.anchor_right = 0.0
+	_top_left_panel.anchor_top = 0.0
+	_top_left_panel.anchor_bottom = 0.0
+	_top_left_panel.offset_left = 12.0
+	_top_left_panel.offset_top = 12.0
+	add_child(_top_left_panel)
+
+	var tl_vbox: VBoxContainer = VBoxContainer.new()
+	tl_vbox.add_theme_constant_override("separation", 2)
+	_top_left_panel.add_child(tl_vbox)
+
+	_street_label = Label.new()
+	_street_label.text = "Rue de Rivoli"
+	_street_label.add_theme_font_size_override("font_size", 13)
+	_street_label.modulate = Color(0.95, 0.80, 0.48, 1.0)
+	tl_vbox.add_child(_street_label)
+
+	_place_gps_label = Label.new()
+	_place_gps_label.text = "Châtelet · Paris, FR · 48.8566°N 2.3522°E"
+	_place_gps_label.add_theme_font_size_override("font_size", 11)
+	_place_gps_label.modulate = Color(0.84, 0.87, 0.91, 0.90)
+	tl_vbox.add_child(_place_gps_label)
+
 	# Top-center compass + weather pill
 	_top_center_panel = PanelContainer.new()
 	_top_center_panel.theme = _theme
@@ -449,7 +515,7 @@ func _build_ui() -> void:
 	add_child(_controls_panel)
 
 	var controls_lbl: Label = Label.new()
-	controls_lbl.text = "WASD Walk · Shift Sprint · C Crouch · Space Jump · RMB Orbit · H Controls · Tab Location"
+	controls_lbl.text = "WASD Move · Alt Walk · Shift Sprint · C Crouch · Space Jump · Mouse Look · V Cam · Esc Cursor · H Hints · Tab Location"
 	controls_lbl.add_theme_font_size_override("font_size", 11)
 	controls_lbl.modulate = Color(0.86, 0.88, 0.90, 0.9)
 	_controls_panel.add_child(controls_lbl)

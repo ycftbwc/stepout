@@ -57,14 +57,29 @@ var _global_cars_mmi: MultiMeshInstance3D
 var _global_pools_mmi: MultiMeshInstance3D
 var _global_props_dirty: bool = false
 
+const CC0_TREE_PATH: String = "res://assets/meshes/cc0/tree/tree_park.glb"
+const CC0_LAMP_PATH: String = "res://assets/meshes/cc0/lamp/streetlight.glb"
+const CC0_BENCH_PATH: String = "res://assets/meshes/cc0/bench/bench.gltf"
+const CC0_CAR_PATH: String = "res://assets/meshes/cc0/car/sedan.glb"
+
+const MAX_GLOBAL_TREES: int = 18
+const MAX_GLOBAL_LAMPS: int = 12
+const MAX_GLOBAL_BENCHES: int = 8
+const MAX_GLOBAL_CARS: int = 5
+const MAX_GLOBAL_POOLS: int = 12
+
 const CAR_PALETTE: Array[Color] = [
-	Color(0.43, 0.49, 0.56, 1.0),
-	Color(0.55, 0.32, 0.30, 1.0),
-	Color(0.42, 0.49, 0.43, 1.0),
-	Color(0.61, 0.63, 0.66, 1.0),
-	Color(0.65, 0.59, 0.51, 1.0),
-	Color(0.31, 0.33, 0.36, 1.0),
+	Color(0.48, 0.55, 0.64, 1.0),
+	Color(0.66, 0.34, 0.31, 1.0),
+	Color(0.45, 0.54, 0.46, 1.0),
+	Color(0.72, 0.74, 0.77, 1.0),
+	Color(0.70, 0.63, 0.52, 1.0),
+	Color(0.34, 0.37, 0.41, 1.0),
 ]
+
+var _using_cc0_tree_mesh: bool = false
+var _using_cc0_bench_mesh: bool = false
+var _last_prop_sort_cell: Vector2i = Vector2i(999999, 999999)
 
 
 func _ready() -> void:
@@ -260,6 +275,10 @@ func update_player_position(local_pos: Vector3) -> void:
 		origin_rebased.emit(origin_chunk_offset)
 
 	_last_player_local_pos = rebased_pos
+	var sort_cell: Vector2i = Vector2i(int(floor(_last_player_local_pos.x / 25.0)), int(floor(_last_player_local_pos.z / 25.0)))
+	if sort_cell != _last_prop_sort_cell:
+		_last_prop_sort_cell = sort_cell
+		_global_props_dirty = true
 	var new_chunk: Vector2i = GeoProjection.enu_to_chunk(_last_player_local_pos, origin_chunk_offset)
 	_player_chunk = new_chunk
 
@@ -555,53 +574,53 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 			var dir: Vector2 = seg / seg_len
 			var perp: Vector2 = Vector2(-dir.y, dir.x)
 			var yaw: float = atan2(dir.x, dir.y)
-			var d: float = 14.0
+			var d: float = 13.0
 			var toggle: int = 0
 			while d < seg_len - 10.0:
 				var along: Vector2 = p0 + dir * d
 				var side_sign: float = 1.0 if (toggle % 2 == 0) else -1.0
 
-				# Street lamp with arm extending toward street & ground glow pool beneath bulb
-				if lamp_xforms.size() < 16:
-					var lp: Vector2 = along + perp * side_sign * (half_w + 0.9)
-					if lp.x > 4.0 and lp.x < 196.0 and lp.y > 4.0 and lp.y < 196.0 and not _near_building(lp, bldg_cols, 1.5) and not _near_any_road(lp, roads, half_w + 0.45):
-						var ly: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, lp.x, lp.y, Vector3.ZERO) + TerrainMeshBuilder.SIDEWALK_Y_OFFSET_M
+				# Street lamp seated cleanly on outer sidewalk clear of junctions & buildings
+				if lamp_xforms.size() < 12:
+					var lp: Vector2 = along + perp * side_sign * (half_w + 0.95)
+					if lp.x > 4.0 and lp.x < 196.0 and lp.y > 4.0 and lp.y < 196.0 and not _near_building(lp, bldg_cols, 1.4) and not _near_other_road(lp, roads, r_idx, half_w + 2.8) and not _near_any_road(lp, roads, half_w + 0.5):
+						var ly: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, lp.x, lp.y, Vector3.ZERO) + TerrainMeshBuilder.SIDEWALK_Y_OFFSET_M - 0.01
 						var inward_yaw: float = yaw + (PI if side_sign > 0.0 else 0.0)
 						var l_basis: Basis = Basis(Vector3.UP, inward_yaw)
 						var l_xf: Transform3D = Transform3D(l_basis, Vector3(lp.x, ly, lp.y))
 						lamp_xforms.append(l_xf)
-						var pool_pos: Vector3 = l_xf * Vector3(-0.85, 0.0, 0.0)
-						var pool_y: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, pool_pos.x, pool_pos.z, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M + 0.04
-						pool_xforms.append(Transform3D(Basis.IDENTITY, Vector3(pool_pos.x, pool_y, pool_pos.z)))
+						var pool_y: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, lp.x, lp.y, Vector3.ZERO) + TerrainMeshBuilder.SIDEWALK_Y_OFFSET_M + 0.02
+						pool_xforms.append(Transform3D(Basis.IDENTITY, Vector3(lp.x, pool_y, lp.y)))
 
-				# Street tree set back past sidewalk
-				if tree_xforms.size() < 16 and (toggle % 2 == 1 or seg_len > 40.0):
-					var tp: Vector2 = along - perp * side_sign * (half_w + 2.6)
-					if tp.x > 6.0 and tp.x < 194.0 and tp.y > 6.0 and tp.y < 194.0 and not _near_building(tp, bldg_cols, 2.5) and not _near_any_road(tp, roads, half_w + 1.4):
-						var ty: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, tp.x, tp.y, Vector3.ZERO)
-						var sc: float = 0.85 + float((int(tp.x * 7.0 + tp.y * 13.0) % 4)) * 0.12
-						var t_basis: Basis = Basis(Vector3.UP, float(toggle) * 1.1).scaled(Vector3(sc, sc, sc))
+				# Boulevard tree set back past sidewalk
+				if tree_xforms.size() < 12 and (toggle % 2 == 1 or seg_len > 36.0):
+					var tp: Vector2 = along - perp * side_sign * (half_w + 2.45)
+					if tp.x > 6.0 and tp.x < 194.0 and tp.y > 6.0 and tp.y < 194.0 and not _near_building(tp, bldg_cols, 2.2) and not _near_any_road(tp, roads, half_w + 1.45):
+						var ty: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, tp.x, tp.y, Vector3.ZERO) - 0.02
+						var sc: float = 0.88 + float((int(tp.x * 7.0 + tp.y * 13.0) % 4)) * 0.10
+						var t_basis: Basis = Basis(Vector3.UP, float(toggle) * 1.15).scaled(Vector3(sc, sc, sc))
 						tree_xforms.append(Transform3D(t_basis, Vector3(tp.x, ty, tp.y)))
 
-				# Street bench tucked neatly on outer sidewalk away from lamps
-				if bench_xforms.size() < 10 and (toggle % 2 == 0) and (d + 8.0) < (seg_len - 10.0):
-					var bp: Vector2 = (p0 + dir * (d + 8.0)) + perp * side_sign * (half_w + 1.15)
-					if bp.x > 5.0 and bp.x < 195.0 and bp.y > 5.0 and bp.y < 195.0 and not _near_building(bp, bldg_cols, 1.4) and not _near_any_road(bp, roads, half_w + 0.55):
-						var by: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, bp.x, bp.y, Vector3.ZERO) + TerrainMeshBuilder.SIDEWALK_Y_OFFSET_M
-						var b_yaw: float = yaw + (PI if side_sign > 0.0 else 0.0)
+				# Street bench tucked neatly on sidewalk facing toward roadway (+Z forward -> -perp * side_sign)
+				if bench_xforms.size() < 8 and (toggle % 2 == 0) and (d + 8.0) < (seg_len - 10.0):
+					var bp: Vector2 = (p0 + dir * (d + 8.0)) + perp * side_sign * (half_w + 1.18)
+					if bp.x > 5.0 and bp.x < 195.0 and bp.y > 5.0 and bp.y < 195.0 and not _near_building(bp, bldg_cols, 1.1) and not _near_other_road(bp, roads, r_idx, half_w + 3.0) and not _near_any_road(bp, roads, half_w + 0.55):
+						var by: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, bp.x, bp.y, Vector3.ZERO) + TerrainMeshBuilder.SIDEWALK_Y_OFFSET_M - 0.005
+						var face_street: Vector2 = -perp * side_sign
+						var b_yaw: float = atan2(face_street.x, face_street.y)
 						bench_xforms.append(Transform3D(Basis(Vector3.UP, b_yaw), Vector3(bp.x, by, bp.y)))
 
-				# Parked sedan along street curb shoulder clear of intersections
-				if can_park and car_xforms.size() < 6 and seg_len >= 18.0:
-					var car_d: float = clampf(d + 5.0, 9.0, seg_len - 9.0)
-					var cp: Vector2 = (p0 + dir * car_d) + perp * side_sign * (half_w - 1.15)
-					if cp.x > 6.0 and cp.x < 194.0 and cp.y > 6.0 and cp.y < 194.0 and not _near_building(cp, bldg_cols, 1.8) and not _near_other_road(cp, roads, r_idx, half_w + 2.8):
-						var cy: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, cp.x, cp.y, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M
+				# Parked sedan along street curb shoulder clear of crosswalks & intersections
+				if can_park and car_xforms.size() < 4 and seg_len >= 24.0:
+					var car_d: float = clampf(d + 5.5, 11.0, seg_len - 11.0)
+					var cp: Vector2 = (p0 + dir * car_d) + perp * side_sign * (half_w - 1.12)
+					if cp.x > 6.0 and cp.x < 194.0 and cp.y > 6.0 and cp.y < 194.0 and not _near_building(cp, bldg_cols, 1.6) and not _near_other_road(cp, roads, r_idx, half_w + 4.8):
+						var cy: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, cp.x, cp.y, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M - 0.005
 						var c_yaw: float = yaw + (0.0 if side_sign > 0.0 else PI)
 						car_xforms.append(Transform3D(Basis(Vector3.UP, c_yaw), Vector3(cp.x, cy, cp.y)))
 
 				toggle += 1
-				d += 34.0
+				d += 30.0
 
 	return {
 		"trees": tree_xforms,
@@ -617,8 +636,9 @@ static func _near_building(pt: Vector2, bldg_cols: Array, margin: float) -> bool
 		var d: Dictionary = c_v as Dictionary
 		var center: Vector3 = d.get("center", Vector3.ZERO) as Vector3
 		var sz: Vector3 = d.get("size", Vector3.ZERO) as Vector3
-		var rad: float = maxf(sz.x, sz.z) * 0.5 + margin
-		if Vector2(center.x, center.z).distance_to(pt) < rad:
+		var yaw: float = float(d.get("yaw", 0.0))
+		var rel: Vector2 = (pt - Vector2(center.x, center.z)).rotated(-yaw)
+		if absf(rel.x) < sz.x * 0.5 + margin and absf(rel.y) < sz.z * 0.5 + margin:
 			return true
 	return false
 
@@ -761,6 +781,12 @@ func _flush_global_multimeshes_if_dirty() -> void:
 			var t: Transform3D = xf as Transform3D
 			all_pools.append(Transform3D(t.basis, c_origin + t.origin))
 
+	all_trees = _cap_nearest_transforms(all_trees, _last_player_local_pos, MAX_GLOBAL_TREES)
+	all_lamps = _cap_nearest_transforms(all_lamps, _last_player_local_pos, MAX_GLOBAL_LAMPS)
+	all_benches = _cap_nearest_transforms(all_benches, _last_player_local_pos, MAX_GLOBAL_BENCHES)
+	all_cars = _cap_nearest_transforms(all_cars, _last_player_local_pos, MAX_GLOBAL_CARS)
+	all_pools = _cap_nearest_transforms(all_pools, _last_player_local_pos, MAX_GLOBAL_POOLS)
+
 	_populate_mmi(_global_trees_mmi, _tree_mesh, all_trees, false)
 	_populate_mmi(_global_lamps_mmi, _lamp_mesh, all_lamps, false)
 	_populate_mmi(_global_benches_mmi, _bench_mesh, all_benches, false)
@@ -894,77 +920,80 @@ func _ensure_shared_prop_meshes() -> void:
 	if _prop_mat == null:
 		_prop_mat = StandardMaterial3D.new()
 		_prop_mat.vertex_color_use_as_albedo = true
-		_prop_mat.roughness = 0.72
+		_prop_mat.roughness = 0.74
+		_prop_mat.metallic = 0.08
 
 	if _car_mat == null:
 		_car_mat = StandardMaterial3D.new()
 		_car_mat.vertex_color_use_as_albedo = true
 		_car_mat.roughness = 0.28
-		_car_mat.metallic = 0.28
+		_car_mat.metallic = 0.32
 
 	if _tree_mesh == null:
-		var st_t: SurfaceTool = SurfaceTool.new()
-		st_t.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var bark: Color = Color(0.36, 0.26, 0.19, 1.0)
-		var leaf_lo: Color = Color(0.22, 0.36, 0.20, 1.0)
-		var leaf_mid: Color = Color(0.27, 0.44, 0.24, 1.0)
-		var leaf_hi: Color = Color(0.34, 0.51, 0.29, 1.0)
-		_st_append_box(st_t, Vector3(0.0, 1.25, 0.0), Vector3(0.30, 2.5, 0.30), bark)
-		_st_append_octa(st_t, Vector3(-0.22, 2.65, 0.15), Vector3(1.45, 1.15, 1.40), leaf_lo)
-		_st_append_octa(st_t, Vector3(0.35, 3.15, -0.25), Vector3(1.30, 1.15, 1.30), leaf_mid)
-		_st_append_octa(st_t, Vector3(0.0, 4.05, 0.05), Vector3(1.10, 1.05, 1.10), leaf_hi)
-		_tree_mesh = st_t.commit()
+		_tree_mesh = _bake_cc0_scene_to_mesh(CC0_TREE_PATH, 6.2, PackedStringArray(["collider"]), true, PackedStringArray(), null)
+		_using_cc0_tree_mesh = (_tree_mesh != null)
+		if _tree_mesh == null:
+			var st_t: SurfaceTool = SurfaceTool.new()
+			st_t.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var bark: Color = Color(0.36, 0.26, 0.19, 1.0)
+			var leaf_lo: Color = Color(0.22, 0.36, 0.20, 1.0)
+			var leaf_mid: Color = Color(0.27, 0.44, 0.24, 1.0)
+			var leaf_hi: Color = Color(0.34, 0.51, 0.29, 1.0)
+			_st_append_box(st_t, Vector3(0.0, 1.25, 0.0), Vector3(0.30, 2.5, 0.30), bark)
+			_st_append_octa(st_t, Vector3(-0.22, 2.65, 0.15), Vector3(1.45, 1.15, 1.40), leaf_lo)
+			_st_append_octa(st_t, Vector3(0.35, 3.15, -0.25), Vector3(1.30, 1.15, 1.30), leaf_mid)
+			_st_append_octa(st_t, Vector3(0.0, 4.05, 0.05), Vector3(1.10, 1.05, 1.10), leaf_hi)
+			_tree_mesh = st_t.commit()
 
 	if _lamp_mesh == null:
-		var st_l: SurfaceTool = SurfaceTool.new()
-		st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_l.set_material(_prop_mat)
-		var pole_col: Color = Color(0.18, 0.20, 0.23, 1.0)
-		var bulb_col: Color = Color(1.0, 0.90, 0.65, 1.0)
-		_st_append_box(st_l, Vector3(0.0, 0.22, 0.0), Vector3(0.24, 0.44, 0.24), pole_col)
-		_st_append_box(st_l, Vector3(0.0, 2.35, 0.0), Vector3(0.11, 4.3, 0.11), pole_col)
-		_st_append_box(st_l, Vector3(-0.48, 4.45, 0.0), Vector3(1.02, 0.10, 0.12), pole_col)
-		_st_append_box(st_l, Vector3(-0.90, 4.36, 0.0), Vector3(0.32, 0.10, 0.22), pole_col)
-		_st_append_box(st_l, Vector3(-0.90, 4.26, 0.0), Vector3(0.26, 0.12, 0.18), bulb_col)
-		_lamp_mesh = st_l.commit()
+		_lamp_mesh = _bake_cc0_scene_to_mesh(CC0_LAMP_PATH, 4.6, PackedStringArray(["collider"]), false, PackedStringArray(), _prop_mat)
+		if _lamp_mesh == null:
+			var st_l: SurfaceTool = SurfaceTool.new()
+			st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st_l.set_material(_prop_mat)
+			var pole_col: Color = Color(0.18, 0.20, 0.23, 1.0)
+			var bulb_col: Color = Color(1.0, 0.90, 0.65, 1.0)
+			_st_append_box(st_l, Vector3(0.0, 0.22, 0.0), Vector3(0.24, 0.44, 0.24), pole_col)
+			_st_append_box(st_l, Vector3(0.0, 2.35, 0.0), Vector3(0.11, 4.3, 0.11), pole_col)
+			_st_append_box(st_l, Vector3(0.0, 4.48, 0.0), Vector3(0.32, 0.26, 0.32), bulb_col)
+			_lamp_mesh = st_l.commit()
 
 	if _bench_mesh == null:
-		var st_b: SurfaceTool = SurfaceTool.new()
-		st_b.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_b.set_material(_prop_mat)
-		var iron_col: Color = Color(0.18, 0.20, 0.22, 1.0)
-		var wood_col: Color = Color(0.54, 0.36, 0.23, 1.0)
-		_st_append_box(st_b, Vector3(0.0, 0.22, -0.66), Vector3(0.46, 0.44, 0.08), iron_col)
-		_st_append_box(st_b, Vector3(0.0, 0.22, 0.66), Vector3(0.46, 0.44, 0.08), iron_col)
-		_st_append_box(st_b, Vector3(0.0, 0.46, 0.0), Vector3(0.50, 0.07, 1.56), wood_col)
-		_st_append_box(st_b, Vector3(0.21, 0.72, 0.0), Vector3(0.08, 0.42, 1.56), wood_col)
-		_bench_mesh = st_b.commit()
+		_bench_mesh = _bake_cc0_scene_to_mesh(CC0_BENCH_PATH, 0.88, PackedStringArray(["collider"]), true, PackedStringArray(), null)
+		_using_cc0_bench_mesh = (_bench_mesh != null)
+		if _bench_mesh == null:
+			var st_b: SurfaceTool = SurfaceTool.new()
+			st_b.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st_b.set_material(_prop_mat)
+			var iron_col: Color = Color(0.18, 0.20, 0.22, 1.0)
+			var wood_col: Color = Color(0.54, 0.36, 0.23, 1.0)
+			_st_append_box(st_b, Vector3(-0.66, 0.22, 0.0), Vector3(0.08, 0.44, 0.46), iron_col)
+			_st_append_box(st_b, Vector3(0.66, 0.22, 0.0), Vector3(0.08, 0.44, 0.46), iron_col)
+			_st_append_box(st_b, Vector3(0.0, 0.46, 0.0), Vector3(1.56, 0.07, 0.50), wood_col)
+			_st_append_box(st_b, Vector3(0.0, 0.72, -0.21), Vector3(1.56, 0.42, 0.08), wood_col)
+			_bench_mesh = st_b.commit()
 
 	if _car_mesh == null:
-		var st_c: SurfaceTool = SurfaceTool.new()
-		st_c.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_c.set_material(_car_mat)
-		var body_col: Color = Color(0.95, 0.95, 0.95, 1.0)
-		var glass_col: Color = Color(0.22, 0.26, 0.32, 1.0)
-		var tire_col: Color = Color(0.14, 0.15, 0.17, 1.0)
-		var bumper_col: Color = Color(0.20, 0.21, 0.23, 1.0)
-		# Lower chassis & fenders
-		_st_append_box(st_c, Vector3(0.0, 0.48, 0.0), Vector3(1.76, 0.56, 4.15), body_col)
-		_st_append_box(st_c, Vector3(0.0, 0.24, 2.04), Vector3(1.78, 0.16, 0.14), bumper_col)
-		_st_append_box(st_c, Vector3(0.0, 0.24, -2.04), Vector3(1.78, 0.16, 0.14), bumper_col)
-		# Upper cabin & dark windows
-		_st_append_box(st_c, Vector3(0.0, 0.98, -0.15), Vector3(1.52, 0.48, 2.15), body_col)
-		_st_append_box(st_c, Vector3(0.0, 0.97, -0.15), Vector3(1.54, 0.36, 1.95), glass_col)
-		# 4 wheels
-		for wx: float in [-0.82, 0.82]:
-			for wz: float in [-1.25, 1.25]:
-				_st_append_box(st_c, Vector3(wx, 0.28, wz), Vector3(0.22, 0.56, 0.56), tire_col)
-		_car_mesh = st_c.commit()
+		_car_mesh = _bake_cc0_scene_to_mesh(CC0_CAR_PATH, 1.44, PackedStringArray(["sombra", "interior", "banco", "forro"]), false, PackedStringArray(["carroceria", "pintura"]), _car_mat)
+		if _car_mesh == null:
+			var st_c: SurfaceTool = SurfaceTool.new()
+			st_c.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st_c.set_material(_car_mat)
+			var body_col: Color = Color(0.95, 0.95, 0.95, 1.0)
+			var glass_col: Color = Color(0.16, 0.20, 0.26, 1.0)
+			var tire_col: Color = Color(0.12, 0.13, 0.14, 1.0)
+			_st_append_box(st_c, Vector3(0.0, 0.48, 0.0), Vector3(1.76, 0.56, 4.15), body_col)
+			_st_append_box(st_c, Vector3(0.0, 0.98, -0.15), Vector3(1.52, 0.48, 2.15), body_col)
+			_st_append_box(st_c, Vector3(0.0, 0.97, -0.15), Vector3(1.54, 0.36, 1.95), glass_col)
+			for wx: float in [-0.82, 0.82]:
+				for wz: float in [-1.25, 1.25]:
+					_st_append_box(st_c, Vector3(wx, 0.28, wz), Vector3(0.22, 0.56, 0.56), tire_col)
+			_car_mesh = st_c.commit()
 
 	if _pool_mesh == null:
 		var st_p: SurfaceTool = SurfaceTool.new()
 		st_p.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var hs: float = 3.25
+		var hs: float = 2.8
 		var p0: Vector3 = Vector3(-hs, 0.0, -hs)
 		var p1: Vector3 = Vector3(hs, 0.0, -hs)
 		var p2: Vector3 = Vector3(hs, 0.0, hs)
@@ -978,12 +1007,15 @@ func _ensure_shared_prop_meshes() -> void:
 		st_p.set_uv(Vector2(0.0, 1.0)); st_p.add_vertex(p3)
 		_pool_mesh = st_p.commit()
 
+	var fallback_tree_mat: Material = null if _using_cc0_tree_mesh else (material_library.tree_sway_mat if material_library != null else null)
+	var fallback_bench_mat: Material = null if _using_cc0_bench_mesh else _prop_mat
+
 	if _global_trees_mmi == null:
-		_global_trees_mmi = _create_global_mmi("GlobalTrees", _tree_mesh, material_library.tree_sway_mat if material_library != null else null, false, true)
+		_global_trees_mmi = _create_global_mmi("GlobalTrees", _tree_mesh, fallback_tree_mat, false, true)
 	if _global_lamps_mmi == null:
 		_global_lamps_mmi = _create_global_mmi("GlobalStreetLamps", _lamp_mesh, _prop_mat, false, true)
 	if _global_benches_mmi == null:
-		_global_benches_mmi = _create_global_mmi("GlobalStreetFurniture", _bench_mesh, _prop_mat, false, true)
+		_global_benches_mmi = _create_global_mmi("GlobalStreetFurniture", _bench_mesh, fallback_bench_mat, false, true)
 	if _global_cars_mmi == null:
 		_global_cars_mmi = _create_global_mmi("GlobalParkedCars", _car_mesh, _car_mat, true, true)
 	if _global_pools_mmi == null:
@@ -1066,3 +1098,216 @@ static func _st_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Co
 	st.set_color(col)
 	st.set_normal(n)
 	st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
+
+
+static func _cap_nearest_transforms(xforms: Array[Transform3D], origin_pos: Vector3, max_count: int) -> Array[Transform3D]:
+	if xforms.size() <= max_count:
+		return xforms
+	var scored: Array[Dictionary] = []
+	scored.resize(xforms.size())
+	for i: int in range(xforms.size()):
+		var xf: Transform3D = xforms[i]
+		var dx: float = xf.origin.x - origin_pos.x
+		var dz: float = xf.origin.z - origin_pos.z
+		scored[i] = {"d2": dx * dx + dz * dz, "xf": xf}
+	scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) < float(b["d2"]))
+	var out: Array[Transform3D] = []
+	out.resize(max_count)
+	for i: int in range(max_count):
+		out[i] = scored[i]["xf"] as Transform3D
+	return out
+
+
+static func _bake_cc0_scene_to_mesh(
+	path: String,
+	target_height_m: float,
+	skip_tokens: PackedStringArray,
+	keep_textures: bool,
+	tintable_tokens: PackedStringArray,
+	base_mat_fallback: Material
+) -> ArrayMesh:
+	if not ResourceLoader.exists(path):
+		return null
+	var packed: PackedScene = load(path) as PackedScene
+	if packed == null:
+		return null
+	var root_inst: Node = packed.instantiate()
+	if root_inst == null:
+		return null
+
+	var entries: Array[Dictionary] = []
+	_collect_scene_meshes(root_inst, Transform3D.IDENTITY, skip_tokens, entries)
+	if entries.is_empty():
+		root_inst.free()
+		return null
+
+	var min_v: Vector3 = Vector3(1e9, 1e9, 1e9)
+	var max_v: Vector3 = Vector3(-1e9, -1e9, -1e9)
+	var has_verts: bool = false
+	for e: Dictionary in entries:
+		var m: Mesh = e["mesh"] as Mesh
+		var xf: Transform3D = e["xf"] as Transform3D
+		for s_i: int in range(m.get_surface_count()):
+			var arrs: Array = m.surface_get_arrays(s_i)
+			var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			for v: Vector3 in verts:
+				var tv: Vector3 = xf * v
+				min_v.x = minf(min_v.x, tv.x); min_v.y = minf(min_v.y, tv.y); min_v.z = minf(min_v.z, tv.z)
+				max_v.x = maxf(max_v.x, tv.x); max_v.y = maxf(max_v.y, tv.y); max_v.z = maxf(max_v.z, tv.z)
+				has_verts = true
+
+	if not has_verts:
+		root_inst.free()
+		return null
+
+	var cur_h: float = maxf(0.05, max_v.y - min_v.y)
+	var sc: float = target_height_m / cur_h
+	var cx: float = (min_v.x + max_v.x) * 0.5
+	var cz: float = (min_v.z + max_v.z) * 0.5
+	var norm_xf: Transform3D = Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc, sc)), Vector3(-cx * sc, -min_v.y * sc, -cz * sc))
+
+	var out_mesh: ArrayMesh = ArrayMesh.new()
+	if keep_textures:
+		var by_mat: Dictionary = {}
+		var mat_order: Array[String] = []
+		for e: Dictionary in entries:
+			var m: Mesh = e["mesh"] as Mesh
+			var total_xf: Transform3D = norm_xf * (e["xf"] as Transform3D)
+			var n_basis: Basis = total_xf.basis.inverse().transposed()
+			for s_i: int in range(m.get_surface_count()):
+				var mat: Material = m.surface_get_material(s_i)
+				var mat_key: String = mat.resource_name if mat != null and not mat.resource_name.is_empty() else "mat_%d" % s_i
+				if not by_mat.has(mat_key):
+					var st: SurfaceTool = SurfaceTool.new()
+					st.begin(Mesh.PRIMITIVE_TRIANGLES)
+					var cloned_mat: Material = _sanitize_prop_material(mat, mat_key)
+					if cloned_mat != null:
+						st.set_material(cloned_mat)
+					by_mat[mat_key] = st
+					mat_order.append(mat_key)
+				_append_surface_to_st(by_mat[mat_key] as SurfaceTool, m, s_i, total_xf, n_basis, Color.WHITE, false)
+		for k: String in mat_order:
+			(by_mat[k] as SurfaceTool).commit(out_mesh)
+	else:
+		var st_all: SurfaceTool = SurfaceTool.new()
+		st_all.begin(Mesh.PRIMITIVE_TRIANGLES)
+		if base_mat_fallback != null:
+			st_all.set_material(base_mat_fallback)
+		for e: Dictionary in entries:
+			var m: Mesh = e["mesh"] as Mesh
+			var total_xf: Transform3D = norm_xf * (e["xf"] as Transform3D)
+			var n_basis: Basis = total_xf.basis.inverse().transposed()
+			for s_i: int in range(m.get_surface_count()):
+				var mat: Material = m.surface_get_material(s_i)
+				var col: Color = _resolve_baked_prop_color(mat, tintable_tokens)
+				_append_surface_to_st(st_all, m, s_i, total_xf, n_basis, col, true)
+		st_all.commit(out_mesh)
+
+	root_inst.free()
+	if out_mesh.get_surface_count() == 0:
+		return null
+	return out_mesh
+
+
+static func _collect_scene_meshes(node: Node, cur_xf: Transform3D, skip_tokens: PackedStringArray, out: Array[Dictionary]) -> void:
+	var low_name: String = node.name.to_lower()
+	for tok: String in skip_tokens:
+		if low_name.contains(tok):
+			return
+	var next_xf: Transform3D = cur_xf
+	if node is Node3D:
+		next_xf = cur_xf * (node as Node3D).transform
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			out.append({"mesh": mi.mesh, "xf": next_xf})
+	for ch: Node in node.get_children():
+		_collect_scene_meshes(ch, next_xf, skip_tokens, out)
+
+
+static func _sanitize_prop_material(mat: Material, mat_key: String) -> Material:
+	if not (mat is BaseMaterial3D):
+		return mat
+	var bmat: BaseMaterial3D = (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+	bmat.metallic = 0.0
+	bmat.roughness = maxf(bmat.roughness, 0.78)
+	bmat.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
+	bmat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+	if mat_key.to_lower().contains("leaf") or mat_key.to_lower().contains("leaves"):
+		bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		bmat.roughness = 0.86
+	return bmat
+
+
+static func _resolve_baked_prop_color(mat: Material, tintable_tokens: PackedStringArray) -> Color:
+	var low: String = mat.resource_name.to_lower() if mat != null else ""
+	for tok: String in tintable_tokens:
+		if low.contains(tok):
+			return Color(0.95, 0.95, 0.95, 1.0)
+	if low.contains("light") or low.contains("farol") or low == "luz":
+		return Color(0.98, 0.91, 0.66, 1.0)
+	if low.contains("lanterna"):
+		return Color(0.82, 0.14, 0.12, 1.0)
+	if low.contains("glass") or low.contains("vidro"):
+		return Color(0.16, 0.21, 0.27, 1.0)
+	if low.contains("cromo"):
+		return Color(0.74, 0.76, 0.80, 1.0)
+	if low.contains("preto") or low.contains("caixa") or low.contains("secundaria") or low.contains("roda"):
+		return Color(0.15, 0.16, 0.18, 1.0)
+	if low.contains("green"):
+		return Color(0.17, 0.23, 0.19, 1.0)
+	if mat is BaseMaterial3D:
+		var ac: Color = (mat as BaseMaterial3D).albedo_color
+		return Color(ac.r, ac.g, ac.b, 1.0)
+	return Color(0.75, 0.75, 0.75, 1.0)
+
+
+static func _append_surface_to_st(
+	st: SurfaceTool,
+	mesh: Mesh,
+	surf_idx: int,
+	xf: Transform3D,
+	n_basis: Basis,
+	override_col: Color,
+	force_col: bool
+) -> void:
+	var arrs: Array = mesh.surface_get_arrays(surf_idx)
+	var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	if verts.is_empty():
+		return
+	var norms: PackedVector3Array = arrs[Mesh.ARRAY_NORMAL] if arrs[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+	var uvs: PackedVector2Array = arrs[Mesh.ARRAY_TEX_UV] if arrs[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	var cols: PackedColorArray = arrs[Mesh.ARRAY_COLOR] if arrs[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	var idxs: PackedInt32Array = arrs[Mesh.ARRAY_INDEX] if arrs[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+
+	if not idxs.is_empty():
+		for idx_i: int in idxs:
+			_emit_transformed_vertex(st, verts, norms, uvs, cols, idx_i, xf, n_basis, override_col, force_col)
+	else:
+		for idx_i: int in range(verts.size()):
+			_emit_transformed_vertex(st, verts, norms, uvs, cols, idx_i, xf, n_basis, override_col, force_col)
+
+
+static func _emit_transformed_vertex(
+	st: SurfaceTool,
+	verts: PackedVector3Array,
+	norms: PackedVector3Array,
+	uvs: PackedVector2Array,
+	cols: PackedColorArray,
+	i: int,
+	xf: Transform3D,
+	n_basis: Basis,
+	override_col: Color,
+	force_col: bool
+) -> void:
+	if i < norms.size():
+		st.set_normal((n_basis * norms[i]).normalized())
+	else:
+		st.set_normal(Vector3.UP)
+	if not force_col and i < uvs.size():
+		st.set_uv(uvs[i])
+	if force_col:
+		st.set_color(override_col)
+	elif i < cols.size():
+		st.set_color(cols[i])
+	st.add_vertex(xf * verts[i])

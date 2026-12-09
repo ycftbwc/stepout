@@ -55,6 +55,15 @@ func _init() -> void:
 		tree_sway_mat.shader = tree_shader
 
 
+func set_detail_level(detail_level: float) -> void:
+	if building_mat != null:
+		building_mat.set_shader_parameter("u_detail_level", detail_level)
+	if impostor_mat != null:
+		impostor_mat.set_shader_parameter("u_detail_level", 0.0)
+	if road_terrain_mat != null:
+		road_terrain_mat.set_shader_parameter("u_detail_level", detail_level)
+
+
 func update_environment_uniforms(
 	origin_offset_m: Vector2,
 	wetness: float,

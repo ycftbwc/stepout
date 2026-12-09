@@ -26,6 +26,11 @@ var target_unix_utc: int = DEFAULT_FIXTURE_UNIX_UTC
 var current_astro: Dictionary = {}
 var current_weather: Dictionary = {}
 var current_pois: Array[Dictionary] = []
+var current_lat_deg: float = DEFAULT_LAT
+var current_lon_deg: float = DEFAULT_LON
+var current_place_name: String = "Châtelet · Paris, FR"
+var _fallback_street_name: String = ""
+var _gps_ref_proj: GeoProjection
 var doorstep_local_pos: Vector3 = Vector3(96.3, 0.15, 106.0)
 var last_status_text: String = DEFAULT_LABEL
 var is_loading: bool = false
@@ -72,6 +77,10 @@ func configure_location(
 	offline_mode = p_offline
 	use_ci_fixture = p_use_fixture
 	target_unix_utc = unix_utc
+	current_lat_deg = lat_deg
+	current_lon_deg = lon_deg
+	_gps_ref_proj = GeoProjection.new(lat_deg, lon_deg, 0.0)
+	_fallback_street_name = ""
 
 	if feature_registry == null:
 		feature_registry = FeatureRegistry.new()
@@ -103,9 +112,11 @@ func configure_location(
 		_chunk_buildings[Vector2i.ZERO] = _fixture_buildings.duplicate()
 		_chunk_roads[Vector2i.ZERO] = _fixture_roads.duplicate()
 		_cache_mutex.unlock()
+		current_place_name = "Châtelet · Paris, FR"
 		last_status_text = DEFAULT_LABEL
 	else:
 		_generate_procedural_district(GeoProjection.region_id(anchor))
+		current_place_name = "%.4f°, %.4f°" % [lat_deg, lon_deg]
 		last_status_text = "Procedural District (%.4f, %.4f)" % [lat_deg, lon_deg]
 
 	var origin_data: Dictionary = provide_chunk_data(Vector2i.ZERO)
@@ -169,6 +180,8 @@ func _worker_load_location(
 	var new_dem_tiles: Dictionary = {}
 	var is_live: bool = false
 	var status_msg: String = ""
+	var resolved_place: String = "%.4f°, %.4f°" % [lat_deg, lon_deg]
+	var resolved_street: String = ""
 
 	if not p_offline:
 		var http: RateLimitedHttp = RateLimitedHttp.new()
@@ -257,6 +270,37 @@ func _worker_load_location(
 					new_pois.append(p)
 				status_msg = "Live OSM (%.4f, %.4f)" % [lat_deg, lon_deg]
 
+		# 4) Nominatim reverse geocode (cached) so player always knows city/district/street
+		var rev_cache_path: String = XdgPaths.get_cache_dir().path_join("rev_%.4f_%.4f.json" % [lat_deg, lon_deg])
+		var rev_dict: Dictionary = {}
+		if FileAccess.file_exists(rev_cache_path):
+			var parsed_rev: Variant = JSON.parse_string(FileAccess.get_file_as_string(rev_cache_path))
+			if parsed_rev is Dictionary:
+				rev_dict = parsed_rev as Dictionary
+		else:
+			rev_dict = NominatimClient.reverse(http, lat_deg, lon_deg)
+			if not rev_dict.is_empty():
+				var f_rev: FileAccess = FileAccess.open(rev_cache_path, FileAccess.WRITE)
+				if f_rev != null:
+					f_rev.store_string(JSON.stringify(rev_dict))
+					f_rev.close()
+		if not rev_dict.is_empty():
+			var addr: Dictionary = rev_dict.get("address", {}) as Dictionary
+			resolved_street = str(addr.get("road", addr.get("pedestrian", addr.get("footway", ""))))
+			var hood: String = str(addr.get("neighbourhood", addr.get("suburb", addr.get("quarter", ""))))
+			var city: String = str(addr.get("city", addr.get("town", addr.get("village", addr.get("state", "")))))
+			var cc: String = str(addr.get("country_code", "")).to_upper()
+			var parts: Array[String] = []
+			if not hood.is_empty():
+				parts.append(hood)
+			if not city.is_empty() and city != hood:
+				parts.append(city)
+			var base_place: String = " · ".join(parts) if not parts.is_empty() else str(rev_dict.get("display_name", "")).split(",")[0]
+			if not cc.is_empty() and not base_place.is_empty():
+				resolved_place = "%s, %s" % [base_place, cc]
+			elif not base_place.is_empty():
+				resolved_place = base_place
+
 	var is_default_paris: bool = absf(lat_deg - DEFAULT_LAT) <= 0.01 and absf(lon_deg - DEFAULT_LON) <= 0.01
 	var fix_dem: Image = null
 	if not is_live:
@@ -270,6 +314,8 @@ func _worker_load_location(
 			fix_dem = _decode_dem_fixture_image()
 			if new_dem_tiles.is_empty() and fix_dem != null:
 				proj = fix_proj
+			if resolved_place.contains("°"):
+				resolved_place = "Châtelet · Paris, FR"
 			status_msg = DEFAULT_LABEL
 		else:
 			_build_procedural_district_into(GeoProjection.region_id(anchor), new_buildings, new_roads)
@@ -313,6 +359,10 @@ func _worker_load_location(
 
 	var payload: Dictionary = {
 		"gen": gen,
+		"lat": lat_deg,
+		"lon": lon_deg,
+		"place_name": resolved_place,
+		"fallback_street": resolved_street,
 		"proj": proj,
 		"astro": astro,
 		"weather": weather,
@@ -349,6 +399,11 @@ func _apply_loaded_location(payload: Dictionary) -> void:
 	_chunk_cache.clear()
 	_cache_mutex.unlock()
 
+	current_lat_deg = float(payload.get("lat", current_lat_deg))
+	current_lon_deg = float(payload.get("lon", current_lon_deg))
+	current_place_name = str(payload.get("place_name", "%.4f°, %.4f°" % [current_lat_deg, current_lon_deg]))
+	_fallback_street_name = str(payload.get("fallback_street", ""))
+	_gps_ref_proj = GeoProjection.new(current_lat_deg, current_lon_deg, 0.0)
 	doorstep_local_pos = payload.get("doorstep", Vector3(96.3, 0.2, 106.0)) as Vector3
 	last_status_text = str(payload.get("status_msg", DEFAULT_LABEL))
 	is_loading = false
@@ -720,3 +775,80 @@ func _is_inside_any_building_list(pt: Vector2, buildings: Array) -> bool:
 		if pt.x >= bmin.x - 1.5 and pt.x <= bmax.x + 1.5 and pt.y >= bmin.y - 1.5 and pt.y <= bmax.y + 1.5:
 			return true
 	return false
+
+
+func get_live_location_context(local_pos: Vector3, origin_offset: Vector2i = Vector2i.ZERO) -> Dictionary:
+	if _gps_ref_proj == null:
+		_gps_ref_proj = GeoProjection.new(current_lat_deg, current_lon_deg, 0.0)
+	var rel_enu: Vector3 = Vector3(local_pos.x - 100.0, local_pos.y, local_pos.z - 100.0)
+	var gps: Dictionary = _gps_ref_proj.enu_to_wgs84(rel_enu, origin_offset)
+	var lat: float = float(gps.get("lat", current_lat_deg))
+	var lon: float = float(gps.get("lon", current_lon_deg))
+
+	var c: Vector2i = GeoProjection.enu_to_chunk(local_pos, origin_offset)
+	var abs_x: float = local_pos.x + float(origin_offset.x) * GeoProjection.CHUNK_SIZE_M
+	var abs_z: float = local_pos.z + float(origin_offset.y) * GeoProjection.CHUNK_SIZE_M
+	var pt_chunk: Vector2 = Vector2(
+		abs_x - float(c.x) * GeoProjection.CHUNK_SIZE_M,
+		abs_z - float(c.y) * GeoProjection.CHUNK_SIZE_M
+	)
+
+	_cache_mutex.lock()
+	var r_list: Array = (_chunk_roads.get(c, []) as Array).duplicate()
+	if r_list.is_empty() and c == Vector2i.ZERO:
+		r_list = _fixture_roads.duplicate()
+	_cache_mutex.unlock()
+
+	var best_street: String = ""
+	var best_dist: float = 34.0
+	for r_v: Variant in r_list:
+		if not (r_v is Dictionary):
+			continue
+		var rd: Dictionary = r_v as Dictionary
+		var rname: String = str(rd.get("name", "")).strip_edges()
+		if rname.is_empty():
+			continue
+		var pts: PackedVector2Array = rd.get("points_enu", rd.get("points", PackedVector2Array())) as PackedVector2Array
+		for i: int in range(pts.size() - 1):
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[i + 1]
+			var ab: Vector2 = b - a
+			var l2: float = ab.length_squared()
+			if l2 < 1e-4:
+				continue
+			var t: float = clampf((pt_chunk - a).dot(ab) / l2, 0.0, 1.0)
+			var d: float = pt_chunk.distance_to(a + ab * t)
+			if d < best_dist:
+				best_dist = d
+				best_street = rname
+
+	if best_street.is_empty() and not _fallback_street_name.is_empty():
+		best_street = _fallback_street_name
+
+	var near_poi: String = ""
+	var best_poi_d: float = 48.0
+	var pt_world: Vector2 = Vector2(abs_x, abs_z)
+	for p_v: Variant in current_pois:
+		if not (p_v is Dictionary):
+			continue
+		var pd: Dictionary = p_v as Dictionary
+		var pname: String = str(pd.get("name", "")).strip_edges()
+		if pname.is_empty():
+			continue
+		var ppos: Vector3 = pd.get("pos_enu", Vector3.ZERO) as Vector3
+		var d_poi: float = pt_world.distance_to(Vector2(ppos.x, ppos.z))
+		if d_poi < best_poi_d:
+			best_poi_d = d_poi
+			near_poi = pname
+
+	var tz_hours: int = clampi(roundi(lon / 15.0), -12, 12)
+	var local_unix: int = target_unix_utc + tz_hours * 3600
+	return {
+		"lat": lat,
+		"lon": lon,
+		"place": current_place_name,
+		"street": best_street,
+		"near_poi": near_poi,
+		"tz_hours": tz_hours,
+		"local_unix": local_unix,
+	}

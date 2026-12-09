@@ -25,7 +25,7 @@ const SCALE_STEPS: Array[float] = [1.0, 0.85, 0.75]
 var feature_registry: FeatureRegistry
 
 var effective_preset: int = Preset.LOW
-var render_scale: float = 1.0
+var render_scale: float = 0.85
 var shed_level: int = 0
 var ring1_enabled: bool = true
 
@@ -38,7 +38,8 @@ var _frame_samples: PackedFloat32Array = PackedFloat32Array()
 var _down_sustain_s: float = 0.0
 var _up_sustain_s: float = 0.0
 var _cooldown_s: float = 0.0
-var _scale_idx: int = 0
+var _scale_idx: int = 1
+var _base_scale_idx: int = 1
 
 
 func _ready() -> void:
@@ -65,7 +66,8 @@ func apply_preset(new_preset: int) -> void:
 		effective_preset = Preset.LOW
 	else:
 		effective_preset = clampi(preset, Preset.LOW, Preset.HIGH)
-	_scale_idx = 0
+	_base_scale_idx = 1 if effective_preset == Preset.LOW else 0
+	_scale_idx = _base_scale_idx
 	render_scale = SCALE_STEPS[_scale_idx]
 	shed_level = 0
 	ring1_enabled = true
@@ -94,7 +96,7 @@ func evaluate_sample(dt_s: float, frame_ms: float, uma_mb: float) -> void:
 			_step_down()
 			_down_sustain_s = 0.0
 			_cooldown_s = STEP_DOWN_COOLDOWN_S
-	elif can_up and (shed_level > 0 or _scale_idx > 0):
+	elif can_up and (shed_level > 0 or _scale_idx > _base_scale_idx):
 		_down_sustain_s = 0.0
 		_up_sustain_s += dt_s
 		if _up_sustain_s >= STEP_UP_SUSTAIN_S and _cooldown_s <= 0.0:
@@ -127,7 +129,7 @@ func _step_down() -> void:
 
 func _step_up() -> void:
 	var changed: bool = false
-	if _scale_idx > 0:
+	if _scale_idx > _base_scale_idx:
 		_scale_idx -= 1
 		render_scale = SCALE_STEPS[_scale_idx]
 		_apply_viewport_scale()
@@ -162,6 +164,7 @@ static func _compute_p95(samples: PackedFloat32Array) -> float:
 	sorted.sort()
 	var idx: int = mini(sorted.size() - 1, int(ceil(float(sorted.size()) * 0.95)) - 1)
 	return sorted[maxi(0, idx)]
+
 
 static func read_process_rss_mb() -> float:
 	var f: FileAccess = FileAccess.open("/proc/self/status", FileAccess.READ)

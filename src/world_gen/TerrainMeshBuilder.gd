@@ -94,6 +94,18 @@ static func build_chunk_terrain_buffers(
 			road_slabs
 		)
 
+	_append_intersection_aprons(
+		roads,
+		heights,
+		chunk_origin_local,
+		chunk_size_m,
+		verts,
+		normals,
+		uvs,
+		colors,
+		indices
+	)
+
 	var imp_verts: PackedVector3Array = PackedVector3Array()
 	var imp_normals: PackedVector3Array = PackedVector3Array()
 	var imp_uvs: PackedVector2Array = PackedVector2Array()
@@ -226,8 +238,8 @@ static func _append_terrain_grid(
 ) -> void:
 	var base_idx: int = verts.size()
 	var step: float = chunk_size_m / float(res - 1)
-	var grass_col: Color = Color(0.68, 0.73, 0.64, 1.0)
-	var courtyard_col: Color = Color(0.64, 0.61, 0.57, 1.0)
+	var grass_col: Color = Color(0.86, 0.90, 0.84, 1.0)
+	var courtyard_col: Color = Color(0.86, 0.84, 0.80, 1.0)
 	var check_urban: bool = not bldg_aabbs.is_empty()
 
 	for iz: int in range(res):
@@ -323,7 +335,7 @@ static func _append_road_ribbons(
 	var road_y_off: float = ROAD_Y_OFFSET_M + class_y_bias
 
 	var asphalt_col: Color = Color(0.95, 0.95, 0.95, 1.0)
-	var sidewalk_col: Color = Color(0.72, 0.72, 0.70, 0.92)
+	var sidewalk_col: Color = Color(0.84, 0.84, 0.82, 0.92)
 	var curb_col: Color = Color(0.55, 0.55, 0.55, 0.90)
 	var paint_col: Color = Color(0.98, 0.88, 0.42, 1.0) if is_primary else Color(0.98, 0.96, 0.92, 1.0)
 
@@ -539,3 +551,83 @@ static func _append_ribbon_quad_normal(
 	else:
 		indices.append(base); indices.append(base + 2); indices.append(base + 1)
 		indices.append(base); indices.append(base + 3); indices.append(base + 2)
+
+
+static func _append_intersection_aprons(
+	roads: Array[Dictionary],
+	heights: PackedFloat32Array,
+	chunk_origin_local: Vector3,
+	chunk_size_m: float,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	if roads.is_empty():
+		return
+
+	var junctions: Array[Dictionary] = []
+	# Polyline bend caps so curved streets never crack on exterior corners
+	for r: Dictionary in roads:
+		var pts: PackedVector2Array = r.get("points_enu", r.get("points", PackedVector2Array()))
+		if pts.size() < 3:
+			continue
+		var hw: float = maxf(float(r.get("width_m", 6.4)), 2.0) * 0.5
+		for j: int in range(1, pts.size() - 1):
+			junctions.append({"pos": pts[j], "rad": hw, "y_bias": 0.004})
+
+	# Distinct road crossings & T-junctions
+	for a_idx: int in range(roads.size()):
+		var ra: Dictionary = roads[a_idx]
+		var pts_a: PackedVector2Array = ra.get("points_enu", ra.get("points", PackedVector2Array()))
+		var hwa: float = maxf(float(ra.get("width_m", 6.4)), 2.0) * 0.5
+		for b_idx: int in range(a_idx + 1, roads.size()):
+			var rb: Dictionary = roads[b_idx]
+			var pts_b: PackedVector2Array = rb.get("points_enu", rb.get("points", PackedVector2Array()))
+			var hwb: float = maxf(float(rb.get("width_m", 6.4)), 2.0) * 0.5
+			var pad_rad: float = maxf(hwa, hwb) + 0.25
+			for ia: int in range(pts_a.size() - 1):
+				var a0: Vector2 = pts_a[ia]
+				var a1: Vector2 = pts_a[ia + 1]
+				for ib: int in range(pts_b.size() - 1):
+					var b0: Vector2 = pts_b[ib]
+					var b1: Vector2 = pts_b[ib + 1]
+					var hit: Variant = Geometry2D.segment_intersects_segment(a0, a1, b0, b1)
+					if hit is Vector2:
+						junctions.append({"pos": hit as Vector2, "rad": pad_rad, "y_bias": 0.0085})
+					else:
+						for ep: Vector2 in [a0, a1]:
+							var ab: Vector2 = b1 - b0
+							var l2: float = ab.length_squared()
+							if l2 < 1e-4:
+								continue
+							var t: float = clampf((ep - b0).dot(ab) / l2, 0.0, 1.0)
+							var closest: Vector2 = b0 + ab * t
+							if ep.distance_to(closest) <= hwb + 0.6:
+								junctions.append({"pos": closest, "rad": pad_rad, "y_bias": 0.0085})
+
+	var asphalt_col: Color = Color(0.95, 0.95, 0.95, 1.0)
+	for j_d: Dictionary in junctions:
+		var c: Vector2 = j_d["pos"] as Vector2
+		var rad: float = float(j_d["rad"])
+		var cy: float = sample_heightgrid_bilinear(heights, c.x, c.y, chunk_origin_local, chunk_size_m) + ROAD_Y_OFFSET_M + float(j_d["y_bias"])
+		var base: int = verts.size()
+		verts.append(Vector3(c.x, cy, c.y))
+		normals.append(Vector3.UP)
+		uvs.append(Vector2(0.24, 0.24))
+		colors.append(asphalt_col)
+		var segs: int = 8
+		for k: int in range(segs):
+			var ang: float = (float(k) / float(segs)) * TAU
+			var ox: float = cos(ang) * rad
+			var oz: float = sin(ang) * rad
+			verts.append(Vector3(c.x + ox, cy, c.y + oz))
+			normals.append(Vector3.UP)
+			uvs.append(Vector2(0.24 + 0.18 * cos(ang), 0.24 + 0.18 * sin(ang)))
+			colors.append(asphalt_col)
+		for k: int in range(segs):
+			var next_k: int = (k + 1) % segs
+			indices.append(base)
+			indices.append(base + 1 + next_k)
+			indices.append(base + 1 + k)

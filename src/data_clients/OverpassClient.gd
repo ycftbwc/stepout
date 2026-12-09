@@ -97,6 +97,9 @@ static func parse_overpass_json(
 					height_m = maxf(2.5, float(h_str))
 			buildings.append({
 				"id": wid,
+				"name": str(tags.get("name", "")),
+				"addr_street": str(tags.get("addr:street", "")),
+				"addr_city": str(tags.get("addr:city", "")),
 				"footprint_enu": pts_enu,
 				"levels": levels,
 				"height_m": height_m,
@@ -117,6 +120,7 @@ static func parse_overpass_json(
 					width_m = maxf(2.0, float(w_str))
 			roads.append({
 				"id": wid,
+				"name": str(tags.get("name", "")),
 				"points_enu": pts_enu,
 				"highway": hw,
 				"lanes": lanes,

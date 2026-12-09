@@ -42,7 +42,9 @@
         "building:colour": "#c4b9a8",
         "building:material": "plaster",
         "shop": "bakery",
-        "opening_hours": "Mo-Sa 07:00-20:00"
+        "opening_hours": "Mo-Sa 07:00-20:00",
+        "name": "Boulangerie Saint-Jacques",
+        "addr:street": "Rue de Rivoli"
       }
     },
     {
@@ -86,7 +88,9 @@
         "building:colour": "#b37b67",
         "building:material": "brick",
         "amenity": "cafe",
-        "opening_hours": "Mo-Su 08:00-22:00"
+        "opening_hours": "Mo-Su 08:00-22:00",
+        "name": "Cafe des Halles",
+        "addr:street": "Rue de Rivoli"
       }
     },
     {
@@ -214,7 +218,9 @@
         "building:levels": "6",
         "roof:shape": "flat",
         "building:colour": "#7d848b",
-        "building:material": "concrete"
+        "building:material": "concrete",
+        "name": "Immeuble Chatelet",
+        "addr:street": "Rue Saint-Martin"
       }
     },
     {
@@ -269,7 +275,7 @@
       "type": "node",
       "id": 26,
       "lat": 48.8566,
-      "lon": 2.35215
+      "lon": 2.35241
     },
     {
       "type": "node",
@@ -289,26 +295,27 @@
         "highway": "primary",
         "lanes": "2",
         "oneway": "yes",
-        "maxspeed": "50"
+        "maxspeed": "50",
+        "name": "Rue de Rivoli"
       }
     },
     {
       "type": "node",
       "id": 28,
       "lat": 48.8566,
-      "lon": 2.35215
+      "lon": 2.35241
     },
     {
       "type": "node",
       "id": 29,
       "lat": 48.8558,
-      "lon": 2.35215
+      "lon": 2.35241
     },
     {
       "type": "node",
       "id": 30,
       "lat": 48.8574,
-      "lon": 2.35215
+      "lon": 2.35241
     },
     {
       "type": "way",
@@ -321,7 +328,8 @@
       "tags": {
         "highway": "residential",
         "lanes": "2",
-        "maxspeed": "30"
+        "maxspeed": "30",
+        "name": "Rue Saint-Martin"
       }
     },
     {
@@ -344,7 +352,8 @@
         32
       ],
       "tags": {
-        "highway": "footway"
+        "highway": "footway",
+        "name": "Passage des Arcades"
       }
     },
     {

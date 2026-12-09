@@ -96,3 +96,45 @@ func test_perf_overlay_report_privacy_and_schema() -> void:
 	assert_bool(report.contains("home_location")).is_false()
 	assert_bool(report.contains("lat")).is_false()
 	assert_bool(report.contains("lon")).is_false()
+
+
+
+func test_audio_wav_is_signed_16bit_no_dc_scream() -> void:
+	var amb: AudioStreamWAV = MainScene.create_ambient_wav()
+	assert_int(amb.format).is_equal(AudioStreamWAV.FORMAT_16_BITS)
+	assert_bool(amb.data.size() >= 16000 * 2).is_true()
+	var sum_s: float = 0.0
+	var max_abs: float = 0.0
+	var n: int = amb.data.size() / 2
+	for i: int in range(n):
+		var v: float = float(amb.data.decode_s16(i * 2)) / 32767.0
+		sum_s += v
+		max_abs = maxf(max_abs, absf(v))
+	assert_float(absf(sum_s / float(n))).is_less(0.02)
+	assert_float(max_abs).is_less(0.36)
+
+	var step: AudioStreamWAV = PlayerController.create_footstep_wav()
+	assert_int(step.format).is_equal(AudioStreamWAV.FORMAT_16_BITS)
+	assert_bool(step.data.size() >= 1000).is_true()
+	var step_sum: float = 0.0
+	var step_n: int = step.data.size() / 2
+	for i: int in range(step_n):
+		step_sum += float(step.data.decode_s16(i * 2)) / 32767.0
+	assert_float(absf(step_sum / float(step_n))).is_less(0.03)
+
+
+func test_overpass_street_name_and_live_location_context() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl.configure_location(
+		GoOutsideController.DEFAULT_LAT,
+		GoOutsideController.DEFAULT_LON,
+		GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
+		true,
+		true
+	)
+	var ctx: Dictionary = ctrl.get_live_location_context(ctrl.doorstep_local_pos, Vector2i.ZERO)
+	assert_bool(str(ctx.get("place", "")).contains("Paris")).is_true()
+	assert_bool(not str(ctx.get("street", "")).is_empty()).is_true()
+	assert_float(absf(float(ctx.get("lat", 0.0)) - GoOutsideController.DEFAULT_LAT)).is_less(0.02)
+	assert_float(absf(float(ctx.get("lon", 0.0)) - GoOutsideController.DEFAULT_LON)).is_less(0.02)
+	ctrl.free()

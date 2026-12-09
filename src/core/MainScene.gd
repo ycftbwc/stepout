@@ -13,6 +13,7 @@ var go_outside: GoOutsideController
 var hud_node: GoOutsideHud
 var _ambient_player: AudioStreamPlayer
 
+var _loc_hud_accum: float = 0.0
 var _ci_phase1: bool = false
 var _ci_smoke: bool = false
 var _ci_switch_test: bool = false
@@ -51,14 +52,19 @@ func _ready() -> void:
 		_run_ci_capture.call_deferred()
 	else:
 		_start_ambient_audio()
+		_set_mouse_capture(true)
 		if hud_node != null:
 			hud_node.play_reveal_fade()
-			hud_node.show_location_toast("Sample District · Ready")
+			hud_node.show_location_toast(go_outside.current_place_name + " · Ready")
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _ci_phase1 or _ci_smoke or _ci_switch_test:
 		return
+	_loc_hud_accum += maxf(0.0, delta)
+	if _loc_hud_accum >= 0.25:
+		_loc_hud_accum = 0.0
+		_sync_live_location_hud()
 	if player != null and third_person_cam != null:
 		player.camera_yaw_rad = third_person_cam.yaw_rad
 		if hud_node != null:
@@ -100,6 +106,7 @@ func _sync_hud_status() -> void:
 	if go_outside.is_loading:
 		badge = "Loading..."
 	hud_node.set_status_full(go_outside.target_unix_utc, w_label, temp_c, badge)
+	_sync_live_location_hud()
 
 
 func _on_step_out_requested(lat: float, lon: float, unix_utc: int, offline: bool, preset_idx: int) -> void:
@@ -138,6 +145,32 @@ func _on_location_ready(status_text: String, _is_live_osm: bool) -> void:
 func _on_hud_modal_toggled(is_open: bool) -> void:
 	if third_person_cam != null:
 		third_person_cam.orbit_enabled = not is_open
+	_set_mouse_capture(not is_open)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _ci_phase1 or _ci_smoke or _ci_switch_test:
+		return
+	if event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE:
+			if hud_node != null and not hud_node.is_modal_open():
+				Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+
+func _set_mouse_capture(captured: bool) -> void:
+	if _ci_phase1 or _ci_smoke or _ci_switch_test:
+		return
+	if DisplayServer.get_name().to_lower().contains("headless"):
+		return
+	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE)
+
+
+func _sync_live_location_hud() -> void:
+	if hud_node == null or go_outside == null or player == null or chunk_streamer == null:
+		return
+	var ctx: Dictionary = go_outside.get_live_location_context(player.position, chunk_streamer.origin_chunk_offset)
+	hud_node.set_live_location(ctx)
 
 
 func _start_ambient_audio() -> void:
@@ -145,8 +178,8 @@ func _start_ambient_audio() -> void:
 		return
 	_ambient_player = AudioStreamPlayer.new()
 	_ambient_player.name = "AmbientAudioPlayer"
-	_ambient_player.volume_db = -28.0
-	_ambient_player.stream = _create_ambient_wav()
+	_ambient_player.volume_db = -34.0
+	_ambient_player.stream = create_ambient_wav()
 	add_child(_ambient_player)
 	_ambient_player.play()
 
@@ -154,28 +187,34 @@ func _start_ambient_audio() -> void:
 func _update_ambient_audio(rain_val: float) -> void:
 	if _ambient_player == null:
 		return
-	var target_db: float = lerpf(-28.0, -15.0, clampf(rain_val, 0.0, 1.0))
+	var target_db: float = lerpf(-34.0, -18.0, clampf(rain_val, 0.0, 1.0))
 	_ambient_player.volume_db = target_db
 
 
-static func _create_ambient_wav() -> AudioStreamWAV:
+static func create_ambient_wav() -> AudioStreamWAV:
 	var sample_rate: int = 16000
 	var num_samples: int = sample_rate * 2 # 2s seamless breeze/rain loop
 	var data: PackedByteArray = PackedByteArray()
-	data.resize(num_samples)
+	data.resize(num_samples * 2)
 	var lp1: float = 0.0
 	var lp2: float = 0.0
+	var hp_prev: float = 0.0
+	var hp_out: float = 0.0
 	var seed_val: int = 1337
 	for i: int in range(num_samples):
 		seed_val = (seed_val * 1103515245 + 12345) & 0x7FFFFFFF
 		var rnd: float = (float(seed_val % 2000) / 1000.0) - 1.0
-		lp1 = lerpf(lp1, rnd, 0.14)
-		lp2 = lerpf(lp2, lp1, 0.25)
-		var gust: float = 0.65 + 0.35 * sin((float(i) / float(num_samples)) * TAU)
-		var s: float = clampf(lp2 * gust * 0.45, -1.0, 1.0)
-		data[i] = int(roundf((s * 0.5 + 0.5) * 255.0))
+		lp1 = lerpf(lp1, rnd, 0.10)
+		lp2 = lerpf(lp2, lp1, 0.18)
+		hp_out = 0.96 * (hp_out + lp2 - hp_prev)
+		hp_prev = lp2
+		var phase: float = float(i) / float(num_samples)
+		var edge_fade: float = sin(clampf(phase * 40.0, 0.0, 1.0) * PI * 0.5) * sin(clampf((1.0 - phase) * 40.0, 0.0, 1.0) * PI * 0.5)
+		var gust: float = 0.65 + 0.35 * sin(phase * TAU)
+		var s: float = clampf(hp_out * gust * edge_fade * 0.18, -0.35, 0.35)
+		data.encode_s16(i * 2, int(roundf(s * 32767.0)))
 	var wav: AudioStreamWAV = AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_8_BITS
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = sample_rate
 	wav.stereo = false
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
@@ -183,6 +222,10 @@ static func _create_ambient_wav() -> AudioStreamWAV:
 	wav.loop_end = num_samples
 	wav.data = data
 	return wav
+
+
+static func _create_ambient_wav() -> AudioStreamWAV:
+	return create_ambient_wav()
 
 
 func _build_scene_tree() -> void:

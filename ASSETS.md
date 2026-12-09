@@ -21,6 +21,24 @@
 | `assets/data/sample_district/open_meteo_sample.json` | Bundled offline starter district hourly weather | Deterministic fixture (`tools/ci/generate_fixtures.py`) | **CC0 1.0** (Project synthetic) | 2026-12-09 |
 | `assets/data/sample_district/terrarium_15_tile.png` | `256×256` bundled Terrarium RGB elevation fixture | Deterministic fixture (`tools/ci/generate_fixtures.py`) | **CC0 1.0** (Project synthetic) | 2026-12-09 |
 
+
+### Bundled CC0 Photorealistic & 3D Assets (Phase 1 Realism Pass)
+
+| Asset Path | Purpose | Source URL | License |
+|---|---|---|---|
+| `assets/meshes/cc0/player/stepout_human.gltf` | Godot Standard rigged player character (46 animations, clothed vertex colors) | `https://github.com/J-Ponzo/gltf-universal-animation-library` (Quaternius) | **CC0 1.0** |
+| `assets/meshes/cc0/player/stepout_human.bin` | Binary geometry/animation buffer for `stepout_human.gltf` | `https://github.com/J-Ponzo/gltf-universal-animation-library` (Quaternius) | **CC0 1.0** |
+| `assets/meshes/cc0/bench/bench.gltf` | Photorealistic CC0 painted wooden park bench (`630` tris) | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
+| `assets/meshes/cc0/bench/painted_wooden_bench.bin` | Binary geometry buffer for `bench.gltf` | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
+| `assets/meshes/cc0/bench/textures/painted_wooden_bench_arm_1k.jpg` | `512×512` downscaled bench AO/Roughness/Metallic map | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
+| `assets/meshes/cc0/bench/textures/painted_wooden_bench_diff_1k.jpg` | `512×512` downscaled bench diffuse albedo map | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
+| `assets/meshes/cc0/bench/textures/painted_wooden_bench_nor_gl_1k.jpg` | `512×512` downscaled bench OpenGL tangent normal map | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
+| `assets/meshes/cc0/tree/tree_park.glb` | CC0 deciduous park tree (`882` tris, textured foliage) | `https://github.com/ToxSam/cc0-models-Polygonal-Mind/blob/main/projects/MomusPark/Tree_01_Art.glb` | **CC0 1.0** |
+| `assets/meshes/cc0/lamp/streetlight.glb` | CC0 curved streetlamp (`1,028` tris) | `https://github.com/trebeljahr/quaternius-showcase/blob/main/public/glb/street_pack/Streetlight_Single.glb` | **CC0 1.0** |
+| `assets/meshes/cc0/car/sedan.glb` | CC0 low-poly sculpted street car (`brasa.glb`) | `https://github.com/kayquer/scitizia-frota-64/blob/main/modelos/brasa.glb` | **CC0 1.0** |
+
+*Atlas Sources:* Terrain, asphalt, sidewalk, cobblestone, brickwork, lime plaster, and slate roof channels in `assets/atlases/*` combine **Poly Haven CC0** 1K photography (`asphalt_02`, `concrete_floor_02`, `leafy_grass`, `cobblestone_floor_01`, `plaster_brick_01`, `red_brick`, `grey_roof_01` — `https://api.polyhaven.com`) with orthographic window/storefront cutouts generated cleanly via Gemini `image-generator`.
+
 ---
 
 ## 2. External CC0 Packs (Downloaded & Harmonized in CI — Upcoming Phases)

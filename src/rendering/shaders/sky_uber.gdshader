@@ -1,12 +1,13 @@
 shader_type sky;
 
-uniform vec4 u_sky_top_col : source_color = vec4(0.32, 0.52, 0.78, 1.0);
-uniform vec4 u_horizon_col : source_color = vec4(0.72, 0.79, 0.86, 1.0);
+uniform vec4 u_sky_top_col : source_color = vec4(0.18, 0.42, 0.74, 1.0);
+uniform vec4 u_horizon_col : source_color = vec4(0.62, 0.74, 0.86, 1.0);
 uniform vec4 u_ground_col : source_color = vec4(0.14, 0.16, 0.18, 1.0);
 uniform vec4 u_sun_col : source_color = vec4(1.0, 0.92, 0.78, 1.0);
 uniform vec3 u_sun_dir = vec3(0.4, 0.7, -0.5);
 uniform float u_cloud_cover : hint_range(0.0, 1.0) = 0.2;
 uniform float u_night_factor : hint_range(0.0, 1.0) = 0.0;
+uniform float u_detail_level : hint_range(0.0, 1.0) = 0.0;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -23,12 +24,6 @@ float noise2d(vec2 p) {
 	float c = hash21(i + vec2(0.0, 1.0));
 	float d = hash21(i + vec2(1.0, 1.0));
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm2(vec2 p) {
-	float v = 0.5 * noise2d(p);
-	v += 0.25 * noise2d(p * 2.07 + vec2(13.1, 7.7));
-	return v / 0.75;
 }
 
 void sky() {
@@ -48,16 +43,17 @@ void sky() {
 	float day_vis = 1.0 - u_night_factor * 0.85;
 	base_col += u_sun_col.rgb * (sun_disc * 2.2 + mie_halo) * day_vis * (1.0 - below_horizon * 0.85);
 
-	if (y > 0.01 && u_cloud_cover > 0.01) {
-		vec2 cloud_uv = dir.xz / (y + 0.18) * 1.15 + vec2(TIME * 0.015, TIME * 0.006);
-		float n = fbm2(cloud_uv);
+	if (y > 0.02 && u_cloud_cover > 0.01) {
+		vec2 cloud_uv = dir.xz / (y + 0.18) * 1.15 + vec2(TIME * 0.014, TIME * 0.005);
+		float n = noise2d(cloud_uv);
+		if (u_detail_level > 0.5) {
+			n = n * 0.67 + noise2d(cloud_uv * 2.07 + vec2(13.1, 7.7)) * 0.33;
+		}
 		float thresh = mix(0.64, 0.28, u_cloud_cover);
-		float cloud_mask = smoothstep(thresh, thresh + 0.22, n);
-		cloud_mask *= smoothstep(0.01, 0.18, y);
-
-		vec3 cloud_lit = mix(vec3(0.95, 0.96, 0.98), u_sun_col.rgb * 1.10, pow(sun_dot, 3.0) * 0.55);
+		float cloud_mask = smoothstep(thresh, thresh + 0.22, n) * smoothstep(0.02, 0.18, y);
+		vec3 cloud_lit = mix(vec3(0.94, 0.96, 0.98), u_sun_col.rgb * 1.10, pow(sun_dot, 3.0) * 0.55);
 		cloud_lit = mix(cloud_lit, u_sky_top_col.rgb * 0.65, u_night_factor * 0.78);
-		base_col = mix(base_col, cloud_lit, cloud_mask * 0.76);
+		base_col = mix(base_col, cloud_lit, cloud_mask * 0.74);
 	}
 
 	if (u_night_factor > 0.35 && y > 0.05) {
@@ -67,9 +63,8 @@ void sky() {
 		float star_val = hash21(star_id);
 		float star_on = step(0.991, star_val);
 		float star_dot = smoothstep(0.28, 0.04, length(star_f));
-		float star_twinkle = 0.78 + 0.22 * sin(TIME * 2.3 + star_val * 62.8);
 		float star_fade = smoothstep(0.35, 0.85, u_night_factor) * smoothstep(0.05, 0.25, y);
-		base_col += vec3(0.88, 0.93, 1.0) * star_on * star_dot * star_twinkle * star_fade * 0.85;
+		base_col += vec3(0.88, 0.93, 1.0) * star_on * star_dot * star_fade * 0.85;
 	}
 
 	COLOR = base_col;
