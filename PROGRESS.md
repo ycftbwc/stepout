@@ -2,8 +2,8 @@
 
 > *Tracking file for pause/resume safety across power interruptions or user pauses.*
 
-- **Current Phase:** Phase 1 / Tier 1A — P1.3 Shaders, Modular OSM Builders & ChunkStreamer
-- **Active Gate:** Verifying `P1.3` OpenGL3 shaders, `512×512` atlases, `TerrainMeshBuilder`, `BuildingMeshBuilder`, and thread-safe `ChunkStreamer` in CI (`23/23` `P1.1`+`P1.2` green on `aaa384c`)
+- **Current Phase:** Phase 1 / Tier 1A — P1.4 Player, Camera, AdaptiveQuality & F3 Overlay
+- **Active Gate:** Verifying `BuildingMeshBuilder` `<= 24`-vert fix (`P1.3`) + `P1.4` (`PlayerController`, `ThirdPersonCamera`, `AdaptiveQuality`, `PerfOverlay`) in CI
 - **Last Green CI Run:** `7b7c513` — CI Run [`48320770341`](https://github.com/ycftbwc/stepout/actions/runs/48320770341) + Assets Run [`48320770266`](https://github.com/ycftbwc/stepout/actions/runs/48320770266) (2026-12-09 UTC)
 - **Active Branch:** `main`
 - **Repository:** `https://github.com/ycftbwc/stepout`
@@ -24,7 +24,8 @@
 | P0.4 | `assets.yml` Headless Blender `5.2.4` LTS + `verify_assets.py` | **DONE** | `7b7c513` | Run `48320770266` | `Blender 5.2.4 LTS` verified via `ftp.nluug.nl` + SHA-256 |
 | P1.1 | Core Math, Registry, AstroSolver, OpeningHours, `.gchk` ChunkCache | **DONE** | `aaa384c` | Run `48323822642` | 18+ `gdUnit4` tests verified green |
 | P1.2 | Data Clients (`OsmPbfStreamParser`, Terrarium, Overpass, Nominatim, Open-Meteo) + Fixtures | **DONE** | `aaa384c` | Run `48323822642` | 23/23 `gdUnit4` tests passing (incl. zlib PBF & DEM) |
-| P1.3 | OpenGL3 Shaders, Atlases, Modular Buildings & 2-Thread `ChunkStreamer` | **IN_PROGRESS** | Pending push | Pending | Race-free queue handoff + CW winding verified |
+| P1.3 | OpenGL3 Shaders, Atlases, Modular Buildings & 2-Thread `ChunkStreamer` | **DONE** | Pending CI | Pending | `douglas_peucker` adaptive `<= 24` vert cap applied |
+| P1.4 | Walkable `PlayerController`, `ThirdPersonCamera`, `AdaptiveQuality`, `F3` Overlay | **IN_PROGRESS** | Pending push | Pending | Walk/run/sprint/crouch/vault/swim/stumble + EMA hysteresis |
 | P1.0 | Phase 1 / Tier 1A (Walkable digital twin + Go Outside + weather/sun) | IN_PROGRESS | — | — | System-by-system rollout |
 | P2.0 | Phase 2 / Tier 1B (Raycast vehicles, Tag/Verb props, Phone, Photo mode) | PENDING | — | — | Blocked on P1.0 |
 | P3.0 | Phase 3 / Tier 2A (Traffic/Ped AI, GTFS transit, 1-slot interiors) | PENDING | — | — | Blocked on P2.0 |

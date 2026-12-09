@@ -20,7 +20,13 @@ static func douglas_peucker(pts: PackedVector2Array, epsilon: float = 0.5) -> Pa
 	var work: PackedVector2Array = pts
 	if work.size() > 3 and work[0].distance_to(work[work.size() - 1]) < 0.01:
 		work = work.slice(0, work.size() - 1)
-	var res: PackedVector2Array = _dp_recursive(work, epsilon)
+	var eps: float = maxf(0.05, epsilon)
+	var res: PackedVector2Array = _dp_recursive(work, eps)
+	var guard: int = 0
+	while res.size() > MAX_FOOTPRINT_VERTS and guard < 8:
+		eps *= 1.5
+		res = _dp_recursive(work, eps)
+		guard += 1
 	if res.size() < 3 and work.size() >= 3:
 		return PackedVector2Array([work[0], work[work.size() / 3], work[(2 * work.size()) / 3]])
 	return res
