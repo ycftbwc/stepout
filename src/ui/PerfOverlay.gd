@@ -124,15 +124,7 @@ func _build_ui() -> void:
 
 
 static func read_process_rss_mb() -> float:
-	var f: FileAccess = FileAccess.open("/proc/self/status", FileAccess.READ)
-	if f != null:
-		while not f.eof_reached():
-			var line: String = f.get_line()
-			if line.begins_with("VmRSS:"):
-				var parts: PackedStringArray = line.substr(6).strip_edges().split(" ", false)
-				if not parts.is_empty():
-					return float(parts[0].to_int()) / 1024.0
-	return float(OS.get_static_memory_usage()) / (1024.0 * 1024.0)
+	return AdaptiveQuality.read_process_rss_mb()
 
 
 static func build_report_text(stats: Dictionary) -> String:

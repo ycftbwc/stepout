@@ -54,7 +54,7 @@ func _process(delta: float) -> void:
 	var dt: float = _sample_accum_s
 	_sample_accum_s = 0.0
 	var frame_ms: float = 1000.0 / maxf(1.0, Engine.get_frames_per_second())
-	var rss_mb: float = PerfOverlay.read_process_rss_mb()
+	var rss_mb: float = AdaptiveQuality.read_process_rss_mb()
 	var vram_mb: float = float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / (1024.0 * 1024.0)
 	evaluate_sample(dt, frame_ms, rss_mb + vram_mb)
 
@@ -162,3 +162,14 @@ static func _compute_p95(samples: PackedFloat32Array) -> float:
 	sorted.sort()
 	var idx: int = mini(sorted.size() - 1, int(ceil(float(sorted.size()) * 0.95)) - 1)
 	return sorted[maxi(0, idx)]
+
+static func read_process_rss_mb() -> float:
+	var f: FileAccess = FileAccess.open("/proc/self/status", FileAccess.READ)
+	if f != null:
+		while not f.eof_reached():
+			var line: String = f.get_line()
+			if line.begins_with("VmRSS:"):
+				var parts: PackedStringArray = line.substr(6).strip_edges().split(" ", false)
+				if not parts.is_empty():
+					return float(parts[0].to_int()) / 1024.0
+	return float(OS.get_static_memory_usage()) / (1024.0 * 1024.0)
