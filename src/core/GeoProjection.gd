@@ -50,13 +50,17 @@ func wgs84_to_enu(
 func enu_to_wgs84(
 	pos: Vector3,
 	origin_chunk_offset: Vector2i = Vector2i.ZERO
-) -> Vector3:
+) -> Dictionary:
 	var abs_x: float = pos.x + float(origin_chunk_offset.x) * CHUNK_SIZE_M
 	var abs_z: float = pos.z + float(origin_chunk_offset.y) * CHUNK_SIZE_M
 	var lat_deg: float = anchor_lat - abs_z / lat_m_per_deg
 	var lon_deg: float = anchor_lon + abs_x / lon_m_per_deg
 	var elev_m: float = anchor_elev_m + pos.y
-	return Vector3(lat_deg, lon_deg, elev_m)
+	return {
+		"lat": lat_deg,
+		"lon": lon_deg,
+		"elev_m": elev_m,
+	}
 
 
 static func enu_to_chunk(
@@ -86,6 +90,14 @@ static func compute_rebase_delta(local_pos: Vector3) -> Vector2i:
 			int(round(local_pos.z / CHUNK_SIZE_M))
 		)
 	return Vector2i.ZERO
+
+
+static func latlon_to_slippy_f64(lat_deg: float, lon_deg: float, zoom: int) -> PackedFloat64Array:
+	var n: float = pow(2.0, float(zoom))
+	var lat_rad: float = deg_to_rad(clampf(lat_deg, -85.05112878, 85.05112878))
+	var tx: float = (lon_deg + 180.0) / 360.0 * n
+	var ty: float = (1.0 - asinh(tan(lat_rad)) / PI) / 2.0 * n
+	return PackedFloat64Array([tx, ty])
 
 
 static func latlon_to_slippy(lat_deg: float, lon_deg: float, zoom: int) -> Vector2:

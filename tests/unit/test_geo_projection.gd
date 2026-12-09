@@ -33,17 +33,17 @@ func test_wgs84_enu_roundtrip() -> void:
 	var target_elev := 42.75
 
 	var enu: Vector3 = proj.wgs84_to_enu(target_lat, target_lon, target_elev)
-	var back: Vector3 = proj.enu_to_wgs84(enu)
-	var enu_back: Vector3 = proj.wgs84_to_enu(back.x, back.y, back.z)
+	var back: Dictionary = proj.enu_to_wgs84(enu)
+	var enu_back: Vector3 = proj.wgs84_to_enu(float(back["lat"]), float(back["lon"]), float(back["elev_m"]))
 
 	assert_float(enu.distance_to(enu_back)).is_less(1e-4)
-	assert_float(back.z).is_equal_approx(target_elev, 1e-4)
+	assert_float(float(back["elev_m"])).is_equal_approx(target_elev, 1e-4)
 
 
 func test_floating_origin_rebase_preserves_wgs84_and_chunk() -> void:
 	var proj := GeoProjection.new(48.8566, 2.3522, 0.0)
 	var local_pos := Vector3(2150.0, 12.0, -2050.0)
-	var wgs_before: Vector3 = proj.enu_to_wgs84(local_pos, Vector2i.ZERO)
+	var wgs_before: Dictionary = proj.enu_to_wgs84(local_pos, Vector2i.ZERO)
 	var chunk_before: Vector2i = GeoProjection.enu_to_chunk(local_pos, Vector2i.ZERO)
 
 	var delta: Vector2i = GeoProjection.compute_rebase_delta(local_pos)
@@ -54,13 +54,13 @@ func test_floating_origin_rebase_preserves_wgs84_and_chunk() -> void:
 		local_pos.y,
 		local_pos.z - float(delta.y) * GeoProjection.CHUNK_SIZE_M
 	)
-	var wgs_after: Vector3 = proj.enu_to_wgs84(rebased_pos, delta)
+	var wgs_after: Dictionary = proj.enu_to_wgs84(rebased_pos, delta)
 	var chunk_after: Vector2i = GeoProjection.enu_to_chunk(rebased_pos, delta)
 
 	assert_vector(chunk_after).is_equal(chunk_before)
-	assert_float(absf(wgs_after.x - wgs_before.x)).is_less(1e-6)
-	assert_float(absf(wgs_after.y - wgs_before.y)).is_less(1e-6)
-	assert_float(absf(wgs_after.z - wgs_before.z)).is_less(1e-4)
+	assert_float(absf(float(wgs_after["lat"]) - float(wgs_before["lat"]))).is_less(1e-8)
+	assert_float(absf(float(wgs_after["lon"]) - float(wgs_before["lon"]))).is_less(1e-8)
+	assert_float(absf(float(wgs_after["elev_m"]) - float(wgs_before["elev_m"]))).is_less(1e-4)
 
 	var origin_enu: Vector3 = GeoProjection.chunk_origin_enu(chunk_after, delta)
 	assert_float(origin_enu.x).is_less_equal(rebased_pos.x)

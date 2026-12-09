@@ -2,8 +2,8 @@
 
 > *Tracking file for pause/resume safety across power interruptions or user pauses.*
 
-- **Current Phase:** Phase 1 / Tier 1A — P1.1 Core Math, Registry, Astro & Cache
-- **Active Gate:** Verifying Phase 1.1 (`P1.1`) `gdUnit4` suites (`GeoProjection`, `WorldTags`/`Verbs`/`FeatureRegistry`, `AstroSolver`, `OpeningHoursParser`, `ChunkCache`)
+- **Current Phase:** Phase 1 / Tier 1A — P1.2 Data Clients & Offline Fixtures
+- **Active Gate:** Verifying `P1.1` + `P1.2` (`GeoProjection` f64 fix + `OsmPbfStreamParser` zlib, `TerrariumDemClient`, `OverpassClient`, `NominatimClient`, `OpenMeteoClient`, `RateLimitedHttp`) in CI
 - **Last Green CI Run:** `7b7c513` — CI Run [`48320770341`](https://github.com/ycftbwc/stepout/actions/runs/48320770341) + Assets Run [`48320770266`](https://github.com/ycftbwc/stepout/actions/runs/48320770266) (2026-12-09 UTC)
 - **Active Branch:** `main`
 - **Repository:** `https://github.com/ycftbwc/stepout`
@@ -22,7 +22,8 @@
 | P0.2 | GitHub Repo + `STYLE_GUIDE.md` + `ASSETS.md` + `README.md` + `release.yml` | **DONE** | `98564be` | — | Provenance & workflows committed |
 | P0.3 | Step 3 CI Smoke (`ci.yml`, `ci_smoke.tscn`, `gdUnit4`, `xvfb` PNG, AppImage) | **DONE** | `7b7c513` | Run `48320770341` | `gdUnit4` 2/2, `252.2 MB` AppImage RSS, `3` draw calls |
 | P0.4 | `assets.yml` Headless Blender `5.2.4` LTS + `verify_assets.py` | **DONE** | `7b7c513` | Run `48320770266` | `Blender 5.2.4 LTS` verified via `ftp.nluug.nl` + SHA-256 |
-| P1.1 | Core Math, Registry, AstroSolver, OpeningHours, `.gchk` ChunkCache | **IN_PROGRESS** | Pending push | Pending | 8 GDScript modules + 3 gdUnit4 test suites |
+| P1.1 | Core Math, Registry, AstroSolver, OpeningHours, `.gchk` ChunkCache | **DONE** | Pending CI | Pending | `GeoProjection` updated to f64 `Dictionary` roundtrip |
+| P1.2 | Data Clients (`OsmPbfStreamParser`, Terrarium, Overpass, Nominatim, Open-Meteo) + Fixtures | **IN_PROGRESS** | Pending push | Pending | 6 GDScript clients + deterministic offline CI fixtures |
 | P1.0 | Phase 1 / Tier 1A (Walkable digital twin + Go Outside + weather/sun) | IN_PROGRESS | — | — | System-by-system rollout |
 | P2.0 | Phase 2 / Tier 1B (Raycast vehicles, Tag/Verb props, Phone, Photo mode) | PENDING | — | — | Blocked on P1.0 |
 | P3.0 | Phase 3 / Tier 2A (Traffic/Ped AI, GTFS transit, 1-slot interiors) | PENDING | — | — | Blocked on P2.0 |

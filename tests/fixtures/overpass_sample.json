@@ -1,0 +1,411 @@
+{
+  "version": 0.6,
+  "elements": [
+    {
+      "type": "node",
+      "id": 1,
+      "lat": 48.8562,
+      "lon": 2.3516
+    },
+    {
+      "type": "node",
+      "id": 2,
+      "lat": 48.8562,
+      "lon": 2.35184
+    },
+    {
+      "type": "node",
+      "id": 3,
+      "lat": 48.85638,
+      "lon": 2.35184
+    },
+    {
+      "type": "node",
+      "id": 4,
+      "lat": 48.85638,
+      "lon": 2.3516
+    },
+    {
+      "type": "way",
+      "id": 101,
+      "nodes": [
+        1,
+        2,
+        3,
+        4,
+        1
+      ],
+      "tags": {
+        "building": "apartments",
+        "building:levels": "5",
+        "roof:shape": "flat",
+        "building:colour": "#c4b9a8",
+        "building:material": "plaster",
+        "shop": "bakery",
+        "opening_hours": "Mo-Sa 07:00-20:00"
+      }
+    },
+    {
+      "type": "node",
+      "id": 5,
+      "lat": 48.8562,
+      "lon": 2.35205
+    },
+    {
+      "type": "node",
+      "id": 6,
+      "lat": 48.8562,
+      "lon": 2.35227
+    },
+    {
+      "type": "node",
+      "id": 7,
+      "lat": 48.85638,
+      "lon": 2.35227
+    },
+    {
+      "type": "node",
+      "id": 8,
+      "lat": 48.85638,
+      "lon": 2.35205
+    },
+    {
+      "type": "way",
+      "id": 102,
+      "nodes": [
+        5,
+        6,
+        7,
+        8,
+        5
+      ],
+      "tags": {
+        "building": "commercial",
+        "building:levels": "3",
+        "roof:shape": "gabled",
+        "building:colour": "#b37b67",
+        "building:material": "brick",
+        "amenity": "cafe",
+        "opening_hours": "Mo-Su 08:00-22:00"
+      }
+    },
+    {
+      "type": "node",
+      "id": 9,
+      "lat": 48.8562,
+      "lon": 2.35255
+    },
+    {
+      "type": "node",
+      "id": 10,
+      "lat": 48.8562,
+      "lon": 2.35279
+    },
+    {
+      "type": "node",
+      "id": 11,
+      "lat": 48.85638,
+      "lon": 2.35279
+    },
+    {
+      "type": "node",
+      "id": 12,
+      "lat": 48.85638,
+      "lon": 2.35255
+    },
+    {
+      "type": "way",
+      "id": 103,
+      "nodes": [
+        9,
+        10,
+        11,
+        12,
+        9
+      ],
+      "tags": {
+        "building": "residential",
+        "building:levels": "4",
+        "roof:shape": "hipped",
+        "building:colour": "#9ea6ad",
+        "building:material": "concrete"
+      }
+    },
+    {
+      "type": "node",
+      "id": 13,
+      "lat": 48.8569,
+      "lon": 2.3516
+    },
+    {
+      "type": "node",
+      "id": 14,
+      "lat": 48.8569,
+      "lon": 2.35184
+    },
+    {
+      "type": "node",
+      "id": 15,
+      "lat": 48.8571,
+      "lon": 2.35184
+    },
+    {
+      "type": "node",
+      "id": 16,
+      "lat": 48.8571,
+      "lon": 2.3516
+    },
+    {
+      "type": "way",
+      "id": 104,
+      "nodes": [
+        13,
+        14,
+        15,
+        16,
+        13
+      ],
+      "tags": {
+        "building": "retail",
+        "building:levels": "2",
+        "roof:shape": "flat",
+        "building:colour": "#b8afa2",
+        "building:material": "concrete",
+        "shop": "supermarket",
+        "opening_hours": "Mo-Su 07:30-22:30"
+      }
+    },
+    {
+      "type": "node",
+      "id": 17,
+      "lat": 48.8569,
+      "lon": 2.35205
+    },
+    {
+      "type": "node",
+      "id": 18,
+      "lat": 48.8569,
+      "lon": 2.35227
+    },
+    {
+      "type": "node",
+      "id": 19,
+      "lat": 48.8571,
+      "lon": 2.35227
+    },
+    {
+      "type": "node",
+      "id": 20,
+      "lat": 48.8571,
+      "lon": 2.35205
+    },
+    {
+      "type": "way",
+      "id": 105,
+      "nodes": [
+        17,
+        18,
+        19,
+        20,
+        17
+      ],
+      "tags": {
+        "building": "office",
+        "building:levels": "6",
+        "roof:shape": "flat",
+        "building:colour": "#7d848b",
+        "building:material": "concrete"
+      }
+    },
+    {
+      "type": "node",
+      "id": 21,
+      "lat": 48.8569,
+      "lon": 2.35255
+    },
+    {
+      "type": "node",
+      "id": 22,
+      "lat": 48.8569,
+      "lon": 2.35277
+    },
+    {
+      "type": "node",
+      "id": 23,
+      "lat": 48.85706,
+      "lon": 2.35277
+    },
+    {
+      "type": "node",
+      "id": 24,
+      "lat": 48.85706,
+      "lon": 2.35255
+    },
+    {
+      "type": "way",
+      "id": 106,
+      "nodes": [
+        21,
+        22,
+        23,
+        24,
+        21
+      ],
+      "tags": {
+        "building": "house",
+        "building:levels": "2",
+        "roof:shape": "gabled",
+        "building:colour": "#c7c4bc",
+        "building:material": "plaster"
+      }
+    },
+    {
+      "type": "node",
+      "id": 25,
+      "lat": 48.8566,
+      "lon": 2.3512
+    },
+    {
+      "type": "node",
+      "id": 26,
+      "lat": 48.8566,
+      "lon": 2.35215
+    },
+    {
+      "type": "node",
+      "id": 27,
+      "lat": 48.8566,
+      "lon": 2.3532
+    },
+    {
+      "type": "way",
+      "id": 201,
+      "nodes": [
+        25,
+        26,
+        27
+      ],
+      "tags": {
+        "highway": "primary",
+        "lanes": "2",
+        "oneway": "yes",
+        "maxspeed": "50"
+      }
+    },
+    {
+      "type": "node",
+      "id": 28,
+      "lat": 48.8566,
+      "lon": 2.35215
+    },
+    {
+      "type": "node",
+      "id": 29,
+      "lat": 48.8558,
+      "lon": 2.35215
+    },
+    {
+      "type": "node",
+      "id": 30,
+      "lat": 48.8574,
+      "lon": 2.35215
+    },
+    {
+      "type": "way",
+      "id": 202,
+      "nodes": [
+        28,
+        29,
+        30
+      ],
+      "tags": {
+        "highway": "residential",
+        "lanes": "2",
+        "maxspeed": "30"
+      }
+    },
+    {
+      "type": "node",
+      "id": 31,
+      "lat": 48.8566,
+      "lon": 2.3532
+    },
+    {
+      "type": "node",
+      "id": 32,
+      "lat": 48.8572,
+      "lon": 2.3532
+    },
+    {
+      "type": "way",
+      "id": 203,
+      "nodes": [
+        31,
+        32
+      ],
+      "tags": {
+        "highway": "footway"
+      }
+    },
+    {
+      "type": "node",
+      "id": 33,
+      "lat": 48.8557,
+      "lon": 2.35245
+    },
+    {
+      "type": "node",
+      "id": 34,
+      "lat": 48.8557,
+      "lon": 2.3531
+    },
+    {
+      "type": "node",
+      "id": 35,
+      "lat": 48.85605,
+      "lon": 2.3531
+    },
+    {
+      "type": "node",
+      "id": 36,
+      "lat": 48.85605,
+      "lon": 2.35245
+    },
+    {
+      "type": "way",
+      "id": 301,
+      "nodes": [
+        33,
+        34,
+        35,
+        36,
+        33
+      ],
+      "tags": {
+        "landuse": "park",
+        "name": "Square Sample"
+      }
+    },
+    {
+      "type": "node",
+      "id": 401,
+      "lat": 48.85655,
+      "lon": 2.3522,
+      "tags": {
+        "amenity": "pharmacy",
+        "name": "Pharmacie Centrale",
+        "opening_hours": "24/7"
+      }
+    },
+    {
+      "type": "node",
+      "id": 402,
+      "lat": 48.85662,
+      "lon": 2.3528,
+      "tags": {
+        "public_transport": "platform",
+        "name": "Hotel de Ville"
+      }
+    }
+  ]
+}
