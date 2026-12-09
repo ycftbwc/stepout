@@ -57,16 +57,16 @@ var _global_cars_mmi: MultiMeshInstance3D
 var _global_pools_mmi: MultiMeshInstance3D
 var _global_props_dirty: bool = false
 
-const CC0_TREE_PATH: String = "res://assets/meshes/cc0/tree/tree_park.glb"
+const CC0_TREE_PATH: String = "res://assets/meshes/cc0/tree/tree_park.gltf"
 const CC0_LAMP_PATH: String = "res://assets/meshes/cc0/lamp/streetlight.glb"
 const CC0_BENCH_PATH: String = "res://assets/meshes/cc0/bench/bench.gltf"
 const CC0_CAR_PATH: String = "res://assets/meshes/cc0/car/sedan.glb"
 
-const MAX_GLOBAL_TREES: int = 18
-const MAX_GLOBAL_LAMPS: int = 12
-const MAX_GLOBAL_BENCHES: int = 8
-const MAX_GLOBAL_CARS: int = 5
-const MAX_GLOBAL_POOLS: int = 12
+const MAX_GLOBAL_TREES: int = 12
+const MAX_GLOBAL_LAMPS: int = 10
+const MAX_GLOBAL_BENCHES: int = 6
+const MAX_GLOBAL_CARS: int = 4
+const MAX_GLOBAL_POOLS: int = 10
 
 const CAR_PALETTE: Array[Color] = [
 	Color(0.48, 0.55, 0.64, 1.0),
@@ -574,7 +574,7 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 			var dir: Vector2 = seg / seg_len
 			var perp: Vector2 = Vector2(-dir.y, dir.x)
 			var yaw: float = atan2(dir.x, dir.y)
-			var d: float = 13.0
+			var d: float = 18.0
 			var toggle: int = 0
 			while d < seg_len - 10.0:
 				var along: Vector2 = p0 + dir * d
@@ -594,7 +594,7 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 
 				# Boulevard tree set back past sidewalk
 				if tree_xforms.size() < 12 and (toggle % 2 == 1 or seg_len > 36.0):
-					var tp: Vector2 = along - perp * side_sign * (half_w + 2.45)
+					var tp: Vector2 = along - perp * side_sign * (half_w + 2.65)
 					if tp.x > 6.0 and tp.x < 194.0 and tp.y > 6.0 and tp.y < 194.0 and not _near_building(tp, bldg_cols, 2.2) and not _near_any_road(tp, roads, half_w + 1.45):
 						var ty: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, tp.x, tp.y, Vector3.ZERO) - 0.02
 						var sc: float = 0.88 + float((int(tp.x * 7.0 + tp.y * 13.0) % 4)) * 0.10
@@ -613,7 +613,7 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 				# Parked sedan along street curb shoulder clear of crosswalks & intersections
 				if can_park and car_xforms.size() < 4 and seg_len >= 24.0:
 					var car_d: float = clampf(d + 5.5, 11.0, seg_len - 11.0)
-					var cp: Vector2 = (p0 + dir * car_d) + perp * side_sign * (half_w - 1.12)
+					var cp: Vector2 = (p0 + dir * car_d) + perp * side_sign * (half_w - 1.28)
 					if cp.x > 6.0 and cp.x < 194.0 and cp.y > 6.0 and cp.y < 194.0 and not _near_building(cp, bldg_cols, 1.6) and not _near_other_road(cp, roads, r_idx, half_w + 4.8):
 						var cy: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, cp.x, cp.y, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M - 0.005
 						var c_yaw: float = yaw + (0.0 if side_sign > 0.0 else PI)
@@ -1229,13 +1229,21 @@ static func _sanitize_prop_material(mat: Material, mat_key: String) -> Material:
 	if not (mat is BaseMaterial3D):
 		return mat
 	var bmat: BaseMaterial3D = (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
-	bmat.metallic = 0.0
-	bmat.roughness = maxf(bmat.roughness, 0.78)
+	var low: String = mat_key.to_lower()
+	bmat.vertex_color_use_as_albedo = true
+	if low.contains("iron"):
+		bmat.metallic = 0.42
+		bmat.roughness = 0.56
+	else:
+		bmat.metallic = 0.0
+		bmat.roughness = maxf(bmat.roughness, 0.78)
 	bmat.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
 	bmat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
-	if mat_key.to_lower().contains("leaf") or mat_key.to_lower().contains("leaves"):
+	if low.contains("leaf") or low.contains("leaves"):
 		bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		bmat.roughness = 0.86
+		bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		bmat.alpha_scissor_threshold = 0.36
+		bmat.roughness = 0.84
 	return bmat
 
 
@@ -1310,4 +1318,6 @@ static func _emit_transformed_vertex(
 		st.set_color(override_col)
 	elif i < cols.size():
 		st.set_color(cols[i])
+	else:
+		st.set_color(Color.WHITE)
 	st.add_vertex(xf * verts[i])

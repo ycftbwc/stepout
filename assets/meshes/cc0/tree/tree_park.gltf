@@ -1,0 +1,224 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "StepOut Plane Tree (Innerscene CC0 + Poly Haven Bark + Broadleaf Alpha)"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "StreetTree",
+      "mesh": 0
+    }
+  ],
+  "images": [
+    {
+      "uri": "tree_bark.jpg"
+    },
+    {
+      "uri": "tree_leaves_rgba.png"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    }
+  ],
+  "materials": [
+    {
+      "name": "TreeBark",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.9
+      }
+    },
+    {
+      "name": "TreeLeaves",
+      "doubleSided": true,
+      "alphaMode": "MASK",
+      "alphaCutoff": 0.38,
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 1
+        },
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.84
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "name": "StreetTreeMesh",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2,
+            "COLOR_0": 3
+          },
+          "material": 0
+        },
+        {
+          "attributes": {
+            "POSITION": 4,
+            "NORMAL": 5,
+            "TEXCOORD_0": 6,
+            "COLOR_0": 7
+          },
+          "material": 1
+        }
+      ]
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "tree_park.bin",
+      "byteLength": 247968
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 45792
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 45792,
+      "byteLength": 45792
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 91584,
+      "byteLength": 30528
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 122112,
+      "byteLength": 61056
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 183168,
+      "byteLength": 16200
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 199368,
+      "byteLength": 16200
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 215568,
+      "byteLength": 10800
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 226368,
+      "byteLength": 21600
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3816,
+      "type": "VEC3",
+      "min": [
+        -2.5646772384643555,
+        -0.0053320168517529964,
+        -2.6730661392211914
+      ],
+      "max": [
+        2.63332200050354,
+        8.205304145812988,
+        2.4894871711730957
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 3816,
+      "type": "VEC3",
+      "min": [
+        -0.9999317526817322,
+        -0.9846948385238647,
+        -0.991393506526947
+      ],
+      "max": [
+        0.999944806098938,
+        0.9624946713447571,
+        0.991393506526947
+      ]
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 3816,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5126,
+      "count": 3816,
+      "type": "VEC4"
+    },
+    {
+      "bufferView": 4,
+      "componentType": 5126,
+      "count": 1350,
+      "type": "VEC3",
+      "min": [
+        -3.9136414559634733,
+        2.979569286136086,
+        -4.0968393236550185
+      ],
+      "max": [
+        3.8437575353067386,
+        9.702389938577749,
+        4.205354245588488
+      ]
+    },
+    {
+      "bufferView": 5,
+      "componentType": 5126,
+      "count": 1350,
+      "type": "VEC3",
+      "min": [
+        -0.31667155874182307,
+        -0.8979518884997263,
+        -0.5420521119333769
+      ],
+      "max": [
+        0.9461551875152474,
+        0.6396795326973848,
+        0.9785339348345742
+      ]
+    },
+    {
+      "bufferView": 6,
+      "componentType": 5126,
+      "count": 1350,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 7,
+      "componentType": 5126,
+      "count": 1350,
+      "type": "VEC4"
+    }
+  ]
+}

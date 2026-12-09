@@ -108,7 +108,12 @@ func configure_location(
 	var is_default_paris: bool = absf(lat_deg - DEFAULT_LAT) <= 0.01 and absf(lon_deg - DEFAULT_LON) <= 0.01
 	if p_use_fixture or is_default_paris:
 		_load_osm_fixture(true)
+		var surr_b: Dictionary = {}
+		var surr_r: Dictionary = {}
+		_build_procedural_district_into("paris_surround_488566", surr_b, surr_r, true, 115.4, 100.0)
 		_cache_mutex.lock()
+		_chunk_buildings = surr_b
+		_chunk_roads = surr_r
 		_chunk_buildings[Vector2i.ZERO] = _fixture_buildings.duplicate()
 		_chunk_roads[Vector2i.ZERO] = _fixture_roads.duplicate()
 		_cache_mutex.unlock()
@@ -305,6 +310,7 @@ func _worker_load_location(
 	var fix_dem: Image = null
 	if not is_live:
 		if is_default_paris:
+			_build_procedural_district_into("paris_surround_488566", new_buildings, new_roads, true, 115.4, 100.0)
 			var paris_anchor: Vector2 = GeoProjection.snap_region_anchor(lat_deg, lon_deg)
 			var fix_proj: GeoProjection = GeoProjection.new(paris_anchor.x, paris_anchor.y, 10.0)
 			var parsed_fix: Dictionary = _parse_osm_fixture_with_proj(fix_proj)
@@ -668,33 +674,48 @@ func _generate_procedural_district(reg_id: String) -> void:
 	_cache_mutex.unlock()
 
 
-func _build_procedural_district_into(reg_id: String, out_b: Dictionary, out_r: Dictionary) -> void:
+func _build_procedural_district_into(
+	reg_id: String,
+	out_b: Dictionary,
+	out_r: Dictionary,
+	skip_origin: bool = false,
+	avenue_x: float = 100.0,
+	avenue_z: float = 100.0
+) -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = hash(reg_id)
 
 	var roof_choices: PackedStringArray = PackedStringArray(["flat", "gabled", "hipped"])
+	var street_names_ew: PackedStringArray = PackedStringArray(["Rue de Rivoli", "Avenue Victoria", "Rue Saint-Antoine", "Boulevard Morland"])
+	var street_names_ns: PackedStringArray = PackedStringArray(["Rue Saint-Martin", "Boulevard Sébastopol", "Rue du Temple", "Rue de Turenne"])
+	var stone_tones: PackedStringArray = PackedStringArray(["#c8beae", "#b7a38e", "#d4cab8", "#a89886", "#9f8772"])
 	var b_id: int = 90000
 	var r_id: int = 80000
 
-	for cz: int in range(-1, 2):
-		for cx: int in range(-1, 2):
+	for cz: int in range(-2, 3):
+		for cx: int in range(-2, 3):
 			var key: Vector2i = Vector2i(cx, cz)
+			if skip_origin and key == Vector2i.ZERO:
+				continue
 			var roads: Array[Dictionary] = []
 			var buildings: Array[Dictionary] = []
 
-			# Intersecting avenues & cross streets
+			var ew_name: String = street_names_ew[absi(cz) % street_names_ew.size()]
+			var ns_name: String = street_names_ns[absi(cx) % street_names_ns.size()]
 			roads.append({
 				"id": r_id,
-				"points_enu": PackedVector2Array([Vector2(0.0, 100.0), Vector2(200.0, 100.0)]),
+				"name": ew_name,
+				"points_enu": PackedVector2Array([Vector2(0.0, avenue_z), Vector2(200.0, avenue_z)]),
 				"highway": "secondary",
 				"lanes": 2,
 				"oneway": false,
-				"width_m": 8.0,
+				"width_m": 8.4,
 			})
 			r_id += 1
 			roads.append({
 				"id": r_id,
-				"points_enu": PackedVector2Array([Vector2(100.0, 0.0), Vector2(100.0, 200.0)]),
+				"name": ns_name,
+				"points_enu": PackedVector2Array([Vector2(avenue_x, 0.0), Vector2(avenue_x, 200.0)]),
 				"highway": "residential",
 				"lanes": 2,
 				"oneway": false,
@@ -702,32 +723,41 @@ func _build_procedural_district_into(reg_id: String, out_b: Dictionary, out_r: D
 			})
 			r_id += 1
 
-			# 4 quadrants of varied multi-story buildings
-			var quadrants: Array[Vector2] = [
-				Vector2(28.0, 28.0),
-				Vector2(124.0, 28.0),
-				Vector2(28.0, 124.0),
-				Vector2(124.0, 124.0),
+			var x_left: float = maxf(16.0, avenue_x - 62.0)
+			var x_right: float = minf(138.0, avenue_x + 16.0)
+			var z_top: float = maxf(16.0, avenue_z - 58.0)
+			var z_bot: float = minf(142.0, avenue_z + 16.0)
+			var quadrants: Array[Rect2] = [
+				Rect2(x_left, z_top, maxf(24.0, (avenue_x - 16.0) - x_left), maxf(24.0, (avenue_z - 16.0) - z_top)),
+				Rect2(x_right, z_top, maxf(24.0, 184.0 - x_right), maxf(24.0, (avenue_z - 16.0) - z_top)),
+				Rect2(x_left, z_bot, maxf(24.0, (avenue_x - 16.0) - x_left), maxf(24.0, 184.0 - z_bot)),
+				Rect2(x_right, z_bot, maxf(24.0, 184.0 - x_right), maxf(24.0, 184.0 - z_bot)),
 			]
-			for q: Vector2 in quadrants:
-				var bw: float = rng.randf_range(22.0, 38.0)
-				var bd: float = rng.randf_range(18.0, 34.0)
-				var levels: int = rng.randi_range(2, 6)
+			for q_rect: Rect2 in quadrants:
+				var bw: float = minf(q_rect.size.x, rng.randf_range(26.0, 44.0))
+				var bd: float = minf(q_rect.size.y, rng.randf_range(22.0, 38.0))
+				var qx: float = q_rect.position.x + rng.randf_range(0.0, maxf(0.0, q_rect.size.x - bw))
+				var qz: float = q_rect.position.y + rng.randf_range(0.0, maxf(0.0, q_rect.size.y - bd))
+				var levels: int = rng.randi_range(3, 6)
 				var roof: String = roof_choices[rng.randi_range(0, roof_choices.size() - 1)]
-				var is_shop: bool = rng.randf() < 0.45
+				var is_shop: bool = rng.randf() < 0.55
+				var col_hex: String = stone_tones[rng.randi_range(0, stone_tones.size() - 1)]
 				var fp: PackedVector2Array = PackedVector2Array([
-					Vector2(q.x, q.y),
-					Vector2(q.x + bw, q.y),
-					Vector2(q.x + bw, q.y + bd),
-					Vector2(q.x, q.y + bd),
+					Vector2(qx, qz),
+					Vector2(qx + bw, qz),
+					Vector2(qx + bw, qz + bd),
+					Vector2(qx, qz + bd),
 				])
 				buildings.append({
 					"id": b_id,
+					"name": "",
+					"addr_street": ew_name,
+					"addr_city": "",
 					"footprint_enu": fp,
 					"levels": levels,
 					"height_m": float(levels) * 3.1,
 					"roof_shape": roof,
-					"colour": "",
+					"colour": col_hex,
 					"material": "plaster" if is_shop else "brick",
 					"tags": {"shop": "convenience"} if is_shop else {"building": "apartments"},
 				})

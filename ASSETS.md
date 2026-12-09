@@ -28,12 +28,13 @@
 |---|---|---|---|
 | `assets/meshes/cc0/player/stepout_human.gltf` | Godot Standard rigged player character (46 animations, clothed vertex colors) | `https://github.com/J-Ponzo/gltf-universal-animation-library` (Quaternius) | **CC0 1.0** |
 | `assets/meshes/cc0/player/stepout_human.bin` | Binary geometry/animation buffer for `stepout_human.gltf` | `https://github.com/J-Ponzo/gltf-universal-animation-library` (Quaternius) | **CC0 1.0** |
-| `assets/meshes/cc0/bench/bench.gltf` | Photorealistic CC0 painted wooden park bench (`630` tris) | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
-| `assets/meshes/cc0/bench/painted_wooden_bench.bin` | Binary geometry buffer for `bench.gltf` | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
-| `assets/meshes/cc0/bench/textures/painted_wooden_bench_arm_1k.jpg` | `512×512` downscaled bench AO/Roughness/Metallic map | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
-| `assets/meshes/cc0/bench/textures/painted_wooden_bench_diff_1k.jpg` | `512×512` downscaled bench diffuse albedo map | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
-| `assets/meshes/cc0/bench/textures/painted_wooden_bench_nor_gl_1k.jpg` | `512×512` downscaled bench OpenGL tangent normal map | `https://polyhaven.com/a/painted_wooden_bench` | **CC0 1.0** |
-| `assets/meshes/cc0/tree/tree_park.glb` | CC0 deciduous park tree (`882` tris, textured foliage) | `https://github.com/ToxSam/cc0-models-Polygonal-Mind/blob/main/projects/MomusPark/Tree_01_Art.glb` | **CC0 1.0** |
+| `assets/meshes/cc0/bench/bench.gltf` | Slatted teak & cast-iron avenue park bench (`300` tris with curved wrought-iron armrests) | `https://www.innerscene.com/tools/library/3d-parts/avenue-slatted-park-bench-bde5a75b` | **CC0 1.0** |
+| `assets/meshes/cc0/bench/bench.bin` | Binary geometry buffer for `bench.gltf` | `https://www.innerscene.com/tools/library/3d-parts/avenue-slatted-park-bench-bde5a75b` | **CC0 1.0** |
+| `assets/meshes/cc0/bench/teak_wood.jpg` | `512×512` downscaled teak wood grain albedo texture | `https://www.innerscene.com/tools/library/3d-parts/avenue-slatted-park-bench-bde5a75b` | **CC0 1.0** |
+| `assets/meshes/cc0/tree/tree_park.gltf` | Photorealistic European plane/maple street tree (`1,722` tris: branching trunk + scaffold + intersected leaf cards) | `https://www.innerscene.com/tools/library/3d-parts/maple-street-tree-light-canopy-867d03d7` | **CC0 1.0** |
+| `assets/meshes/cc0/tree/tree_park.bin` | Binary geometry buffer for `tree_park.gltf` | `https://www.innerscene.com/tools/library/3d-parts/maple-street-tree-light-canopy-867d03d7` | **CC0 1.0** |
+| `assets/meshes/cc0/tree/tree_bark.jpg` | `512×512` downscaled seamless plane-tree bark photography (`bark_platanus`) | `https://polyhaven.com/a/bark_platanus` | **CC0 1.0** |
+| `assets/meshes/cc0/tree/tree_leaves_rgba.png` | `512×512` alpha-cutout broadleaf maple/plane foliage cluster card | Gemini `image-generator` (studio leaf card keyed cleanly) | **Project asset** |
 | `assets/meshes/cc0/lamp/streetlight.glb` | CC0 curved streetlamp (`1,028` tris) | `https://github.com/trebeljahr/quaternius-showcase/blob/main/public/glb/street_pack/Streetlight_Single.glb` | **CC0 1.0** |
 | `assets/meshes/cc0/car/sedan.glb` | CC0 low-poly sculpted street car (`brasa.glb`) | `https://github.com/kayquer/scitizia-frota-64/blob/main/modelos/brasa.glb` | **CC0 1.0** |
 

@@ -436,43 +436,35 @@ static func _append_road_ribbons(
 				"yaw": yaw,
 			})
 
-		if is_marked_road and width_m >= 5.0 and total_len >= 6.0:
+		if is_marked_road and width_m >= 5.0 and total_len >= 10.0:
 			var half_dash_w: float = LANE_DASH_WIDTH_M * 0.5
-			var dist: float = 2.0
-			while dist + LANE_DASH_LEN_M <= total_len - 2.0:
+			var dist: float = 7.2
+			while dist + LANE_DASH_LEN_M <= total_len - 7.2:
 				var d0: Vector2 = seg_start + dir * dist
 				var d1: Vector2 = seg_start + dir * (dist + LANE_DASH_LEN_M)
-				var dy0: float = sample_heightgrid_bilinear(heights, d0.x, d0.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
-				var dy1: float = sample_heightgrid_bilinear(heights, d1.x, d1.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
-				_append_ribbon_quad(
-					d0 - perp * half_dash_w, dy0,
-					d0 + perp * half_dash_w, dy0,
-					d1 - perp * half_dash_w, dy1,
-					d1 + perp * half_dash_w, dy1,
-					Vector2(0.52, 0.02), Vector2(0.98, 0.48),
-					paint_col,
-					verts, normals, uvs, colors, indices
-				)
+				var dmid: Vector2 = (d0 + d1) * 0.5
+				if not _point_in_other_road(dmid, all_roads, road_idx):
+					var dy0: float = sample_heightgrid_bilinear(heights, d0.x, d0.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
+					var dy1: float = sample_heightgrid_bilinear(heights, d1.x, d1.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
+					_append_ribbon_quad(
+						d0 - perp * half_dash_w, dy0,
+						d0 + perp * half_dash_w, dy0,
+						d1 - perp * half_dash_w, dy1,
+						d1 + perp * half_dash_w, dy1,
+						Vector2(0.52, 0.02), Vector2(0.98, 0.48),
+						paint_col,
+						verts, normals, uvs, colors, indices
+					)
 				dist += LANE_DASH_PERIOD_M
 
-			var sb0: Vector2 = seg_end - dir * 1.4
-			var sb1: Vector2 = seg_end - dir * 1.05
-			var sby: float = sample_heightgrid_bilinear(heights, sb0.x, sb0.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
-			_append_ribbon_quad(
-				sb0 - perp * (half_w - 0.35), sby,
-				sb0 + perp * (half_w - 0.35), sby,
-				sb1 - perp * (half_w - 0.35), sby,
-				sb1 + perp * (half_w - 0.35), sby,
-				Vector2(0.52, 0.02), Vector2(0.98, 0.48),
-				Color(0.98, 0.96, 0.92, 1.0),
-				verts, normals, uvs, colors, indices
-			)
-
-			if total_len >= 12.0:
-				var zebra_col: Color = Color(0.98, 0.96, 0.92, 1.0)
-				for end_dist: float in [2.2, total_len - 4.4]:
+			if total_len >= 16.0:
+				var zebra_col: Color = Color(0.96, 0.95, 0.91, 1.0)
+				for end_dist: float in [4.6, total_len - 6.8]:
 					var z0: Vector2 = seg_start + dir * end_dist
 					var z1: Vector2 = seg_start + dir * (end_dist + 2.2)
+					var zmid: Vector2 = (z0 + z1) * 0.5
+					if _point_in_other_road(z0, all_roads, road_idx) or _point_in_other_road(z1, all_roads, road_idx) or _point_in_other_road(zmid, all_roads, road_idx):
+						continue
 					var zy: float = sample_heightgrid_bilinear(heights, z0.x, z0.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
 					var usable_w: float = width_m - 0.8
 					var stripe_w: float = usable_w / 9.0

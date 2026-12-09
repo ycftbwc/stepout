@@ -1,12 +1,11 @@
 {
   "asset": {
-    "generator": "Khronos glTF Blender I/O v4.0.44",
-    "version": "2.0"
+    "version": "2.0",
+    "generator": "StepOut Bench Optimizer (CC0 Innerscene)"
   },
   "scene": 0,
   "scenes": [
     {
-      "name": "Scene",
       "nodes": [
         0
       ]
@@ -14,147 +13,170 @@
   ],
   "nodes": [
     {
-      "mesh": 0,
-      "name": "painted_wooden_bench"
+      "name": "street_bench",
+      "mesh": 0
+    }
+  ],
+  "images": [
+    {
+      "uri": "teak_wood.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
     }
   ],
   "materials": [
     {
-      "doubleSided": true,
-      "name": "painted_wooden_bench",
-      "normalTexture": {
-        "index": 0
-      },
+      "name": "BenchIron",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.1,
+          0.11,
+          0.12,
+          1.0
+        ],
+        "metallicFactor": 0.45,
+        "roughnessFactor": 0.55
+      }
+    },
+    {
+      "name": "BenchTeak",
       "pbrMetallicRoughness": {
         "baseColorTexture": {
-          "index": 1
+          "index": 0
         },
-        "metallicFactor": 0,
-        "metallicRoughnessTexture": {
-          "index": 2
-        }
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.78
       }
     }
   ],
   "meshes": [
     {
-      "name": "bench.002",
+      "name": "bench_mesh",
       "primitives": [
         {
           "attributes": {
             "POSITION": 0,
-            "NORMAL": 1,
-            "TEXCOORD_0": 2
+            "NORMAL": 1
           },
-          "indices": 3,
           "material": 0
+        },
+        {
+          "attributes": {
+            "POSITION": 2,
+            "NORMAL": 3,
+            "TEXCOORD_0": 4
+          },
+          "material": 1
         }
       ]
     }
   ],
-  "textures": [
+  "buffers": [
     {
-      "sampler": 0,
-      "source": 0
-    },
-    {
-      "sampler": 0,
-      "source": 1
-    },
-    {
-      "sampler": 0,
-      "source": 2
+      "uri": "bench.bin",
+      "byteLength": 24192
     }
   ],
-  "images": [
+  "bufferViews": [
     {
-      "mimeType": "image/jpeg",
-      "name": "painted_wooden_bench_nor_gl",
-      "uri": "textures/painted_wooden_bench_nor_gl_1k.jpg"
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 6912
     },
     {
-      "mimeType": "image/jpeg",
-      "name": "painted_wooden_bench_diff",
-      "uri": "textures/painted_wooden_bench_diff_1k.jpg"
+      "buffer": 0,
+      "byteOffset": 6912,
+      "byteLength": 6912
     },
     {
-      "mimeType": "image/jpeg",
-      "name": "painted_wooden_bench_rough",
-      "uri": "textures/painted_wooden_bench_arm_1k.jpg"
+      "buffer": 0,
+      "byteOffset": 13824,
+      "byteLength": 3888
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 17712,
+      "byteLength": 3888
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 21600,
+      "byteLength": 2592
     }
   ],
   "accessors": [
     {
       "bufferView": 0,
       "componentType": 5126,
-      "count": 677,
-      "max": [
-        0.5888825058937073,
-        0.8887919783592224,
-        0.24284429848194122
-      ],
+      "count": 576,
+      "type": "VEC3",
       "min": [
-        -0.5760610699653625,
-        -0.0004994967021048069,
-        -0.25369879603385925
+        -0.6694999993666406,
+        0.016550479772867138,
+        -0.39121664219756414
       ],
-      "type": "VEC3"
+      "max": [
+        0.6694999993666406,
+        0.9489516439541201,
+        0.2969534695148468
+      ]
     },
     {
       "bufferView": 1,
       "componentType": 5126,
-      "count": 677,
-      "type": "VEC3"
+      "count": 576,
+      "type": "VEC3",
+      "min": [
+        -1.0,
+        -0.9999999999999882,
+        -0.9999999999999882
+      ],
+      "max": [
+        1.0,
+        0.9999999999999882,
+        0.9999999999999882
+      ]
     },
     {
       "bufferView": 2,
       "componentType": 5126,
-      "count": 677,
-      "type": "VEC2"
+      "count": 324,
+      "type": "VEC3",
+      "min": [
+        -0.7850000262260437,
+        0.4409999866038561,
+        -0.3727128437232013
+      ],
+      "max": [
+        0.7850000262260437,
+        0.9490975869571173,
+        0.273499995470047
+      ]
     },
     {
       "bufferView": 3,
-      "componentType": 5123,
-      "count": 1890,
-      "type": "SCALAR"
-    }
-  ],
-  "bufferViews": [
-    {
-      "buffer": 0,
-      "byteLength": 8124,
-      "byteOffset": 0,
-      "target": 34962
+      "componentType": 5126,
+      "count": 324,
+      "type": "VEC3",
+      "min": [
+        -1.0,
+        -1.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        1.0,
+        1.0
+      ]
     },
     {
-      "buffer": 0,
-      "byteLength": 8124,
-      "byteOffset": 8124,
-      "target": 34962
-    },
-    {
-      "buffer": 0,
-      "byteLength": 5416,
-      "byteOffset": 16248,
-      "target": 34962
-    },
-    {
-      "buffer": 0,
-      "byteLength": 3780,
-      "byteOffset": 21664,
-      "target": 34963
-    }
-  ],
-  "samplers": [
-    {
-      "magFilter": 9729,
-      "minFilter": 9987
-    }
-  ],
-  "buffers": [
-    {
-      "byteLength": 25444,
-      "uri": "painted_wooden_bench.bin"
+      "bufferView": 4,
+      "componentType": 5126,
+      "count": 324,
+      "type": "VEC2"
     }
   ]
 }

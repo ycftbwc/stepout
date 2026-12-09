@@ -93,6 +93,12 @@ void fragment() {
 		spec = mix(0.28, 0.62, u_wetness);
 	}
 
+	float macro_n = sin(v_wpos_xz.x * 0.085) * cos(v_wpos_xz.y * 0.092) + 0.5 * sin((v_wpos_xz.x + v_wpos_xz.y) * 0.045);
+	if (UV.y > 0.50 && UV.x < 0.50) {
+		albedo *= vec3(0.76, 0.96, 0.72) * (0.93 + 0.09 * macro_n);
+	} else {
+		albedo *= (0.96 + 0.05 * macro_n);
+	}
 	ALBEDO = clamp(albedo, vec3(0.04), vec3(0.92));
 	ROUGHNESS = rough;
 	SPECULAR = spec;

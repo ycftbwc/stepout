@@ -396,44 +396,56 @@ func _animate_rig(delta: float) -> void:
 		_animate_procedural_rig(delta, horiz_speed, blend)
 
 
+func _pick_anim(candidates: Array[StringName]) -> StringName:
+	if _anim_player == null:
+		return &""
+	for cand: StringName in candidates:
+		if _anim_player.has_animation(cand):
+			return cand
+	var all_anims: PackedStringArray = _anim_player.get_animation_list()
+	if not all_anims.is_empty():
+		return StringName(all_anims[0])
+	return &""
+
+
 func _update_skeletal_anim(horiz_speed: float) -> void:
-	var target_anim: StringName = &"Idle_Loop"
+	var target_anim: StringName = &""
 	var play_speed: float = 1.0
 
 	match state:
 		MoveState.IDLE:
-			target_anim = &"Idle_Loop"
+			target_anim = _pick_anim([&"Idle", &"Idle_Loop"])
 		MoveState.WALK:
-			target_anim = &"Walk_Loop"
+			target_anim = _pick_anim([&"Walk", &"Walk_Loop"])
 			play_speed = clampf(horiz_speed / WALK_SPEED, 0.8, 1.3)
 		MoveState.RUN:
-			target_anim = &"Jog_Fwd_Loop"
+			target_anim = _pick_anim([&"Jog_Fwd", &"Jog_Fwd_Loop"])
 			play_speed = clampf(horiz_speed / RUN_SPEED, 0.85, 1.3)
 		MoveState.SPRINT:
-			target_anim = &"Sprint_Loop"
+			target_anim = _pick_anim([&"Sprint", &"Sprint_Loop"])
 			play_speed = clampf(horiz_speed / SPRINT_SPEED, 0.9, 1.35)
 		MoveState.CROUCH:
 			if horiz_speed > 0.35:
-				target_anim = &"Crouch_Fwd_Loop"
+				target_anim = _pick_anim([&"Crouch_Fwd", &"Crouch_Fwd_Loop"])
 				play_speed = clampf(horiz_speed / CROUCH_SPEED, 0.8, 1.25)
 			else:
-				target_anim = &"Crouch_Idle_Loop"
+				target_anim = _pick_anim([&"Crouch_Idle", &"Crouch_Idle_Loop"])
 		MoveState.JUMP_AIR:
-			target_anim = &"Jump_Loop"
+			target_anim = _pick_anim([&"Jump", &"Jump_Loop"])
 		MoveState.VAULT_CLIMB:
-			target_anim = &"Jump_Start"
+			target_anim = _pick_anim([&"Jump_Start"])
 			play_speed = 1.4
 		MoveState.SWIM:
 			if horiz_speed > 0.35:
-				target_anim = &"Swim_Fwd_Loop"
+				target_anim = _pick_anim([&"Swim_Fwd", &"Swim_Fwd_Loop"])
 			else:
-				target_anim = &"Swim_Idle_Loop"
+				target_anim = _pick_anim([&"Swim_Idle", &"Swim_Idle_Loop"])
 		MoveState.STUMBLE_RAGDOLL:
-			target_anim = &"Death01" if _anim_player.has_animation(&"Death01") else &"Idle_Loop"
+			target_anim = _pick_anim([&"Death01", &"Idle", &"Idle_Loop"])
 			play_speed = 0.8
 
-	if not _anim_player.has_animation(target_anim):
-		target_anim = &"Idle_Loop"
+	if target_anim.is_empty():
+		return
 	if _current_anim != target_anim:
 		_current_anim = target_anim
 		_anim_player.play(target_anim, 0.16, play_speed)
@@ -705,9 +717,11 @@ func _build_articulated_rig() -> void:
 				_visual_root.add_child(_char_rig)
 				_configure_cc0_rig(_char_rig)
 				if _anim_player != null:
-					_anim_player.play(&"Idle_Loop")
-					_anim_player.advance(0.05)
-					_current_anim = &"Idle_Loop"
+					var idle_anim: StringName = _pick_anim([&"Idle", &"Idle_Loop"])
+					if not idle_anim.is_empty():
+						_anim_player.play(idle_anim)
+						_anim_player.advance(0.10)
+						_current_anim = idle_anim
 					return
 			if inst != null:
 				inst.free()
@@ -720,7 +734,8 @@ func _configure_cc0_rig(node: Node) -> void:
 		_anim_player = node as AnimationPlayer
 		for anim_name: StringName in _anim_player.get_animation_list():
 			var anim: Animation = _anim_player.get_animation(anim_name)
-			if anim != null and String(anim_name).ends_with("_Loop"):
+			var s_name: String = String(anim_name)
+			if anim != null and (s_name.ends_with("_Loop") or s_name in ["Idle", "Walk", "Jog_Fwd", "Sprint", "Crouch_Idle", "Crouch_Fwd", "Jump", "Swim_Idle", "Swim_Fwd"]):
 				anim.loop_mode = Animation.LOOP_LINEAR
 	elif node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
