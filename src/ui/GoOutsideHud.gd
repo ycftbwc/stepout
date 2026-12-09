@@ -85,8 +85,8 @@ func _refresh_corner_bar() -> void:
 		]
 		_status_label.text = "%s | %s · %.1f°C" % [time_str, _current_weather_label, _current_temp_c]
 	if _attribution_label != null:
-		var mode_str: String = "Offline Fixture / Estimate" if _current_offline else "Live / Cached Estimate"
-		_attribution_label.text = "© OpenStreetMap contributors | Open-Meteo (CC BY 4.0) | %s" % mode_str
+		var mode_str: String = "Offline Fixture" if _current_offline else "Cached / Estimate"
+		_attribution_label.text = "© OpenStreetMap · Open-Meteo (CC BY 4.0) | %s" % mode_str
 
 
 func _load_saved_home() -> void:
@@ -204,10 +204,11 @@ func _build_ui() -> void:
 	_corner_panel.anchor_right = 1.0
 	_corner_panel.anchor_top = 0.0
 	_corner_panel.anchor_bottom = 0.0
+	_corner_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_corner_panel.offset_left = -460.0
 	_corner_panel.offset_right = -12.0
 	_corner_panel.offset_top = 12.0
-	_corner_panel.offset_bottom = 96.0
+	_corner_panel.offset_bottom = 86.0
 	_corner_panel.add_theme_stylebox_override("panel", bg_style)
 	add_child(_corner_panel)
 
@@ -222,7 +223,7 @@ func _build_ui() -> void:
 	top_row.add_child(_status_label)
 
 	_setup_button = Button.new()
-	_setup_button.text = "Go Outside Setup [Tab]"
+	_setup_button.text = "Setup [Tab]"
 	_setup_button.pressed.connect(func() -> void: set_modal_visible(not is_modal_visible()))
 	top_row.add_child(_setup_button)
 

@@ -345,9 +345,12 @@ func _ensure_children() -> void:
 		var skin_mat: StandardMaterial3D = StandardMaterial3D.new()
 		skin_mat.albedo_color = Color("#B8AFA2")
 
-		_add_box_part(_visual_root, "Torso", Vector3(0.42, 0.58, 0.24), Vector3(0.0, 1.08, 0.0), jacket_mat)
-		_add_box_part(_visual_root, "Head", Vector3(0.24, 0.26, 0.24), Vector3(0.0, 1.56, 0.0), skin_mat)
-		_add_box_part(_visual_root, "Legs", Vector3(0.36, 0.78, 0.22), Vector3(0.0, 0.39, 0.0), shirt_mat)
+		_add_box_part(_visual_root, "Legs", Vector3(0.36, 0.80, 0.22), Vector3(0.0, 0.40, 0.0), shirt_mat)
+		_add_box_part(_visual_root, "Torso", Vector3(0.44, 0.62, 0.25), Vector3(0.0, 1.09, 0.0), jacket_mat)
+		_add_box_part(_visual_root, "ArmL", Vector3(0.14, 0.54, 0.16), Vector3(-0.30, 1.06, 0.0), jacket_mat)
+		_add_box_part(_visual_root, "ArmR", Vector3(0.14, 0.54, 0.16), Vector3(0.30, 1.06, 0.0), jacket_mat)
+		_add_box_part(_visual_root, "Neck", Vector3(0.14, 0.12, 0.14), Vector3(0.0, 1.42, 0.0), skin_mat)
+		_add_box_part(_visual_root, "Head", Vector3(0.25, 0.27, 0.25), Vector3(0.0, 1.58, 0.0), skin_mat)
 
 	if _blob_shadow == null:
 		_blob_shadow = get_node_or_null("BlobShadow") as MeshInstance3D
@@ -358,7 +361,7 @@ func _ensure_children() -> void:
 		quad.size = Vector2(1.0, 1.0)
 		_blob_shadow.mesh = quad
 		_blob_shadow.rotation_degrees.x = -90.0
-		_blob_shadow.position = Vector3(0.0, 0.04, 0.0)
+		_blob_shadow.position = Vector3(0.0, 0.025, 0.0)
 		var shadow_mat: StandardMaterial3D = StandardMaterial3D.new()
 		if ResourceLoader.exists("res://assets/atlases/fx_blob_shadow.png"):
 			shadow_mat.albedo_texture = ResourceLoader.load("res://assets/atlases/fx_blob_shadow.png") as Texture2D

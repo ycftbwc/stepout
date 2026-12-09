@@ -89,7 +89,7 @@ func configure_location(
 	var ground_y: float = 0.0
 	if heights.size() == 1089:
 		ground_y = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, spawn_xz.x, spawn_xz.y, Vector3.ZERO)
-	doorstep_local_pos = Vector3(spawn_xz.x, ground_y + 0.15, spawn_xz.y)
+	doorstep_local_pos = Vector3(spawn_xz.x, ground_y + TerrainMeshBuilder.ROAD_Y_OFFSET_M + 0.05, spawn_xz.y)
 
 
 func provide_chunk_data(chunk: Vector2i) -> Dictionary:

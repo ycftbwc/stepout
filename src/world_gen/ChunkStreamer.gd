@@ -531,6 +531,17 @@ func _set_chunk_colliders_active(d: Dictionary, enable: bool) -> void:
 		cs.rotation.y = -float(col_dict.get("yaw", 0.0))
 		body.add_child(cs)
 
+	var r_slabs: Array = d.get("road_slabs", []) as Array
+	for slab_var: Variant in r_slabs:
+		var slab: Dictionary = slab_var as Dictionary
+		var rbox: BoxShape3D = BoxShape3D.new()
+		rbox.size = slab.get("size", Vector3(6.0, 0.2, 10.0)) as Vector3
+		var rcs: CollisionShape3D = CollisionShape3D.new()
+		rcs.shape = rbox
+		rcs.position = slab.get("center", Vector3.ZERO) as Vector3
+		rcs.rotation.y = float(slab.get("yaw", 0.0))
+		body.add_child(rcs)
+
 	d["collider_body"] = body
 	d["colliders_active"] = true
 

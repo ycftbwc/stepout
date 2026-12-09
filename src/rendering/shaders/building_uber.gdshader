@@ -10,6 +10,7 @@ uniform float u_power_cut = 0.0;
 varying float v_wear;
 varying float v_bldg_seed;
 varying float v_open_ratio;
+varying float v_col_idx;
 
 float hash31(vec3 p) {
 	vec3 q = fract(p * 0.1031);
@@ -22,20 +23,27 @@ void vertex() {
 	float grime = 1.0 - smoothstep(0.0, 0.8, max(0.0, VERTEX.y));
 	float n = sin(wpos.x * 0.37 + wpos.z * 0.53) * 0.5 + 0.5;
 	v_wear = clamp(grime * 0.7 + n * 0.3, 0.0, 1.0);
-	v_bldg_seed = UV2.x;
+	v_col_idx = floor(UV2.x);
+	v_bldg_seed = fract(UV2.x);
 	v_open_ratio = UV2.y;
 }
 
 void fragment() {
-	vec4 tex = texture(tex_albedo, UV);
-	vec4 orm = texture(tex_orm, UV);
+	float col_u0 = clamp(v_col_idx, 0.0, 3.0) * 0.25;
+	vec2 tile_uv = vec2(
+		col_u0 + 0.006 + fract(UV.x) * 0.238,
+		0.006 + fract(UV.y) * 0.238
+	);
+	vec4 tex = texture(tex_albedo, tile_uv);
+	vec4 orm = texture(tex_orm, tile_uv);
 
-	ALBEDO = tex.rgb * COLOR.rgb * mix(1.0, 0.86, v_wear) * COLOR.a;
+	float height_ao = mix(0.84, 1.0, COLOR.a);
+	ALBEDO = min(vec3(0.90), tex.rgb * COLOR.rgb * 1.25 * mix(1.0, 0.90, v_wear) * height_ao);
 	ROUGHNESS = orm.g;
 	METALLIC = 0.0;
 
-	vec2 cell = floor(UV * vec2(16.0, 16.0));
+	vec2 cell = floor(UV * vec2(4.0, 4.0));
 	float cell_rand = hash31(vec3(cell, v_bldg_seed));
 	float lit = step(cell_rand, v_open_ratio) * orm.b * u_night_factor * (1.0 - u_power_cut);
-	EMISSION = vec3(1.0, 0.78, 0.48) * lit * 1.35;
+	EMISSION = vec3(1.0, 0.78, 0.48) * lit * 1.4;
 }

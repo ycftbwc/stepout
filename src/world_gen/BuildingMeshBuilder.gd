@@ -163,8 +163,7 @@ static func build_chunk_buildings_buffers(
 		var height_m: float = clampf(float(b.get("height_m", 6.2)), 2.5, 160.0)
 		var roof_shape: String = String(b.get("roof_shape", "flat")).to_lower()
 		var osm_id: int = int(b.get("id", b.get("osm_id", 0)))
-		var bldg_seed: float = float(abs(osm_id) % 1000) / 1000.0
-
+		var bldg_seed: float = 0.05 + (float(abs(osm_id) % 900) / 1000.0)
 		var tags_dict: Dictionary = b.get("tags", {}) as Dictionary
 		var oh_expr: String = String(b.get("opening_hours", tags_dict.get("opening_hours", "")))
 		var open_state: int = OpeningHoursParser.evaluate(oh_expr, weekday, minute_of_day, is_holiday)
@@ -174,14 +173,21 @@ static func build_chunk_buildings_buffers(
 		elif open_state == OpeningHoursParser.OpenState.CLOSED:
 			open_ratio = 0.0
 
-		var uv2_val: Vector2 = Vector2(bldg_seed, open_ratio)
+		var btype: String = String(b.get("building", tags_dict.get("building", "yes"))).to_lower()
+		var wall_col_idx: float = 1.0
+		if btype in ["commercial", "office", "retail", "supermarket", "shop"]:
+			wall_col_idx = 0.0
+		elif btype in ["industrial", "warehouse", "factory", "garage"]:
+			wall_col_idx = 2.0
+		var wall_uv2: Vector2 = Vector2(wall_col_idx + bldg_seed, open_ratio)
+		var roof_uv2: Vector2 = Vector2(3.0 + bldg_seed, 0.0)
 		var base_rgb: Color = _resolve_building_color(b, osm_id)
 
-		_append_building_walls(fp, base_y, height_m, base_rgb, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+		_append_building_walls(fp, base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices)
 		if roof_shape == "gabled" and fp.size() <= 8:
-			_append_gabled_roof(obb, base_y + height_m, base_rgb, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+			_append_gabled_roof(obb, base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
 		else:
-			_append_flat_roof(fp, base_y + height_m, base_rgb, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+			_append_flat_roof(fp, base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
 
 		_append_impostor_prism(center_xz, half_ext, yaw, base_y, height_m, base_rgb, imp_verts, imp_normals, imp_uvs, imp_colors, imp_indices)
 
@@ -226,8 +232,8 @@ static func _append_building_walls(
 ) -> void:
 	var n: int = fp.size()
 	var floors_v: float = maxf(1.0, roundf(height_m / FLOOR_HEIGHT_M))
-	var col_bot: Color = Color(rgb.r, rgb.g, rgb.b, 0.42)
-	var col_top: Color = Color(rgb.r, rgb.g, rgb.b, 0.90)
+	var col_bot: Color = Color(rgb.r, rgb.g, rgb.b, 0.55)
+	var col_top: Color = Color(rgb.r, rgb.g, rgb.b, 1.0)
 
 	for i: int in range(n):
 		var p0: Vector2 = fp[i]
@@ -285,7 +291,7 @@ static func _append_flat_roof(
 	if n < 3:
 		return
 
-	var roof_col: Color = Color(rgb.r * 0.78, rgb.g * 0.78, rgb.b * 0.78, 0.85)
+	var roof_col: Color = Color(rgb.r * 0.85, rgb.g * 0.85, rgb.b * 0.85, 1.0)
 	var b: int = verts.size()
 	for i: int in range(n):
 		verts.append(Vector3(fp[i].x, roof_y, fp[i].y))
@@ -345,7 +351,7 @@ static func _append_gabled_roof(
 	var r0: Vector2 = c - ux * he.x
 	var r1: Vector2 = c + ux * he.x
 
-	var roof_col: Color = Color(rgb.r * 0.72, rgb.g * 0.72, rgb.b * 0.72, 0.88)
+	var roof_col: Color = Color(rgb.r * 0.80, rgb.g * 0.80, rgb.b * 0.80, 1.0)
 	var ridge_y: float = eave_y + GABLE_RIDGE_HEIGHT_M
 
 	var v00: Vector3 = Vector3(p00.x, eave_y, p00.y)

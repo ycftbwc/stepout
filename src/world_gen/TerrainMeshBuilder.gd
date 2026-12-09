@@ -3,8 +3,8 @@ extends RefCounted
 
 const GRID_RES: int = 33
 const IMPOSTOR_RES: int = 5
-const ROAD_Y_OFFSET_M: float = 0.04
-const SIDEWALK_Y_OFFSET_M: float = 0.06
+const ROAD_Y_OFFSET_M: float = 0.13
+const SIDEWALK_Y_OFFSET_M: float = 0.10
 const ROAD_SLAB_THICKNESS_M: float = 0.20
 const ROAD_SLAB_OVERLAP_M: float = 0.02
 
@@ -302,10 +302,10 @@ static func _append_ribbon_quad(
 		normals.append(Vector3.UP)
 		colors.append(col)
 
-	uvs.append(Vector2(uv_min.x, uv_min.y))
-	uvs.append(Vector2(uv_max.x, uv_min.y))
-	uvs.append(Vector2(uv_max.x, uv_max.y))
-	uvs.append(Vector2(uv_min.x, uv_max.y))
+	uvs.append(Vector2(uv_min.x + 0.008, uv_min.y + 0.008))
+	uvs.append(Vector2(uv_max.x - 0.008, uv_min.y + 0.008))
+	uvs.append(Vector2(uv_max.x - 0.008, uv_max.y - 0.008))
+	uvs.append(Vector2(uv_min.x + 0.008, uv_max.y - 0.008))
 
 	indices.append(base)
 	indices.append(base + 2)
