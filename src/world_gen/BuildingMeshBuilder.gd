@@ -181,13 +181,69 @@ static func build_chunk_buildings_buffers(
 			wall_col_idx = 2.0
 		var wall_uv2: Vector2 = Vector2(wall_col_idx + bldg_seed, open_ratio)
 		var roof_uv2: Vector2 = Vector2(3.0 + bldg_seed, 0.0)
+		var hvac_uv2: Vector2 = Vector2(2.0 + bldg_seed, 0.0)
 		var base_rgb: Color = _resolve_building_color(b, osm_id)
 
 		_append_building_walls(fp, base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices)
+
+		# Base Stone Plinth (1.15m height on buildings >= 5.0m)
+		if height_m >= 5.0:
+			var plinth_col: Color = Color(base_rgb.r * 0.78, base_rgb.g * 0.78, base_rgb.b * 0.78, 0.65)
+			_append_oriented_box(
+				Vector3(center_xz.x, base_y + 0.575, center_xz.y),
+				Vector3(half_ext.x * 2.0 + 0.14, 1.15, half_ext.y * 2.0 + 0.14),
+				yaw,
+				plinth_col,
+				roof_uv2,
+				verts, normals, uvs, uv2s, colors, indices
+			)
+
+		# Overhanging Roof Cornice Cap (0.38m thick slab overhanging by +0.25m)
+		var cornice_col: Color = Color(base_rgb.r * 0.88, base_rgb.g * 0.88, base_rgb.b * 0.88, 0.90)
+		_append_oriented_box(
+			Vector3(center_xz.x, base_y + height_m + 0.19, center_xz.y),
+			Vector3(half_ext.x * 2.0 + 0.50, 0.38, half_ext.y * 2.0 + 0.50),
+			yaw,
+			cornice_col,
+			roof_uv2,
+			verts, normals, uvs, uv2s, colors, indices
+		)
+
 		if roof_shape == "gabled" and fp.size() <= 8:
 			_append_gabled_roof(obb, base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
 		else:
 			_append_flat_roof(fp, base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
+			# Rooftop Mechanical HVAC Box on flat roofs >= 8.0m
+			if height_m >= 8.0 and half_ext.x >= 2.0 and half_ext.y >= 2.0:
+				var hvac_col: Color = Color(0.55, 0.57, 0.60, 0.85)
+				var ux: Vector2 = Vector2(cos(yaw), sin(yaw))
+				var uy: Vector2 = Vector2(-ux.y, ux.x)
+				var hvac_offset: Vector2 = ux * (half_ext.x * 0.35) + uy * (half_ext.y * 0.25)
+				_append_oriented_box(
+					Vector3(center_xz.x + hvac_offset.x, base_y + height_m + 0.60, center_xz.y + hvac_offset.y),
+					Vector3(1.8, 1.2, 2.2),
+					yaw,
+					hvac_col,
+					hvac_uv2,
+					verts, normals, uvs, uv2s, colors, indices
+				)
+
+		# Shopfront Awning / Canopy when open_ratio >= 0.9 or tags has shop/amenity
+		var is_shopfront: bool = open_ratio >= 0.9 or tags_dict.has("shop") or tags_dict.has("amenity")
+		if is_shopfront and height_m >= 3.5:
+			var awning_col: Color = Color(0.612, 0.290, 0.231, 0.95) if (abs(osm_id) % 2 == 0) else Color(0.231, 0.431, 0.424, 0.95)
+			var ux_a: Vector2 = Vector2(cos(yaw), sin(yaw))
+			var uy_a: Vector2 = Vector2(-ux_a.y, ux_a.x)
+			var awning_pos: Vector2 = center_xz + uy_a * (half_ext.y + 0.60)
+			var awning_w: float = maxf(2.2, minf(half_ext.x * 1.4, 8.0))
+			_append_oriented_box(
+				Vector3(awning_pos.x, base_y + 3.0, awning_pos.y),
+				Vector3(awning_w, 0.25, 1.2),
+				yaw,
+				awning_col,
+				roof_uv2,
+				verts, normals, uvs, uv2s, colors, indices
+			)
 
 		_append_impostor_prism(center_xz, half_ext, yaw, base_y, height_m, base_rgb, imp_verts, imp_normals, imp_uvs, imp_colors, imp_indices)
 
@@ -215,6 +271,96 @@ static func build_chunk_buildings_buffers(
 		},
 		"colliders": colliders,
 	}
+
+
+static func _append_oriented_box(
+	center: Vector3,
+	size: Vector3,
+	yaw: float,
+	col: Color,
+	uv2_val: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	uv2s: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+
+	var ux: Vector2 = Vector2(cos(yaw), sin(yaw))
+	var uz: Vector2 = Vector2(-ux.y, ux.x)
+
+	var dx: Vector3 = Vector3(ux.x, 0.0, ux.y) * hx
+	var dy: Vector3 = Vector3(0.0, hy, 0.0)
+	var dz: Vector3 = Vector3(uz.x, 0.0, uz.y) * hz
+
+	var p000: Vector3 = center - dx - dy - dz
+	var p100: Vector3 = center + dx - dy - dz
+	var p101: Vector3 = center + dx - dy + dz
+	var p001: Vector3 = center - dx - dy + dz
+
+	var p010: Vector3 = center - dx + dy - dz
+	var p110: Vector3 = center + dx + dy - dz
+	var p111: Vector3 = center + dx + dy + dz
+	var p011: Vector3 = center - dx + dy + dz
+
+	var nx: Vector3 = Vector3(ux.x, 0.0, ux.y)
+	var nz: Vector3 = Vector3(uz.x, 0.0, uz.y)
+
+	_append_quad_checked(p001, p101, p111, p011, nz, col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_quad_checked(p100, p000, p010, p110, -nz, col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_quad_checked(p101, p100, p110, p111, nx, col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_quad_checked(p000, p001, p011, p010, -nx, col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_quad_checked(p011, p111, p110, p010, Vector3.UP, col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_quad_checked(p000, p100, p101, p001, Vector3.DOWN, col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+
+
+static func _append_quad_checked(
+	v0: Vector3,
+	v1: Vector3,
+	v2: Vector3,
+	v3: Vector3,
+	n: Vector3,
+	col: Color,
+	uv2_val: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	uv2s: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var b: int = verts.size()
+	verts.append(v0)
+	verts.append(v1)
+	verts.append(v2)
+	verts.append(v3)
+	for _k: int in range(4):
+		normals.append(n)
+		uv2s.append(uv2_val)
+		colors.append(col)
+	uvs.append(Vector2(0.0, 0.0))
+	uvs.append(Vector2(1.0, 0.0))
+	uvs.append(Vector2(1.0, 1.0))
+	uvs.append(Vector2(0.0, 1.0))
+
+	if (v2 - v0).cross(v1 - v0).dot(n) >= 0.0:
+		indices.append(b)
+		indices.append(b + 1)
+		indices.append(b + 2)
+		indices.append(b)
+		indices.append(b + 2)
+		indices.append(b + 3)
+	else:
+		indices.append(b)
+		indices.append(b + 2)
+		indices.append(b + 1)
+		indices.append(b)
+		indices.append(b + 3)
+		indices.append(b + 2)
 
 
 static func _append_building_walls(

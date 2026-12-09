@@ -1,8 +1,8 @@
-# src/ui/GoOutsideHud.gd
 class_name GoOutsideHud
 extends CanvasLayer
 
 signal step_out_requested(lat: float, lon: float, unix_utc: int, offline: bool, preset_idx: int)
+signal modal_toggled(is_open: bool)
 
 @export var default_lat: float = 48.8566
 @export var default_lon: float = 2.3522
@@ -13,6 +13,7 @@ var _corner_panel: PanelContainer
 var _status_label: Label
 var _attribution_label: Label
 var _setup_button: Button
+var _controls_panel: PanelContainer
 
 var _modal_panel: PanelContainer
 var _address_edit: LineEdit
@@ -21,6 +22,7 @@ var _search_status_label: Label
 var _lat_edit: LineEdit
 var _lon_edit: LineEdit
 var _now_button: Button
+var _noon_button: Button
 var _yesterday_button: Button
 var _date_edit: LineEdit
 var _hour_spin: SpinBox
@@ -32,7 +34,7 @@ var _close_button: Button
 var _current_unix_utc: int = 0
 var _current_weather_label: String = "Clear"
 var _current_temp_c: float = 17.6
-var _current_offline: bool = true
+var _current_status_badge: String = "Offline Fixture"
 
 
 func _ready() -> void:
@@ -63,13 +65,19 @@ func is_modal_visible() -> bool:
 func set_modal_visible(show_modal: bool) -> void:
 	if _modal_panel != null:
 		_modal_panel.visible = show_modal
+		modal_toggled.emit(show_modal)
 
 
 func set_status(unix_utc: int, weather_label: String, temp_c: float, is_offline: bool) -> void:
+	var badge: String = "Offline Fixture" if is_offline else "Cached / Estimate"
+	set_status_full(unix_utc, weather_label, temp_c, badge)
+
+
+func set_status_full(unix_utc: int, weather_label: String, temp_c: float, status_badge: String) -> void:
 	_current_unix_utc = unix_utc
 	_current_weather_label = weather_label
 	_current_temp_c = temp_c
-	_current_offline = is_offline
+	_current_status_badge = status_badge
 	_refresh_corner_bar()
 
 
@@ -85,8 +93,7 @@ func _refresh_corner_bar() -> void:
 		]
 		_status_label.text = "%s | %s · %.1f°C" % [time_str, _current_weather_label, _current_temp_c]
 	if _attribution_label != null:
-		var mode_str: String = "Offline Fixture" if _current_offline else "Cached / Estimate"
-		_attribution_label.text = "© OpenStreetMap · Open-Meteo (CC BY 4.0) | %s" % mode_str
+		_attribution_label.text = "© OpenStreetMap · Open-Meteo (CC BY 4.0) | %s" % _current_status_badge
 
 
 func _load_saved_home() -> void:
@@ -163,6 +170,14 @@ func _on_now_pressed() -> void:
 	_set_time_fields_from_unix(int(Time.get_unix_time_from_system()))
 
 
+func _on_noon_pressed() -> void:
+	var dt: Dictionary = Time.get_datetime_dict_from_unix_time(int(Time.get_unix_time_from_system()))
+	dt["hour"] = 12
+	dt["minute"] = 0
+	dt["second"] = 0
+	_set_time_fields_from_unix(int(Time.get_unix_time_from_datetime_dict(dt)))
+
+
 func _on_yesterday_6pm_pressed() -> void:
 	var yesterday_unix: int = int(Time.get_unix_time_from_system()) - 86400
 	var dt: Dictionary = Time.get_datetime_dict_from_unix_time(yesterday_unix)
@@ -187,7 +202,7 @@ func _on_step_out_pressed() -> void:
 	var offline: bool = _offline_check.button_pressed if _offline_check != null else true
 	var preset_idx: int = _preset_option.selected if _preset_option != null else 0
 
-	set_status(unix_utc, _current_weather_label, _current_temp_c, offline)
+	set_status_full(unix_utc, _current_weather_label, _current_temp_c, "Loading...")
 	set_modal_visible(false)
 	step_out_requested.emit(lat, lon, unix_utc, offline, preset_idx)
 
@@ -231,6 +246,31 @@ func _build_ui() -> void:
 	_attribution_label.add_theme_font_size_override("font_size", 11)
 	_attribution_label.modulate = Color(0.82, 0.82, 0.80, 0.9)
 	corner_vbox.add_child(_attribution_label)
+
+	# Bottom-left compact controls bar
+	var controls_style: StyleBoxFlat = StyleBoxFlat.new()
+	controls_style.bg_color = Color(0.078, 0.086, 0.102, 0.65)
+	controls_style.set_content_margin_all(6)
+	controls_style.set_corner_radius_all(4)
+
+	_controls_panel = PanelContainer.new()
+	_controls_panel.anchor_left = 0.0
+	_controls_panel.anchor_right = 0.0
+	_controls_panel.anchor_top = 1.0
+	_controls_panel.anchor_bottom = 1.0
+	_controls_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_controls_panel.offset_left = 12.0
+	_controls_panel.offset_right = 680.0
+	_controls_panel.offset_top = -38.0
+	_controls_panel.offset_bottom = -10.0
+	_controls_panel.add_theme_stylebox_override("panel", controls_style)
+	add_child(_controls_panel)
+
+	var controls_lbl: Label = Label.new()
+	controls_lbl.text = "WASD Walk · Shift Sprint · C Crouch · Space Jump · RMB Drag Orbit · Scroll Zoom · Tab Setup · F3 Stats"
+	controls_lbl.add_theme_font_size_override("font_size", 11)
+	controls_lbl.modulate = Color(0.88, 0.88, 0.86, 0.9)
+	_controls_panel.add_child(controls_lbl)
 
 	# Center setup modal panel
 	_modal_panel = PanelContainer.new()
@@ -297,6 +337,11 @@ func _build_ui() -> void:
 	_now_button.text = "Now"
 	_now_button.pressed.connect(_on_now_pressed)
 	time_btn_row.add_child(_now_button)
+
+	_noon_button = Button.new()
+	_noon_button.text = "Daylight (Noon)"
+	_noon_button.pressed.connect(_on_noon_pressed)
+	time_btn_row.add_child(_noon_button)
 
 	_yesterday_button = Button.new()
 	_yesterday_button.text = "Yesterday 6 PM"

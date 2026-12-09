@@ -1,3 +1,4 @@
+# src/world_gen/TerrainMeshBuilder.gd
 class_name TerrainMeshBuilder
 extends RefCounted
 
@@ -7,6 +8,12 @@ const ROAD_Y_OFFSET_M: float = 0.13
 const SIDEWALK_Y_OFFSET_M: float = 0.10
 const ROAD_SLAB_THICKNESS_M: float = 0.20
 const ROAD_SLAB_OVERLAP_M: float = 0.02
+const ROAD_MAX_SEG_LEN_M: float = 16.0
+const CURB_WIDTH_M: float = 0.22
+const LANE_DASH_WIDTH_M: float = 0.16
+const LANE_DASH_LEN_M: float = 2.2
+const LANE_DASH_PERIOD_M: float = 6.0
+const MARKING_Y_OFFSET_M: float = 0.015
 
 
 static func sample_heightgrid_bilinear(
@@ -178,7 +185,6 @@ static func _append_terrain_grid(
 
 			verts.append(Vector3(lx, ly, lz))
 			normals.append(n)
-			# Grass quad in 2x2 road_terrain_albedo.png: u in [0.0, 0.5], v in [0.5, 1.0]
 			uvs.append(Vector2(u_frac * 0.5, 0.5 + v_frac * 0.5))
 			colors.append(grass_col)
 
@@ -218,64 +224,132 @@ static func _append_road_ribbons(
 	var half_w: float = width_m * 0.5
 	var has_sidewalk: bool = bool(road.get("has_sidewalk", true))
 	var sidewalk_w: float = maxf(float(road.get("sidewalk_width_m", 1.5)), 0.5) if has_sidewalk else 0.0
+	var road_class: String = String(road.get("road_class", road.get("highway", "residential"))).to_lower()
+	var is_marked_road: bool = road_class in ["primary", "secondary", "tertiary", "residential", "trunk"]
+	var is_primary: bool = road_class in ["primary", "trunk"]
 
 	var asphalt_col: Color = Color(0.95, 0.95, 0.95, 1.0)
 	var sidewalk_col: Color = Color(0.92, 0.92, 0.90, 0.92)
+	var curb_col: Color = Color(0.447, 0.439, 0.420, 0.90) # #72706B
+	var paint_col: Color = Color(0.98, 0.88, 0.42, 1.0) if is_primary else Color(0.98, 0.96, 0.92, 1.0)
 
 	for i: int in range(pts.size() - 1):
-		var p0: Vector2 = pts[i]
-		var p1: Vector2 = pts[i + 1]
-		var seg: Vector2 = p1 - p0
-		var seg_len: float = seg.length()
-		if seg_len < 0.05:
+		var seg_start: Vector2 = pts[i]
+		var seg_end: Vector2 = pts[i + 1]
+		var total_seg: Vector2 = seg_end - seg_start
+		var total_len: float = total_seg.length()
+		if total_len < 0.05:
 			continue
 
-		var dir: Vector2 = seg / seg_len
+		var dir: Vector2 = total_seg / total_len
 		var perp: Vector2 = Vector2(-dir.y, dir.x)
+		var sub_count: int = maxi(1, int(ceil(total_len / ROAD_MAX_SEG_LEN_M)))
 
-		var y0: float = sample_heightgrid_bilinear(heights, p0.x, p0.y, chunk_origin_local, chunk_size_m)
-		var y1: float = sample_heightgrid_bilinear(heights, p1.x, p1.y, chunk_origin_local, chunk_size_m)
+		for s_idx: int in range(sub_count):
+			var t0: float = float(s_idx) / float(sub_count)
+			var t1: float = float(s_idx + 1) / float(sub_count)
+			var p0: Vector2 = seg_start.lerp(seg_end, t0)
+			var p1: Vector2 = seg_start.lerp(seg_end, t1)
+			var sub_len: float = p0.distance_to(p1)
+			if sub_len < 0.05:
+				continue
 
-		# Asphalt ribbon: quad (0.0..0.5, 0.0..0.5)
-		_append_ribbon_quad(
-			p0 - perp * half_w, y0 + ROAD_Y_OFFSET_M,
-			p0 + perp * half_w, y0 + ROAD_Y_OFFSET_M,
-			p1 - perp * half_w, y1 + ROAD_Y_OFFSET_M,
-			p1 + perp * half_w, y1 + ROAD_Y_OFFSET_M,
-			Vector2(0.0, 0.0), Vector2(0.5, 0.5),
-			asphalt_col,
-			verts, normals, uvs, colors, indices
-		)
+			var y0: float = sample_heightgrid_bilinear(heights, p0.x, p0.y, chunk_origin_local, chunk_size_m)
+			var y1: float = sample_heightgrid_bilinear(heights, p1.x, p1.y, chunk_origin_local, chunk_size_m)
 
-		# Sidewalk border strips: quad (0.5..1.0, 0.0..0.5)
-		if has_sidewalk:
+			# Asphalt ribbon: quad (0.0..0.5, 0.0..0.5)
 			_append_ribbon_quad(
-				p0 - perp * (half_w + sidewalk_w), y0 + SIDEWALK_Y_OFFSET_M,
-				p0 - perp * half_w, y0 + SIDEWALK_Y_OFFSET_M,
-				p1 - perp * (half_w + sidewalk_w), y1 + SIDEWALK_Y_OFFSET_M,
-				p1 - perp * half_w, y1 + SIDEWALK_Y_OFFSET_M,
-				Vector2(0.5, 0.0), Vector2(1.0, 0.5),
-				sidewalk_col,
-				verts, normals, uvs, colors, indices
-			)
-			_append_ribbon_quad(
-				p0 + perp * half_w, y0 + SIDEWALK_Y_OFFSET_M,
-				p0 + perp * (half_w + sidewalk_w), y0 + SIDEWALK_Y_OFFSET_M,
-				p1 + perp * half_w, y1 + SIDEWALK_Y_OFFSET_M,
-				p1 + perp * (half_w + sidewalk_w), y1 + SIDEWALK_Y_OFFSET_M,
-				Vector2(0.5, 0.0), Vector2(1.0, 0.5),
-				sidewalk_col,
+				p0 - perp * half_w, y0 + ROAD_Y_OFFSET_M,
+				p0 + perp * half_w, y0 + ROAD_Y_OFFSET_M,
+				p1 - perp * half_w, y1 + ROAD_Y_OFFSET_M,
+				p1 + perp * half_w, y1 + ROAD_Y_OFFSET_M,
+				Vector2(0.0, 0.0), Vector2(0.5, 0.5),
+				asphalt_col,
 				verts, normals, uvs, colors, indices
 			)
 
-		var mid_xz: Vector2 = (p0 + p1) * 0.5
-		var mid_y: float = (y0 + y1) * 0.5 + ROAD_Y_OFFSET_M - ROAD_SLAB_THICKNESS_M * 0.5
-		var yaw: float = atan2(dir.x, dir.y)
-		road_slabs.append({
-			"center": Vector3(mid_xz.x, mid_y, mid_xz.y),
-			"size": Vector3(width_m + sidewalk_w * 2.0, ROAD_SLAB_THICKNESS_M, seg_len + ROAD_SLAB_OVERLAP_M),
-			"yaw": yaw,
-		})
+			# Sidewalk + curb strips: quad (0.5..1.0, 0.0..0.5)
+			if has_sidewalk:
+				_append_ribbon_quad(
+					p0 - perp * (half_w + sidewalk_w), y0 + SIDEWALK_Y_OFFSET_M,
+					p0 - perp * (half_w + CURB_WIDTH_M), y0 + SIDEWALK_Y_OFFSET_M,
+					p1 - perp * (half_w + sidewalk_w), y1 + SIDEWALK_Y_OFFSET_M,
+					p1 - perp * (half_w + CURB_WIDTH_M), y1 + SIDEWALK_Y_OFFSET_M,
+					Vector2(0.5, 0.0), Vector2(1.0, 0.5),
+					sidewalk_col,
+					verts, normals, uvs, colors, indices
+				)
+				_append_ribbon_quad(
+					p0 - perp * (half_w + CURB_WIDTH_M), y0 + ROAD_Y_OFFSET_M - 0.005,
+					p0 - perp * half_w, y0 + ROAD_Y_OFFSET_M - 0.005,
+					p1 - perp * (half_w + CURB_WIDTH_M), y1 + ROAD_Y_OFFSET_M - 0.005,
+					p1 - perp * half_w, y1 + ROAD_Y_OFFSET_M - 0.005,
+					Vector2(0.5, 0.0), Vector2(1.0, 0.5),
+					curb_col,
+					verts, normals, uvs, colors, indices
+				)
+
+				_append_ribbon_quad(
+					p0 + perp * half_w, y0 + ROAD_Y_OFFSET_M - 0.005,
+					p0 + perp * (half_w + CURB_WIDTH_M), y0 + ROAD_Y_OFFSET_M - 0.005,
+					p1 + perp * half_w, y1 + ROAD_Y_OFFSET_M - 0.005,
+					p1 + perp * (half_w + CURB_WIDTH_M), y1 + ROAD_Y_OFFSET_M - 0.005,
+					Vector2(0.5, 0.0), Vector2(1.0, 0.5),
+					curb_col,
+					verts, normals, uvs, colors, indices
+				)
+				_append_ribbon_quad(
+					p0 + perp * (half_w + CURB_WIDTH_M), y0 + SIDEWALK_Y_OFFSET_M,
+					p0 + perp * (half_w + sidewalk_w), y0 + SIDEWALK_Y_OFFSET_M,
+					p1 + perp * (half_w + CURB_WIDTH_M), y1 + SIDEWALK_Y_OFFSET_M,
+					p1 + perp * (half_w + sidewalk_w), y1 + SIDEWALK_Y_OFFSET_M,
+					Vector2(0.5, 0.0), Vector2(1.0, 0.5),
+					sidewalk_col,
+					verts, normals, uvs, colors, indices
+				)
+
+			var mid_xz: Vector2 = (p0 + p1) * 0.5
+			var mid_y: float = (y0 + y1) * 0.5 + ROAD_Y_OFFSET_M - ROAD_SLAB_THICKNESS_M * 0.5
+			var yaw: float = atan2(dir.x, dir.y)
+			road_slabs.append({
+				"center": Vector3(mid_xz.x, mid_y, mid_xz.y),
+				"size": Vector3(width_m + sidewalk_w * 2.0, ROAD_SLAB_THICKNESS_M, sub_len + ROAD_SLAB_OVERLAP_M),
+				"yaw": yaw,
+			})
+
+		# Painted center dashed lane lines + stop bars
+		if is_marked_road and width_m >= 5.0 and total_len >= 6.0:
+			var half_dash_w: float = LANE_DASH_WIDTH_M * 0.5
+			var dist: float = 2.0
+			while dist + LANE_DASH_LEN_M <= total_len - 2.0:
+				var d0: Vector2 = seg_start + dir * dist
+				var d1: Vector2 = seg_start + dir * (dist + LANE_DASH_LEN_M)
+				var dy0: float = sample_heightgrid_bilinear(heights, d0.x, d0.y, chunk_origin_local, chunk_size_m) + ROAD_Y_OFFSET_M + MARKING_Y_OFFSET_M
+				var dy1: float = sample_heightgrid_bilinear(heights, d1.x, d1.y, chunk_origin_local, chunk_size_m) + ROAD_Y_OFFSET_M + MARKING_Y_OFFSET_M
+				_append_ribbon_quad(
+					d0 - perp * half_dash_w, dy0,
+					d0 + perp * half_dash_w, dy0,
+					d1 - perp * half_dash_w, dy1,
+					d1 + perp * half_dash_w, dy1,
+					Vector2(0.5, 0.0), Vector2(1.0, 0.5),
+					paint_col,
+					verts, normals, uvs, colors, indices
+				)
+				dist += LANE_DASH_PERIOD_M
+
+			# Stop bar near segment end
+			var sb0: Vector2 = seg_end - dir * 1.4
+			var sb1: Vector2 = seg_end - dir * 1.05
+			var sby: float = sample_heightgrid_bilinear(heights, sb0.x, sb0.y, chunk_origin_local, chunk_size_m) + ROAD_Y_OFFSET_M + MARKING_Y_OFFSET_M
+			_append_ribbon_quad(
+				sb0 - perp * (half_w - 0.35), sby,
+				sb0 + perp * (half_w - 0.35), sby,
+				sb1 - perp * (half_w - 0.35), sby,
+				sb1 + perp * (half_w - 0.35), sby,
+				Vector2(0.5, 0.0), Vector2(1.0, 0.5),
+				Color(0.98, 0.96, 0.92, 1.0),
+				verts, normals, uvs, colors, indices
+			)
 
 
 static func _append_ribbon_quad(

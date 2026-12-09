@@ -1,3 +1,4 @@
+// src/rendering/shaders/building_uber.gdshader
 shader_type spatial;
 render_mode cull_back;
 
@@ -37,13 +38,20 @@ void fragment() {
 	vec4 tex = texture(tex_albedo, tile_uv);
 	vec4 orm = texture(tex_orm, tile_uv);
 
+	float is_roof = step(2.5, v_col_idx);
+	float win_mask = orm.b * (1.0 - is_roof);
+
 	float height_ao = mix(0.84, 1.0, COLOR.a);
-	ALBEDO = min(vec3(0.90), tex.rgb * COLOR.rgb * 1.25 * mix(1.0, 0.90, v_wear) * height_ao);
+	vec3 base_albedo = tex.rgb * COLOR.rgb * 1.25 * mix(1.0, 0.90, v_wear) * height_ao;
+	vec3 sky_tinted = mix(base_albedo, base_albedo * vec3(0.88, 0.95, 1.05), win_mask * 0.35);
+
+	ALBEDO = min(vec3(0.92), sky_tinted);
 	ROUGHNESS = orm.g;
+	SPECULAR = mix(0.25, 0.72, win_mask);
 	METALLIC = 0.0;
 
 	vec2 cell = floor(UV * vec2(4.0, 4.0));
 	float cell_rand = hash31(vec3(cell, v_bldg_seed));
-	float lit = step(cell_rand, v_open_ratio) * orm.b * u_night_factor * (1.0 - u_power_cut);
+	float lit = step(cell_rand, v_open_ratio) * win_mask * u_night_factor * (1.0 - u_power_cut);
 	EMISSION = vec3(1.0, 0.78, 0.48) * lit * 1.4;
 }

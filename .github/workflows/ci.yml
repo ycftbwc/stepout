@@ -264,7 +264,15 @@ jobs:
           tel = json.loads(pathlib.Path("ci_artifacts/appimage_check/telemetry.json").read_text(encoding="utf-8"))
           assert tel.get("renderer") == "opengl3", f"Unexpected AppImage renderer: {tel.get('renderer')}"
           assert float(tel.get("rss_mb_peak", 999999)) <= 1300.0
+          assert int(tel.get("origin_buildings", 0)) >= 6, f"AppImage missing fixture buildings: {tel.get('origin_buildings')}"
+          assert int(tel.get("origin_roads", 0)) >= 3, f"AppImage missing fixture roads: {tel.get('origin_roads')}"
           PY
+
+          LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            xvfb-run -a -s "-screen 0 1280x720x24" \
+            ./build/StepOut-x86_64.AppImage --appimage-extract-and-run \
+            --audio-driver Dummy -- --ci-switch-test --out-dir="${PWD}/ci_artifacts/appimage_check"
+
 
       - name: Upload CI artifacts and Linux packages
         if: always()

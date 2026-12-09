@@ -54,12 +54,22 @@ func test_provide_chunk_data_origin() -> void:
 			assert_float(p.x).is_between(0.0, 200.0)
 			assert_float(p.y).is_between(0.0, 200.0)
 
-	# Verify adjacent chunk matches shared border height cleanly
 	var neighbor: Dictionary = ctrl.provide_chunk_data(Vector2i(1, 0))
 	var nh: PackedFloat32Array = neighbor.get("heights", PackedFloat32Array()) as PackedFloat32Array
 	assert_int(nh.size()).is_equal(1089)
 	assert_float(absf(heights[16 * 33 + 32] - nh[16 * 33 + 0])).is_less(0.25)
 
+	ctrl.free()
+
+
+func test_custom_coordinate_procedural_fallback_is_populated() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl.configure_location(35.6762, 139.6503, 1718452800, true, false)
+	var data: Dictionary = ctrl.provide_chunk_data(Vector2i.ZERO)
+	var buildings: Array = data.get("buildings", []) as Array
+	var roads: Array = data.get("roads", []) as Array
+	assert_int(buildings.size()).is_greater(0)
+	assert_int(roads.size()).is_greater(0)
 	ctrl.free()
 
 

@@ -14,6 +14,7 @@ var hud_node: GoOutsideHud
 
 var _ci_phase1: bool = false
 var _ci_smoke: bool = false
+var _ci_switch_test: bool = false
 var _ci_out_dir: String = ""
 
 
@@ -31,23 +32,31 @@ func _ready() -> void:
 	)
 
 	chunk_streamer.chunk_data_provider = Callable(go_outside, &"provide_chunk_data")
-	if _ci_phase1 or _ci_smoke:
+	if _ci_phase1 or _ci_smoke or _ci_switch_test:
 		chunk_streamer.use_threads = false
 		chunk_streamer.commit_budget_usec = 1000000
 
 	player.position = go_outside.doorstep_local_pos
+	player.floor_safety_y = go_outside.doorstep_local_pos.y - 0.5
 	chunk_streamer.update_player_position(player.position)
+	chunk_streamer.flush_chunk_sync(Vector2i.ZERO)
+	third_person_cam.snap_to_target()
 	_sync_environment()
 	_sync_hud_status()
 
-	if _ci_phase1 or _ci_smoke:
+	if _ci_switch_test:
+		_run_ci_switch_test.call_deferred()
+	elif _ci_phase1 or _ci_smoke:
 		_run_ci_capture.call_deferred()
 
 
 func _process(_delta: float) -> void:
-	if _ci_phase1 or _ci_smoke:
+	if _ci_phase1 or _ci_smoke or _ci_switch_test:
 		return
+	if player != null and third_person_cam != null:
+		player.camera_yaw_rad = third_person_cam.yaw_rad
 	if player != null and chunk_streamer != null:
+		player.floor_safety_y = chunk_streamer.get_chunk_height_at(player.position)
 		chunk_streamer.update_player_position(player.position)
 	_sync_environment()
 	if perf_overlay != null and chunk_streamer != null:
@@ -74,17 +83,45 @@ func _sync_hud_status() -> void:
 		return
 	var w_label: String = str(go_outside.current_weather.get("weather_label", "Clear"))
 	var temp_c: float = float(go_outside.current_weather.get("temperature_c", 18.0))
-	hud_node.set_status(go_outside.target_unix_utc, w_label, temp_c, go_outside.offline_mode)
+	var badge: String = go_outside.last_status_text
+	if go_outside.is_loading:
+		badge = "Loading..."
+	hud_node.set_status_full(go_outside.target_unix_utc, w_label, temp_c, badge)
 
 
 func _on_step_out_requested(lat: float, lon: float, unix_utc: int, offline: bool, preset_idx: int) -> void:
-	go_outside.configure_location(lat, lon, unix_utc, offline, offline)
-	adaptive_quality.apply_preset(preset_idx)
-	player.position = go_outside.doorstep_local_pos
-	chunk_streamer.origin_chunk_offset = Vector2i.ZERO
-	chunk_streamer.update_player_position(player.position)
+	if player != null:
+		player.physics_frozen = true
+	if adaptive_quality != null:
+		adaptive_quality.apply_preset(preset_idx)
+	if hud_node != null and go_outside != null:
+		var w_label: String = str(go_outside.current_weather.get("weather_label", "Clear"))
+		var temp_c: float = float(go_outside.current_weather.get("temperature_c", 18.0))
+		hud_node.set_status_full(unix_utc, w_label, temp_c, "Loading...")
+	if go_outside != null:
+		go_outside.load_location_async(lat, lon, unix_utc, offline)
+
+
+func _on_location_loading(_label: String) -> void:
+	_sync_hud_status()
+
+
+func _on_location_ready(_status_text: String, _is_live_osm: bool) -> void:
+	if player != null and go_outside != null:
+		player.position = go_outside.doorstep_local_pos
+		player.floor_safety_y = go_outside.doorstep_local_pos.y - 0.5
+		if chunk_streamer != null:
+			chunk_streamer.reset_for_new_location(player.position)
+		player.physics_frozen = false
+	if third_person_cam != null:
+		third_person_cam.snap_to_target()
 	_sync_environment()
 	_sync_hud_status()
+
+
+func _on_hud_modal_toggled(is_open: bool) -> void:
+	if third_person_cam != null:
+		third_person_cam.orbit_enabled = not is_open
 
 
 func _build_scene_tree() -> void:
@@ -99,6 +136,8 @@ func _build_scene_tree() -> void:
 	go_outside = GoOutsideController.new()
 	go_outside.name = "GoOutsideController"
 	add_child(go_outside)
+	go_outside.location_loading.connect(_on_location_loading)
+	go_outside.location_ready.connect(_on_location_ready)
 
 	render_env_ctrl = RenderEnvironmentController.new()
 	render_env_ctrl.name = "RenderEnvironmentController"
@@ -138,6 +177,7 @@ func _build_scene_tree() -> void:
 	hud_node.name = "GoOutsideHud"
 	add_child(hud_node)
 	hud_node.step_out_requested.connect(_on_step_out_requested)
+	hud_node.modal_toggled.connect(_on_hud_modal_toggled)
 
 
 func _on_preset_applied(effective_preset: int, _render_scale: float) -> void:
@@ -156,13 +196,15 @@ func _parse_cmdline_args() -> void:
 			_ci_phase1 = true
 		elif arg == "--ci-smoke":
 			_ci_smoke = true
+		elif arg == "--ci-switch-test":
+			_ci_switch_test = true
 		elif arg.begins_with("--out-dir="):
 			_ci_out_dir = arg.substr(10).strip_edges()
 	if not _ci_out_dir.is_empty() and not _ci_out_dir.is_absolute_path():
 		var pwd: String = OS.get_environment("PWD").strip_edges()
 		if not pwd.is_empty():
 			_ci_out_dir = pwd.path_join(_ci_out_dir)
-	if (_ci_phase1 or _ci_smoke) and _ci_out_dir.is_empty():
+	if (_ci_phase1 or _ci_smoke or _ci_switch_test) and _ci_out_dir.is_empty():
 		_ci_out_dir = OS.get_user_data_dir().path_join("ci_phase1")
 
 
@@ -187,6 +229,50 @@ static func _ensure_key_action(action_name: StringName, keycode: Key) -> void:
 	var key_ev: InputEventKey = InputEventKey.new()
 	key_ev.keycode = keycode
 	InputMap.action_add_event(action_name, key_ev)
+
+
+func _run_ci_switch_test() -> void:
+	go_outside.configure_location(35.6762, 139.6503, 1718452800, true, false)
+	player.position = go_outside.doorstep_local_pos
+	chunk_streamer.reset_for_new_location(player.position)
+	third_person_cam.snap_to_target()
+	_sync_environment()
+	_sync_hud_status()
+
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var origin_data: Dictionary = go_outside.provide_chunk_data(Vector2i.ZERO)
+	var b_list: Array = origin_data.get("buildings", []) as Array
+	if b_list.is_empty():
+		push_error("CI switch test failed: buildings == 0")
+		get_tree().quit(1)
+		return
+
+	var img: Image = get_viewport().get_texture().get_image()
+	if img == null:
+		push_error("CI switch test failed: null viewport image")
+		get_tree().quit(1)
+		return
+
+	var has_non_black: bool = false
+	var w: int = img.get_width()
+	var h: int = img.get_height()
+	for sy: int in range(0, h, maxi(1, h / 16)):
+		for sx: int in range(0, w, maxi(1, w / 16)):
+			var c: Color = img.get_pixel(sx, sy)
+			if c.r > 0.02 or c.g > 0.02 or c.b > 0.02:
+				has_non_black = true
+				break
+		if has_non_black:
+			break
+
+	if not has_non_black:
+		push_error("CI switch test failed: viewport image is all black")
+		get_tree().quit(1)
+		return
+
+	get_tree().quit(0)
 
 
 func _run_ci_capture() -> void:
@@ -220,25 +306,29 @@ func _run_ci_capture() -> void:
 	player.clear_scripted_input()
 	var player_moved_m: float = player.position.distance_to(start_pos)
 
-	var ci_cam: Camera3D = Camera3D.new()
-	ci_cam.name = "CiPhase1Camera"
-	ci_cam.fov = 65.0
-	ci_cam.far = 600.0
-	add_child(ci_cam)
-	ci_cam.current = true
-
 	var screenshots: Array[String] = []
-	var base_p: Vector3 = player.position
 
 	if _ci_smoke and not _ci_phase1:
-		await _capture_angle(
-			ci_cam,
-			base_p + Vector3(8.0, 1.7, 18.0),
-			base_p + Vector3(-4.0, 4.5, -35.0),
-			"cam_01.png",
-			screenshots
-		)
+		var cam: Camera3D = third_person_cam.get_camera()
+		if cam != null:
+			cam.current = true
+		third_person_cam.snap_to_target()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var img: Image = get_viewport().get_texture().get_image()
+		if img != null:
+			img.save_png(_ci_out_dir.path_join("cam_01.png"))
+			screenshots.append("cam_01.png")
 	else:
+		var ci_cam: Camera3D = Camera3D.new()
+		ci_cam.name = "CiPhase1Camera"
+		ci_cam.fov = 65.0
+		ci_cam.far = 600.0
+		add_child(ci_cam)
+		ci_cam.current = true
+
+		var base_p: Vector3 = player.position
+
 		# 1. Street eye-level day (Noon clear)
 		await _capture_angle(
 			ci_cam,
@@ -300,12 +390,15 @@ func _run_ci_capture() -> void:
 			screenshots
 		)
 
-	ci_cam.queue_free()
+		ci_cam.queue_free()
 
 	var render_method: String = RenderingServer.get_current_rendering_method()
 	var renderer_tag: String = "opengl3" if render_method == "gl_compatibility" else render_method
 	var vram_est_mb: float = float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / (1024.0 * 1024.0)
 
+	var o_data: Dictionary = go_outside.provide_chunk_data(Vector2i.ZERO)
+	var o_bldgs: int = (o_data.get("buildings", []) as Array).size()
+	var o_roads: int = (o_data.get("roads", []) as Array).size()
 	var telemetry: Dictionary = {
 		"renderer": renderer_tag,
 		"adapter_name": RenderingServer.get_video_adapter_name(),
@@ -315,6 +408,8 @@ func _run_ci_capture() -> void:
 		"vram_est_mb": vram_est_mb,
 		"active_chunks": chunk_streamer.get_active_chunk_count(),
 		"impostor_chunks": chunk_streamer.get_impostor_chunk_count(),
+		"origin_buildings": o_bldgs,
+		"origin_roads": o_roads,
 		"player_moved_m": player_moved_m,
 		"screenshots": screenshots,
 	}

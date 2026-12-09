@@ -1,6 +1,9 @@
 class_name ThirdPersonCamera
 extends Node3D
 
+const MIN_SPRING_LEN: float = 2.6
+const MAX_SPRING_LEN: float = 9.5
+
 @export var target: Node3D
 @export var mouse_sensitivity: float = 0.003
 @export var key_orbit_speed: float = 2.0
@@ -8,9 +11,12 @@ extends Node3D
 
 var yaw_rad: float = 0.0
 var pitch_rad: float = -0.25
+var orbit_enabled: bool = true
 
 var _spring_arm: SpringArm3D
 var _camera: Camera3D
+var _rmb_dragging: bool = false
+var _snapped_once: bool = false
 
 
 func _ready() -> void:
@@ -18,29 +24,55 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
-		var mm: InputEventMouseMotion = event as InputEventMouseMotion
-		yaw_rad -= mm.relative.x * mouse_sensitivity
-		pitch_rad = clampf(pitch_rad - mm.relative.y * mouse_sensitivity, -1.2, 0.65)
+	if not orbit_enabled:
+		return
+
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_dragging = mb.pressed
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_ensure_children()
+			if _spring_arm != null:
+				_spring_arm.spring_length = clampf(_spring_arm.spring_length - 0.5, MIN_SPRING_LEN, MAX_SPRING_LEN)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_ensure_children()
+			if _spring_arm != null:
+				_spring_arm.spring_length = clampf(_spring_arm.spring_length + 0.5, MIN_SPRING_LEN, MAX_SPRING_LEN)
+	elif event is InputEventMouseMotion:
+		if _rmb_dragging or Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+			var mm: InputEventMouseMotion = event as InputEventMouseMotion
+			yaw_rad -= mm.relative.x * mouse_sensitivity
+			pitch_rad = clampf(pitch_rad - mm.relative.y * mouse_sensitivity, -1.2, 0.65)
 
 
 func _process(delta: float) -> void:
 	_ensure_children()
 
-	var orbit_x: float = Input.get_action_strength(&"ui_right") - Input.get_action_strength(&"ui_left")
-	var orbit_y: float = Input.get_action_strength(&"ui_down") - Input.get_action_strength(&"ui_up")
-	if absf(orbit_x) > 0.01:
-		yaw_rad -= orbit_x * key_orbit_speed * delta
-	if absf(orbit_y) > 0.01:
-		pitch_rad = clampf(pitch_rad - orbit_y * key_orbit_speed * delta, -1.2, 0.65)
+	if orbit_enabled:
+		var orbit_x: float = Input.get_action_strength(&"ui_right") - Input.get_action_strength(&"ui_left")
+		var orbit_y: float = Input.get_action_strength(&"ui_down") - Input.get_action_strength(&"ui_up")
+		if absf(orbit_x) > 0.01:
+			yaw_rad -= orbit_x * key_orbit_speed * delta
+		if absf(orbit_y) > 0.01:
+			pitch_rad = clampf(pitch_rad - orbit_y * key_orbit_speed * delta, -1.2, 0.65)
 
-	if target != null:
-		var shoulder_h: float = 1.55
-		if target.has_method("is_crouching") and bool(target.call("is_crouching")):
-			shoulder_h = 1.05
-		var desired_pos: Vector3 = target.global_position + Vector3(0.0, shoulder_h, 0.0)
-		global_position = global_position.lerp(desired_pos, clampf(follow_smooth * delta, 0.0, 1.0))
+	if target != null and is_instance_valid(target):
+		var desired_pos: Vector3 = _get_target_pivot_pos()
+		if not _snapped_once:
+			global_position = desired_pos
+			_snapped_once = true
+		else:
+			global_position = global_position.lerp(desired_pos, clampf(follow_smooth * delta, 0.0, 1.0))
 
+	rotation = Vector3(pitch_rad, yaw_rad, 0.0)
+
+
+func snap_to_target() -> void:
+	_ensure_children()
+	if target != null and is_instance_valid(target):
+		global_position = _get_target_pivot_pos()
+		_snapped_once = true
 	rotation = Vector3(pitch_rad, yaw_rad, 0.0)
 
 
@@ -50,7 +82,7 @@ func set_scripted_angles(p_yaw_rad: float, p_pitch_rad: float, p_dist: float = 4
 	pitch_rad = clampf(p_pitch_rad, -1.2, 0.65)
 	rotation = Vector3(pitch_rad, yaw_rad, 0.0)
 	if _spring_arm != null:
-		_spring_arm.spring_length = p_dist
+		_spring_arm.spring_length = clampf(p_dist, MIN_SPRING_LEN, MAX_SPRING_LEN)
 
 
 func get_camera() -> Camera3D:
@@ -61,6 +93,13 @@ func get_camera() -> Camera3D:
 func get_spring_arm() -> SpringArm3D:
 	_ensure_children()
 	return _spring_arm
+
+
+func _get_target_pivot_pos() -> Vector3:
+	var shoulder_h: float = 1.55
+	if target.has_method("is_crouching") and bool(target.call("is_crouching")):
+		shoulder_h = 1.05
+	return target.global_position + Vector3(0.0, shoulder_h, 0.0)
 
 
 func _ensure_children() -> void:

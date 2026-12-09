@@ -29,15 +29,34 @@ const CAPSULE_RADIUS: float = 0.35
 @export var max_stamina: float = 100.0
 @export var water_level_m: float = -0.5
 @export var water_enabled: bool = false
+@export var camera_yaw_rad: float = 0.0
 
 var state: MoveState = MoveState.IDLE
 var stamina: float = 100.0
 var exhausted: bool = false
+var floor_safety_y: float = -9999.0
+var physics_frozen: bool = false
 
 var _collision_shape: CollisionShape3D
 var _capsule: CapsuleShape3D
 var _visual_root: Node3D
 var _blob_shadow: MeshInstance3D
+
+# Articulated rig pivots
+var _hips_pivot: Node3D
+var _torso_pivot: Node3D
+var _head_pivot: Node3D
+var _arm_l_pivot: Node3D
+var _forearm_l_pivot: Node3D
+var _arm_r_pivot: Node3D
+var _forearm_r_pivot: Node3D
+var _thigh_l_pivot: Node3D
+var _shin_l_pivot: Node3D
+var _thigh_r_pivot: Node3D
+var _shin_r_pivot: Node3D
+
+var _anim_time: float = 0.0
+var _stride_phase: float = 0.0
 
 var _stumble_timer: float = 0.0
 var _vault_timer: float = 0.0
@@ -68,8 +87,18 @@ func _ready() -> void:
 	_ensure_children()
 
 
+func _process(delta: float) -> void:
+	_animate_rig(delta)
+
+
 func _physics_process(delta: float) -> void:
-	step_movement(delta, 0.0)
+	if physics_frozen:
+		velocity = Vector3.ZERO
+		return
+	step_movement(delta, camera_yaw_rad)
+	if is_inside_tree() and floor_safety_y > -9000.0 and position.y < floor_safety_y - 1.5:
+		position.y = floor_safety_y + 0.15
+		velocity.y = maxf(0.0, velocity.y)
 
 
 func set_scripted_input(move_vec: Vector2, sprint: bool, jump: bool, crouch: bool) -> void:
@@ -103,7 +132,7 @@ func trigger_hard_fall_landing(down_speed_mps: float) -> void:
 		velocity = Vector3.ZERO
 
 
-func step_movement(delta: float, camera_yaw_rad: float = 0.0) -> void:
+func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 	if delta <= 0.0:
 		return
 	_ensure_children()
@@ -153,7 +182,7 @@ func step_movement(delta: float, camera_yaw_rad: float = 0.0) -> void:
 	# Water / Swim check
 	if water_enabled and _get_pos().y <= water_level_m:
 		state = MoveState.SWIM
-		var swim_dir: Vector3 = _camera_relative_dir(move_input, camera_yaw_rad)
+		var swim_dir: Vector3 = _camera_relative_dir(move_input, p_camera_yaw_rad)
 		velocity.x = swim_dir.x * SWIM_SPEED
 		velocity.z = swim_dir.z * SWIM_SPEED
 		var depth: float = water_level_m - _get_pos().y
@@ -186,11 +215,9 @@ func step_movement(delta: float, camera_yaw_rad: float = 0.0) -> void:
 	if _capsule != null and _collision_shape != null:
 		_capsule.height = move_toward(_capsule.height, target_h, 4.0 * delta)
 		_collision_shape.position.y = _capsule.height * 0.5
-	if _visual_root != null:
-		_visual_root.scale.y = _capsule.height / STAND_HEIGHT
 
 	# Horizontal movement
-	var move_dir: Vector3 = _camera_relative_dir(move_input, camera_yaw_rad)
+	var move_dir: Vector3 = _camera_relative_dir(move_input, p_camera_yaw_rad)
 	var target_speed: float = 0.0
 	if move_input.length() > 0.05:
 		if want_crouch and on_floor_now:
@@ -254,6 +281,8 @@ func try_vault_or_climb() -> bool:
 		return false
 
 	var forward: Vector3 = -global_transform.basis.z
+	if _visual_root != null:
+		forward = -_visual_root.global_transform.basis.z
 	forward.y = 0.0
 	if forward.length_squared() < 0.001:
 		forward = Vector3.FORWARD
@@ -302,11 +331,11 @@ func _apply_motion(delta: float) -> void:
 			velocity.y = 0.0
 
 
-func _camera_relative_dir(move_input: Vector2, camera_yaw_rad: float) -> Vector3:
+func _camera_relative_dir(move_input: Vector2, p_camera_yaw_rad: float) -> Vector3:
 	if move_input.length_squared() < 0.0001:
 		return Vector3.ZERO
 	var raw: Vector3 = Vector3(move_input.x, 0.0, move_input.y)
-	return raw.rotated(Vector3.UP, camera_yaw_rad).normalized()
+	return raw.rotated(Vector3.UP, p_camera_yaw_rad).normalized()
 
 
 func _update_facing(move_dir: Vector3, delta: float) -> void:
@@ -314,6 +343,160 @@ func _update_facing(move_dir: Vector3, delta: float) -> void:
 		return
 	var target_yaw: float = atan2(-move_dir.x, -move_dir.z)
 	_visual_root.rotation.y = lerp_angle(_visual_root.rotation.y, target_yaw, clampf(12.0 * delta, 0.0, 1.0))
+
+
+func _animate_rig(delta: float) -> void:
+	if _hips_pivot == null or delta <= 0.0:
+		return
+
+	_anim_time += delta
+	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
+	var blend: float = clampf(delta * 14.0, 0.0, 1.0)
+
+	var target_hips_y: float = 0.86
+	var target_hips_pitch: float = 0.0
+	var target_hips_roll: float = 0.0
+	var target_torso_pitch: float = 0.0
+	var target_torso_yaw: float = 0.0
+	var target_head_pitch: float = 0.0
+
+	var target_thigh_l: float = 0.0
+	var target_shin_l: float = 0.0
+	var target_thigh_r: float = 0.0
+	var target_shin_r: float = 0.0
+
+	var target_arm_l_x: float = 0.0
+	var target_arm_l_z: float = 0.06
+	var target_forearm_l: float = -0.15
+	var target_arm_r_x: float = 0.0
+	var target_arm_r_z: float = -0.06
+	var target_forearm_r: float = -0.15
+
+	match state:
+		MoveState.IDLE:
+			var breath: float = sin(_anim_time * 2.2)
+			target_hips_y = 0.86 + breath * 0.012
+			target_torso_pitch = breath * 0.025
+			target_arm_l_x = sin(_anim_time * 1.4) * 0.03
+			target_arm_r_x = -sin(_anim_time * 1.4) * 0.03
+			target_forearm_l = -0.18
+			target_forearm_r = -0.18
+
+		MoveState.WALK, MoveState.RUN, MoveState.SPRINT:
+			var speed_norm: float = clampf(horiz_speed / SPRINT_SPEED, 0.15, 1.0)
+			var freq: float = lerpf(5.5, 11.5, speed_norm)
+			_stride_phase += delta * freq
+			var s: float = sin(_stride_phase)
+			var c: float = cos(_stride_phase)
+			var swing: float = lerpf(0.45, 0.85, speed_norm)
+
+			target_hips_y = 0.86 + absf(s) * lerpf(0.025, 0.06, speed_norm)
+			target_torso_pitch = lerpf(0.08, 0.24, speed_norm)
+			target_torso_yaw = -s * lerpf(0.06, 0.16, speed_norm)
+
+			target_thigh_l = s * swing
+			target_thigh_r = -s * swing
+			# Trailing knee bends smoothly
+			target_shin_l = clampf(-c * lerpf(0.45, 0.95, speed_norm), 0.05, 0.95)
+			target_shin_r = clampf(c * lerpf(0.45, 0.95, speed_norm), 0.05, 0.95)
+
+			target_arm_l_x = -s * swing * 0.85
+			target_arm_r_x = s * swing * 0.85
+			target_forearm_l = -lerpf(0.25, 0.85, speed_norm) + maxf(0.0, s) * 0.2
+			target_forearm_r = -lerpf(0.25, 0.85, speed_norm) + maxf(0.0, -s) * 0.2
+
+		MoveState.CROUCH:
+			var c_move: float = clampf(horiz_speed / CROUCH_SPEED, 0.0, 1.0)
+			_stride_phase += delta * (5.0 * c_move)
+			var cs: float = sin(_stride_phase) * c_move
+			target_hips_y = 0.51 + absf(cs) * 0.02
+			target_torso_pitch = 0.36
+			target_head_pitch = -0.22
+			target_thigh_l = 0.75 + cs * 0.35
+			target_thigh_r = 0.75 - cs * 0.35
+			target_shin_l = 1.15
+			target_shin_r = 1.15
+			target_arm_l_x = -0.25 - cs * 0.25
+			target_arm_r_x = -0.25 + cs * 0.25
+			target_forearm_l = -0.55
+			target_forearm_r = -0.55
+
+		MoveState.JUMP_AIR:
+			target_hips_y = 0.82
+			target_torso_pitch = 0.12
+			target_thigh_l = 0.55
+			target_shin_l = 0.85
+			target_thigh_r = 0.25
+			target_shin_r = 0.55
+			target_arm_l_x = 0.45
+			target_arm_l_z = 0.35
+			target_arm_r_x = 0.45
+			target_arm_r_z = -0.35
+			target_forearm_l = -0.45
+			target_forearm_r = -0.45
+
+		MoveState.VAULT_CLIMB:
+			target_hips_y = 0.78
+			target_torso_pitch = 0.35
+			target_thigh_l = 0.85
+			target_shin_l = 0.95
+			target_thigh_r = -0.20
+			target_shin_r = 0.30
+			target_arm_l_x = 1.15
+			target_arm_r_x = 1.15
+			target_forearm_l = -0.35
+			target_forearm_r = -0.35
+
+		MoveState.SWIM:
+			_stride_phase += delta * 6.5
+			var sw: float = sin(_stride_phase)
+			target_hips_y = 0.70
+			target_hips_pitch = 1.15
+			target_head_pitch = -0.85
+			target_thigh_l = sw * 0.35
+			target_thigh_r = -sw * 0.35
+			target_shin_l = 0.25
+			target_shin_r = 0.25
+			target_arm_l_x = 0.8 + sw * 0.75
+			target_arm_r_x = 0.8 - sw * 0.75
+			target_arm_l_z = 0.25
+			target_arm_r_z = -0.25
+			target_forearm_l = -0.3
+			target_forearm_r = -0.3
+
+		MoveState.STUMBLE_RAGDOLL:
+			target_hips_y = 0.55
+			target_hips_pitch = 0.55
+			target_hips_roll = 0.28
+			target_torso_pitch = 0.45
+			target_thigh_l = 0.35
+			target_shin_l = 0.75
+			target_thigh_r = -0.25
+			target_shin_r = 0.45
+			target_arm_l_x = 0.65
+			target_arm_l_z = 0.45
+			target_arm_r_x = -0.35
+			target_arm_r_z = -0.40
+
+	_hips_pivot.position.y = lerpf(_hips_pivot.position.y, target_hips_y, blend)
+	_hips_pivot.rotation.x = lerpf(_hips_pivot.rotation.x, target_hips_pitch, blend)
+	_hips_pivot.rotation.z = lerpf(_hips_pivot.rotation.z, target_hips_roll, blend)
+
+	_torso_pivot.rotation.x = lerpf(_torso_pivot.rotation.x, target_torso_pitch, blend)
+	_torso_pivot.rotation.y = lerpf(_torso_pivot.rotation.y, target_torso_yaw, blend)
+	_head_pivot.rotation.x = lerpf(_head_pivot.rotation.x, target_head_pitch, blend)
+
+	_thigh_l_pivot.rotation.x = lerpf(_thigh_l_pivot.rotation.x, target_thigh_l, blend)
+	_shin_l_pivot.rotation.x = lerpf(_shin_l_pivot.rotation.x, target_shin_l, blend)
+	_thigh_r_pivot.rotation.x = lerpf(_thigh_r_pivot.rotation.x, target_thigh_r, blend)
+	_shin_r_pivot.rotation.x = lerpf(_shin_r_pivot.rotation.x, target_shin_r, blend)
+
+	_arm_l_pivot.rotation.x = lerpf(_arm_l_pivot.rotation.x, target_arm_l_x, blend)
+	_arm_l_pivot.rotation.z = lerpf(_arm_l_pivot.rotation.z, target_arm_l_z, blend)
+	_forearm_l_pivot.rotation.x = lerpf(_forearm_l_pivot.rotation.x, target_forearm_l, blend)
+	_arm_r_pivot.rotation.x = lerpf(_arm_r_pivot.rotation.x, target_arm_r_x, blend)
+	_arm_r_pivot.rotation.z = lerpf(_arm_r_pivot.rotation.z, target_arm_r_z, blend)
+	_forearm_r_pivot.rotation.x = lerpf(_forearm_r_pivot.rotation.x, target_forearm_r, blend)
 
 
 func _ensure_children() -> void:
@@ -334,23 +517,7 @@ func _ensure_children() -> void:
 	if _visual_root == null:
 		_visual_root = get_node_or_null("VisualRoot") as Node3D
 	if _visual_root == null:
-		_visual_root = Node3D.new()
-		_visual_root.name = "VisualRoot"
-		add_child(_visual_root)
-
-		var jacket_mat: StandardMaterial3D = StandardMaterial3D.new()
-		jacket_mat.albedo_color = Color("#2F4663")
-		var shirt_mat: StandardMaterial3D = StandardMaterial3D.new()
-		shirt_mat.albedo_color = Color("#DEDCD7")
-		var skin_mat: StandardMaterial3D = StandardMaterial3D.new()
-		skin_mat.albedo_color = Color("#B8AFA2")
-
-		_add_box_part(_visual_root, "Legs", Vector3(0.36, 0.80, 0.22), Vector3(0.0, 0.40, 0.0), shirt_mat)
-		_add_box_part(_visual_root, "Torso", Vector3(0.44, 0.62, 0.25), Vector3(0.0, 1.09, 0.0), jacket_mat)
-		_add_box_part(_visual_root, "ArmL", Vector3(0.14, 0.54, 0.16), Vector3(-0.30, 1.06, 0.0), jacket_mat)
-		_add_box_part(_visual_root, "ArmR", Vector3(0.14, 0.54, 0.16), Vector3(0.30, 1.06, 0.0), jacket_mat)
-		_add_box_part(_visual_root, "Neck", Vector3(0.14, 0.12, 0.14), Vector3(0.0, 1.42, 0.0), skin_mat)
-		_add_box_part(_visual_root, "Head", Vector3(0.25, 0.27, 0.25), Vector3(0.0, 1.58, 0.0), skin_mat)
+		_build_articulated_rig()
 
 	if _blob_shadow == null:
 		_blob_shadow = get_node_or_null("BlobShadow") as MeshInstance3D
@@ -361,7 +528,7 @@ func _ensure_children() -> void:
 		quad.size = Vector2(1.0, 1.0)
 		_blob_shadow.mesh = quad
 		_blob_shadow.rotation_degrees.x = -90.0
-		_blob_shadow.position = Vector3(0.0, 0.025, 0.0)
+		_blob_shadow.position = Vector3(0.0, 0.03, 0.0)
 		var shadow_mat: StandardMaterial3D = StandardMaterial3D.new()
 		if ResourceLoader.exists("res://assets/atlases/fx_blob_shadow.png"):
 			shadow_mat.albedo_texture = ResourceLoader.load("res://assets/atlases/fx_blob_shadow.png") as Texture2D
@@ -374,12 +541,155 @@ func _ensure_children() -> void:
 		add_child(_blob_shadow)
 
 
-static func _add_box_part(parent: Node3D, part_name: String, size: Vector3, pos: Vector3, mat: Material) -> void:
+func _build_articulated_rig() -> void:
+	_visual_root = Node3D.new()
+	_visual_root.name = "VisualRoot"
+	add_child(_visual_root)
+
+	var jacket_mat: StandardMaterial3D = _make_mat("#2F4663", 0.72)
+	var shirt_mat: StandardMaterial3D = _make_mat("#E6E2DC", 0.85)
+	var trouser_mat: StandardMaterial3D = _make_mat("#364152", 0.80)
+	var sneaker_mat: StandardMaterial3D = _make_mat("#D8D6D0", 0.65)
+	var sole_mat: StandardMaterial3D = _make_mat("#26292E", 0.90)
+	var skin_mat: StandardMaterial3D = _make_mat("#D4B499", 0.70)
+	var hair_mat: StandardMaterial3D = _make_mat("#2E2723", 0.82)
+	var pack_mat: StandardMaterial3D = _make_mat("#624C3C", 0.82)
+	var eye_mat: StandardMaterial3D = _make_mat("#1C1E22", 0.35)
+
+	# 1. Hips / Pelvis
+	_hips_pivot = Node3D.new()
+	_hips_pivot.name = "HipsPivot"
+	_hips_pivot.position = Vector3(0.0, 0.86, 0.0)
+	_visual_root.add_child(_hips_pivot)
+	_add_capsule_part(_hips_pivot, "Pelvis", 0.145, 0.24, Vector3(0.0, 0.02, 0.0), Vector3(1.15, 1.0, 0.78), trouser_mat)
+
+	# 2. Torso + Jacket + Collar + Backpack
+	_torso_pivot = Node3D.new()
+	_torso_pivot.name = "TorsoPivot"
+	_torso_pivot.position = Vector3(0.0, 0.08, 0.0)
+	_hips_pivot.add_child(_torso_pivot)
+	_add_capsule_part(_torso_pivot, "JacketTorso", 0.175, 0.48, Vector3(0.0, 0.22, 0.0), Vector3(1.12, 1.0, 0.72), jacket_mat)
+	_add_capsule_part(_torso_pivot, "UndershirtCollar", 0.095, 0.16, Vector3(0.0, 0.42, -0.02), Vector3(1.0, 1.0, 0.85), shirt_mat)
+	_add_capsule_part(_torso_pivot, "CourierPack", 0.125, 0.34, Vector3(0.0, 0.24, 0.14), Vector3(1.15, 1.0, 0.65), pack_mat)
+
+	# 3. Neck + Head + Hair + Eyes/Brow facing -Z
+	_head_pivot = Node3D.new()
+	_head_pivot.name = "HeadPivot"
+	_head_pivot.position = Vector3(0.0, 0.47, 0.0)
+	_torso_pivot.add_child(_head_pivot)
+	_add_capsule_part(_head_pivot, "Neck", 0.055, 0.14, Vector3(0.0, 0.05, 0.0), Vector3.ONE, skin_mat)
+	_add_sphere_part(_head_pivot, "Head", 0.115, Vector3(0.0, 0.18, 0.0), Vector3(0.95, 1.08, 1.02), skin_mat)
+	_add_sphere_part(_head_pivot, "HairCap", 0.120, Vector3(0.0, 0.21, 0.015), Vector3(1.0, 1.02, 1.05), hair_mat)
+	_add_capsule_part(_head_pivot, "BrowVisor", 0.022, 0.13, Vector3(0.0, 0.19, -0.105), Vector3(1.0, 0.65, 0.55), eye_mat, Vector3(0.0, 0.0, PI * 0.5))
+
+	# 4. Left Arm + Forearm
+	_arm_l_pivot = Node3D.new()
+	_arm_l_pivot.name = "ArmLPivot"
+	_arm_l_pivot.position = Vector3(-0.22, 0.40, 0.0)
+	_torso_pivot.add_child(_arm_l_pivot)
+	_add_capsule_part(_arm_l_pivot, "UpperArmL", 0.062, 0.28, Vector3(0.0, -0.12, 0.0), Vector3.ONE, jacket_mat)
+
+	_forearm_l_pivot = Node3D.new()
+	_forearm_l_pivot.name = "ForearmLPivot"
+	_forearm_l_pivot.position = Vector3(0.0, -0.24, 0.0)
+	_arm_l_pivot.add_child(_forearm_l_pivot)
+	_add_capsule_part(_forearm_l_pivot, "ForearmL", 0.052, 0.26, Vector3(0.0, -0.11, 0.0), Vector3.ONE, jacket_mat)
+	_add_sphere_part(_forearm_l_pivot, "HandL", 0.045, Vector3(0.0, -0.25, 0.0), Vector3(0.85, 1.1, 0.85), skin_mat)
+
+	# 5. Right Arm + Forearm
+	_arm_r_pivot = Node3D.new()
+	_arm_r_pivot.name = "ArmRPivot"
+	_arm_r_pivot.position = Vector3(0.22, 0.40, 0.0)
+	_torso_pivot.add_child(_arm_r_pivot)
+	_add_capsule_part(_arm_r_pivot, "UpperArmR", 0.062, 0.28, Vector3(0.0, -0.12, 0.0), Vector3.ONE, jacket_mat)
+
+	_forearm_r_pivot = Node3D.new()
+	_forearm_r_pivot.name = "ForearmRPivot"
+	_forearm_r_pivot.position = Vector3(0.0, -0.24, 0.0)
+	_arm_r_pivot.add_child(_forearm_r_pivot)
+	_add_capsule_part(_forearm_r_pivot, "ForearmR", 0.052, 0.26, Vector3(0.0, -0.11, 0.0), Vector3.ONE, jacket_mat)
+	_add_sphere_part(_forearm_r_pivot, "HandR", 0.045, Vector3(0.0, -0.25, 0.0), Vector3(0.85, 1.1, 0.85), skin_mat)
+
+	# 6. Left Leg (Thigh + Shin + Sneaker + Sole)
+	_thigh_l_pivot = Node3D.new()
+	_thigh_l_pivot.name = "ThighLPivot"
+	_thigh_l_pivot.position = Vector3(-0.10, -0.02, 0.0)
+	_hips_pivot.add_child(_thigh_l_pivot)
+	_add_capsule_part(_thigh_l_pivot, "ThighL", 0.082, 0.42, Vector3(0.0, -0.19, 0.0), Vector3.ONE, trouser_mat)
+
+	_shin_l_pivot = Node3D.new()
+	_shin_l_pivot.name = "ShinLPivot"
+	_shin_l_pivot.position = Vector3(0.0, -0.39, 0.0)
+	_thigh_l_pivot.add_child(_shin_l_pivot)
+	_add_capsule_part(_shin_l_pivot, "ShinL", 0.068, 0.40, Vector3(0.0, -0.18, 0.0), Vector3.ONE, trouser_mat)
+	_add_capsule_part(_shin_l_pivot, "SneakerL", 0.055, 0.20, Vector3(0.0, -0.39, -0.045), Vector3(1.0, 0.85, 1.0), sneaker_mat, Vector3(PI * 0.5, 0.0, 0.0))
+	_add_capsule_part(_shin_l_pivot, "SoleL", 0.056, 0.205, Vector3(0.0, -0.425, -0.045), Vector3(1.02, 0.35, 1.02), sole_mat, Vector3(PI * 0.5, 0.0, 0.0))
+
+	# 7. Right Leg (Thigh + Shin + Sneaker + Sole)
+	_thigh_r_pivot = Node3D.new()
+	_thigh_r_pivot.name = "ThighRPivot"
+	_thigh_r_pivot.position = Vector3(0.10, -0.02, 0.0)
+	_hips_pivot.add_child(_thigh_r_pivot)
+	_add_capsule_part(_thigh_r_pivot, "ThighR", 0.082, 0.42, Vector3(0.0, -0.19, 0.0), Vector3.ONE, trouser_mat)
+
+	_shin_r_pivot = Node3D.new()
+	_shin_r_pivot.name = "ShinRPivot"
+	_shin_r_pivot.position = Vector3(0.0, -0.39, 0.0)
+	_thigh_r_pivot.add_child(_shin_r_pivot)
+	_add_capsule_part(_shin_r_pivot, "ShinR", 0.068, 0.40, Vector3(0.0, -0.18, 0.0), Vector3.ONE, trouser_mat)
+	_add_capsule_part(_shin_r_pivot, "SneakerR", 0.055, 0.20, Vector3(0.0, -0.39, -0.045), Vector3(1.0, 0.85, 1.0), sneaker_mat, Vector3(PI * 0.5, 0.0, 0.0))
+	_add_capsule_part(_shin_r_pivot, "SoleR", 0.056, 0.205, Vector3(0.0, -0.425, -0.045), Vector3(1.02, 0.35, 1.02), sole_mat, Vector3(PI * 0.5, 0.0, 0.0))
+
+
+static func _make_mat(hex_color: String, roughness: float) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(hex_color)
+	mat.roughness = roughness
+	return mat
+
+
+static func _add_capsule_part(
+	parent: Node3D,
+	part_name: String,
+	radius: float,
+	height: float,
+	pos: Vector3,
+	part_scale: Vector3,
+	mat: Material,
+	rot_rad: Vector3 = Vector3.ZERO
+) -> void:
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.name = part_name
-	var box: BoxMesh = BoxMesh.new()
-	box.size = size
-	mi.mesh = box
+	var cap: CapsuleMesh = CapsuleMesh.new()
+	cap.radius = radius
+	cap.height = height
+	cap.radial_segments = 10
+	cap.rings = 4
+	mi.mesh = cap
 	mi.position = pos
+	mi.scale = part_scale
+	mi.rotation = rot_rad
+	mi.material_override = mat
+	parent.add_child(mi)
+
+
+static func _add_sphere_part(
+	parent: Node3D,
+	part_name: String,
+	radius: float,
+	pos: Vector3,
+	part_scale: Vector3,
+	mat: Material
+) -> void:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.name = part_name
+	var sph: SphereMesh = SphereMesh.new()
+	sph.radius = radius
+	sph.height = radius * 2.0
+	sph.radial_segments = 12
+	sph.rings = 6
+	mi.mesh = sph
+	mi.position = pos
+	mi.scale = part_scale
 	mi.material_override = mat
 	parent.add_child(mi)
