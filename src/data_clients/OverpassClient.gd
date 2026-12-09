@@ -13,7 +13,7 @@ static func build_tile_query(tx: int, ty: int, zoom: int = 14) -> String:
 		float(b["north"]),
 		float(b["east"]),
 	]
-	return "[out:json][timeout:25];(way[\"building\"](%s);way[\"highway\"](%s);way[\"landuse\"](%s);node[\"amenity\"](%s);node[\"shop\"](%s);node[\"public_transport\"](%s););out body;>;out skel qt;" % [
+	return "[out:json][timeout:12];(way[\"building\"](%s);way[\"highway\"](%s);way[\"landuse\"](%s);node[\"amenity\"](%s);node[\"shop\"](%s);node[\"public_transport\"](%s););out body;>;out skel qt;" % [
 		bbox, bbox, bbox, bbox, bbox, bbox
 	]
 

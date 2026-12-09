@@ -21,7 +21,8 @@ void fragment() {
 	float streak_y = smoothstep(0.0, 0.72, f.y) * (1.0 - smoothstep(0.80, 1.0, f.y));
 	float streak = streak_x * streak_y * step(0.62, rnd);
 
-	float rim_fade = sin(clamp(UV.y, 0.0, 1.0) * PI);
+	float y = clamp(UV.y, 0.0, 1.0);
+	float rim_fade = 4.0 * y * (1.0 - y);
 	float alpha = streak * rim_fade * u_rain_intensity * 0.34;
 
 	ALBEDO = vec3(0.78, 0.86, 0.96);

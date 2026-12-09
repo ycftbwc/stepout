@@ -110,6 +110,7 @@ func apply_preset(preset_index: int) -> void:
 
 	if world_environment != null and world_environment.environment != null:
 		var env: Environment = world_environment.environment
+		env.adjustment_enabled = (preset_index >= 1)
 		if preset_index <= 0:
 			env.fog_depth_begin = 140.0
 			_base_fog_end = 260.0

@@ -8,6 +8,7 @@ signal modal_toggled(is_open: bool)
 @export var default_lon: float = 2.3522
 
 var _http: RateLimitedHttp
+var _search_gen: int = 0
 var _theme: Theme
 
 # Top-left real-world street & GPS plaque
@@ -77,6 +78,10 @@ func _ready() -> void:
 	_set_time_fields_from_unix(_current_unix_utc)
 	_refresh_corner_bar()
 	set_compass_yaw(0.0)
+
+
+func _exit_tree() -> void:
+	_search_gen += 1
 
 
 func _process(delta: float) -> void:
@@ -306,7 +311,27 @@ func _on_search_pressed() -> void:
 	if _http == null:
 		_http = RateLimitedHttp.new()
 	_http.offline_mode = false
-	var results: Array[Dictionary] = NominatimClient.search(_http, query, 1)
+	_http.configure_host_interval("nominatim.openstreetmap.org", 1000)
+
+	_search_gen += 1
+	var gen: int = _search_gen
+	if _search_button != null:
+		_search_button.disabled = true
+	if _search_status_label != null:
+		_search_status_label.text = "Searching..."
+
+	var http_ref: RateLimitedHttp = _http
+	WorkerThreadPool.add_task(func() -> void:
+		var results: Array[Dictionary] = NominatimClient.search(http_ref, query, 1)
+		call_deferred("_on_search_completed", gen, results)
+	)
+
+
+func _on_search_completed(gen: int, results: Array[Dictionary]) -> void:
+	if gen != _search_gen or not is_inside_tree():
+		return
+	if _search_button != null:
+		_search_button.disabled = false
 	if results.is_empty():
 		if _search_status_label != null:
 			_search_status_label.text = "No results found."

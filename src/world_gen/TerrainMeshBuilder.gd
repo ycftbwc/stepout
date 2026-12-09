@@ -78,11 +78,13 @@ static func build_chunk_terrain_buffers(
 	)
 
 	var road_slabs: Array[Dictionary] = []
+	var road_trimesh_faces: PackedVector3Array = PackedVector3Array()
 	for r_idx: int in range(roads.size()):
 		_append_road_ribbons(
 			roads[r_idx],
 			r_idx,
 			roads,
+			road_aabbs,
 			heights,
 			chunk_origin_local,
 			chunk_size_m,
@@ -91,11 +93,12 @@ static func build_chunk_terrain_buffers(
 			uvs,
 			colors,
 			indices,
-			road_slabs
+			road_trimesh_faces
 		)
 
 	_append_intersection_aprons(
 		roads,
+		road_aabbs,
 		heights,
 		chunk_origin_local,
 		chunk_size_m,
@@ -103,7 +106,8 @@ static func build_chunk_terrain_buffers(
 		normals,
 		uvs,
 		colors,
-		indices
+		indices,
+		road_trimesh_faces
 	)
 
 	var imp_verts: PackedVector3Array = PackedVector3Array()
@@ -142,6 +146,7 @@ static func build_chunk_terrain_buffers(
 			"indices": imp_indices,
 		},
 		"road_slabs": road_slabs,
+		"road_trimesh_faces": road_trimesh_faces,
 	}
 
 
@@ -242,16 +247,29 @@ static func _append_terrain_grid(
 	var courtyard_col: Color = Color(0.86, 0.84, 0.80, 1.0)
 	var check_urban: bool = not bldg_aabbs.is_empty()
 
+	var direct_grid: bool = (res == GRID_RES and heights.size() == GRID_RES * GRID_RES)
+
 	for iz: int in range(res):
 		var lz: float = chunk_origin_local.z + float(iz) * step
 		for ix: int in range(res):
 			var lx: float = chunk_origin_local.x + float(ix) * step
-			var ly: float = sample_heightgrid_bilinear(heights, lx, lz, chunk_origin_local, chunk_size_m)
-
-			var h_l: float = sample_heightgrid_bilinear(heights, lx - step, lz, chunk_origin_local, chunk_size_m)
-			var h_r: float = sample_heightgrid_bilinear(heights, lx + step, lz, chunk_origin_local, chunk_size_m)
-			var h_d: float = sample_heightgrid_bilinear(heights, lx, lz - step, chunk_origin_local, chunk_size_m)
-			var h_u: float = sample_heightgrid_bilinear(heights, lx, lz + step, chunk_origin_local, chunk_size_m)
+			var ly: float
+			var h_l: float
+			var h_r: float
+			var h_d: float
+			var h_u: float
+			if direct_grid:
+				ly = heights[iz * GRID_RES + ix]
+				h_l = heights[iz * GRID_RES + maxi(ix - 1, 0)]
+				h_r = heights[iz * GRID_RES + mini(ix + 1, GRID_RES - 1)]
+				h_d = heights[maxi(iz - 1, 0) * GRID_RES + ix]
+				h_u = heights[mini(iz + 1, GRID_RES - 1) * GRID_RES + ix]
+			else:
+				ly = sample_heightgrid_bilinear(heights, lx, lz, chunk_origin_local, chunk_size_m)
+				h_l = sample_heightgrid_bilinear(heights, lx - step, lz, chunk_origin_local, chunk_size_m)
+				h_r = sample_heightgrid_bilinear(heights, lx + step, lz, chunk_origin_local, chunk_size_m)
+				h_d = sample_heightgrid_bilinear(heights, lx, lz - step, chunk_origin_local, chunk_size_m)
+				h_u = sample_heightgrid_bilinear(heights, lx, lz + step, chunk_origin_local, chunk_size_m)
 			var n: Vector3 = Vector3(h_l - h_r, 2.0 * step, h_d - h_u).normalized()
 
 			verts.append(Vector3(lx, ly, lz))
@@ -279,9 +297,11 @@ static func _append_terrain_grid(
 			indices.append(i01)
 
 
-static func _point_in_other_road(pt: Vector2, roads: Array[Dictionary], skip_idx: int) -> bool:
+static func _point_in_other_road(pt: Vector2, roads: Array[Dictionary], road_aabbs: Array[Rect2], skip_idx: int) -> bool:
 	for idx: int in range(roads.size()):
 		if idx == skip_idx:
+			continue
+		if idx < road_aabbs.size() and not road_aabbs[idx].has_point(pt):
 			continue
 		var other: Dictionary = roads[idx]
 		var opts: PackedVector2Array = other.get("points_enu", other.get("points", PackedVector2Array()))
@@ -301,10 +321,26 @@ static func _point_in_other_road(pt: Vector2, roads: Array[Dictionary], skip_idx
 	return false
 
 
+static func _append_collision_quad(
+	a0: Vector3,
+	b0: Vector3,
+	a1: Vector3,
+	b1: Vector3,
+	faces: PackedVector3Array
+) -> void:
+	if (b1 - a0).cross(b0 - a0).dot(Vector3.UP) >= 0.0:
+		faces.append(a0); faces.append(b0); faces.append(b1)
+		faces.append(a0); faces.append(b1); faces.append(a1)
+	else:
+		faces.append(a0); faces.append(b1); faces.append(b0)
+		faces.append(a0); faces.append(a1); faces.append(b1)
+
+
 static func _append_road_ribbons(
 	road: Dictionary,
 	road_idx: int,
 	all_roads: Array[Dictionary],
+	road_aabbs: Array[Rect2],
 	heights: PackedFloat32Array,
 	chunk_origin_local: Vector3,
 	chunk_size_m: float,
@@ -313,7 +349,7 @@ static func _append_road_ribbons(
 	uvs: PackedVector2Array,
 	colors: PackedColorArray,
 	indices: PackedInt32Array,
-	road_slabs: Array[Dictionary]
+	road_trimesh_faces: PackedVector3Array
 ) -> void:
 	var pts: PackedVector2Array = road.get("points_enu", road.get("points", PackedVector2Array()))
 	if pts.size() < 2:
@@ -360,81 +396,123 @@ static func _append_road_ribbons(
 			if sub_len < 0.05:
 				continue
 
-			var y0: float = sample_heightgrid_bilinear(heights, p0.x, p0.y, chunk_origin_local, chunk_size_m)
-			var y1: float = sample_heightgrid_bilinear(heights, p1.x, p1.y, chunk_origin_local, chunk_size_m)
+			var l0: Vector2 = p0 - perp * half_w
+			var r0: Vector2 = p0 + perp * half_w
+			var l1: Vector2 = p1 - perp * half_w
+			var r1: Vector2 = p1 + perp * half_w
+
+			var yl0: float = sample_heightgrid_bilinear(heights, l0.x, l0.y, chunk_origin_local, chunk_size_m)
+			var yr0: float = sample_heightgrid_bilinear(heights, r0.x, r0.y, chunk_origin_local, chunk_size_m)
+			var yl1: float = sample_heightgrid_bilinear(heights, l1.x, l1.y, chunk_origin_local, chunk_size_m)
+			var yr1: float = sample_heightgrid_bilinear(heights, r1.x, r1.y, chunk_origin_local, chunk_size_m)
 
 			_append_ribbon_quad(
-				p0 - perp * half_w, y0 + road_y_off,
-				p0 + perp * half_w, y0 + road_y_off,
-				p1 - perp * half_w, y1 + road_y_off,
-				p1 + perp * half_w, y1 + road_y_off,
+				l0, yl0 + road_y_off,
+				r0, yr0 + road_y_off,
+				l1, yl1 + road_y_off,
+				r1, yr1 + road_y_off,
 				Vector2(0.0, 0.0), Vector2(0.48, 0.48),
 				asphalt_col,
 				verts, normals, uvs, colors, indices
 			)
+			_append_collision_quad(
+				Vector3(l0.x, yl0 + ROAD_Y_OFFSET_M, l0.y),
+				Vector3(r0.x, yr0 + ROAD_Y_OFFSET_M, r0.y),
+				Vector3(l1.x, yl1 + ROAD_Y_OFFSET_M, l1.y),
+				Vector3(r1.x, yr1 + ROAD_Y_OFFSET_M, r1.y),
+				road_trimesh_faces
+			)
 
-			var slab_extra_w: float = 0.0
 			if has_sidewalk:
 				var mid_seg: Vector2 = (p0 + p1) * 0.5
 				var left_mid: Vector2 = mid_seg - perp * (half_w + sidewalk_w * 0.5)
 				var right_mid: Vector2 = mid_seg + perp * (half_w + sidewalk_w * 0.5)
-				var skip_left: bool = _point_in_other_road(left_mid, all_roads, road_idx) or _point_in_other_road(p0 - perp * (half_w + 0.5), all_roads, road_idx) or _point_in_other_road(p1 - perp * (half_w + 0.5), all_roads, road_idx)
-				var skip_right: bool = _point_in_other_road(right_mid, all_roads, road_idx) or _point_in_other_road(p0 + perp * (half_w + 0.5), all_roads, road_idx) or _point_in_other_road(p1 + perp * (half_w + 0.5), all_roads, road_idx)
+				var skip_left: bool = _point_in_other_road(left_mid, all_roads, road_aabbs, road_idx) or _point_in_other_road(p0 - perp * (half_w + 0.5), all_roads, road_aabbs, road_idx) or _point_in_other_road(p1 - perp * (half_w + 0.5), all_roads, road_aabbs, road_idx)
+				var skip_right: bool = _point_in_other_road(right_mid, all_roads, road_aabbs, road_idx) or _point_in_other_road(p0 + perp * (half_w + 0.5), all_roads, road_aabbs, road_idx) or _point_in_other_road(p1 + perp * (half_w + 0.5), all_roads, road_aabbs, road_idx)
 				var left_curb_n: Vector3 = Vector3(perp.x, 0.0, perp.y)
 				var right_curb_n: Vector3 = Vector3(-perp.x, 0.0, -perp.y)
 
 				if not skip_left:
+					var sl0_out: Vector2 = p0 - perp * (half_w + sidewalk_w)
+					var sl0_in: Vector2 = p0 - perp * (half_w + CURB_WIDTH_M)
+					var sl1_out: Vector2 = p1 - perp * (half_w + sidewalk_w)
+					var sl1_in: Vector2 = p1 - perp * (half_w + CURB_WIDTH_M)
 					_append_ribbon_quad(
-						p0 - perp * (half_w + sidewalk_w), y0 + SIDEWALK_Y_OFFSET_M,
-						p0 - perp * (half_w + CURB_WIDTH_M), y0 + SIDEWALK_Y_OFFSET_M,
-						p1 - perp * (half_w + sidewalk_w), y1 + SIDEWALK_Y_OFFSET_M,
-						p1 - perp * (half_w + CURB_WIDTH_M), y1 + SIDEWALK_Y_OFFSET_M,
+						sl0_out, yl0 + SIDEWALK_Y_OFFSET_M,
+						sl0_in, yl0 + SIDEWALK_Y_OFFSET_M,
+						sl1_out, yl1 + SIDEWALK_Y_OFFSET_M,
+						sl1_in, yl1 + SIDEWALK_Y_OFFSET_M,
 						Vector2(0.52, 0.02), Vector2(0.98, 0.48),
 						sidewalk_col,
 						verts, normals, uvs, colors, indices
 					)
 					_append_ribbon_quad_normal(
-						p0 - perp * (half_w + CURB_WIDTH_M), y0 + SIDEWALK_Y_OFFSET_M,
-						p0 - perp * half_w, y0 + road_y_off,
-						p1 - perp * (half_w + CURB_WIDTH_M), y1 + SIDEWALK_Y_OFFSET_M,
-						p1 - perp * half_w, y1 + road_y_off,
+						sl0_in, yl0 + SIDEWALK_Y_OFFSET_M,
+						l0, yl0 + road_y_off,
+						sl1_in, yl1 + SIDEWALK_Y_OFFSET_M,
+						l1, yl1 + road_y_off,
 						left_curb_n,
 						Vector2(0.52, 0.02), Vector2(0.98, 0.48),
 						curb_col,
 						verts, normals, uvs, colors, indices
 					)
-					slab_extra_w += sidewalk_w
+					var ramp_l0: Vector2 = l0 - perp * 0.28
+					var ramp_l1: Vector2 = l1 - perp * 0.28
+					_append_collision_quad(
+						Vector3(ramp_l0.x, yl0 + SIDEWALK_Y_OFFSET_M, ramp_l0.y),
+						Vector3(l0.x, yl0 + ROAD_Y_OFFSET_M, l0.y),
+						Vector3(ramp_l1.x, yl1 + SIDEWALK_Y_OFFSET_M, ramp_l1.y),
+						Vector3(l1.x, yl1 + ROAD_Y_OFFSET_M, l1.y),
+						road_trimesh_faces
+					)
+					_append_collision_quad(
+						Vector3(sl0_out.x, yl0 + SIDEWALK_Y_OFFSET_M, sl0_out.y),
+						Vector3(sl0_in.x, yl0 + SIDEWALK_Y_OFFSET_M, sl0_in.y),
+						Vector3(sl1_out.x, yl1 + SIDEWALK_Y_OFFSET_M, sl1_out.y),
+						Vector3(sl1_in.x, yl1 + SIDEWALK_Y_OFFSET_M, sl1_in.y),
+						road_trimesh_faces
+					)
 
 				if not skip_right:
+					var sr0_in: Vector2 = p0 + perp * (half_w + CURB_WIDTH_M)
+					var sr0_out: Vector2 = p0 + perp * (half_w + sidewalk_w)
+					var sr1_in: Vector2 = p1 + perp * (half_w + CURB_WIDTH_M)
+					var sr1_out: Vector2 = p1 + perp * (half_w + sidewalk_w)
 					_append_ribbon_quad_normal(
-						p0 + perp * half_w, y0 + road_y_off,
-						p0 + perp * (half_w + CURB_WIDTH_M), y0 + SIDEWALK_Y_OFFSET_M,
-						p1 + perp * half_w, y1 + road_y_off,
-						p1 + perp * (half_w + CURB_WIDTH_M), y1 + SIDEWALK_Y_OFFSET_M,
+						r0, yr0 + road_y_off,
+						sr0_in, yr0 + SIDEWALK_Y_OFFSET_M,
+						r1, yr1 + road_y_off,
+						sr1_in, yr1 + SIDEWALK_Y_OFFSET_M,
 						right_curb_n,
 						Vector2(0.52, 0.02), Vector2(0.98, 0.48),
 						curb_col,
 						verts, normals, uvs, colors, indices
 					)
 					_append_ribbon_quad(
-						p0 + perp * (half_w + CURB_WIDTH_M), y0 + SIDEWALK_Y_OFFSET_M,
-						p0 + perp * (half_w + sidewalk_w), y0 + SIDEWALK_Y_OFFSET_M,
-						p1 + perp * (half_w + CURB_WIDTH_M), y1 + SIDEWALK_Y_OFFSET_M,
-						p1 + perp * (half_w + sidewalk_w), y1 + SIDEWALK_Y_OFFSET_M,
+						sr0_in, yr0 + SIDEWALK_Y_OFFSET_M,
+						sr0_out, yr0 + SIDEWALK_Y_OFFSET_M,
+						sr1_in, yr1 + SIDEWALK_Y_OFFSET_M,
+						sr1_out, yr1 + SIDEWALK_Y_OFFSET_M,
 						Vector2(0.52, 0.02), Vector2(0.98, 0.48),
 						sidewalk_col,
 						verts, normals, uvs, colors, indices
 					)
-					slab_extra_w += sidewalk_w
-
-			var mid_xz: Vector2 = (p0 + p1) * 0.5
-			var mid_y: float = (y0 + y1) * 0.5 + road_y_off - ROAD_SLAB_THICKNESS_M * 0.5
-			var yaw: float = atan2(dir.x, dir.y)
-			road_slabs.append({
-				"center": Vector3(mid_xz.x, mid_y, mid_xz.y),
-				"size": Vector3(width_m + slab_extra_w, ROAD_SLAB_THICKNESS_M, sub_len + ROAD_SLAB_OVERLAP_M),
-				"yaw": yaw,
-			})
+					var ramp_r0: Vector2 = r0 + perp * 0.28
+					var ramp_r1: Vector2 = r1 + perp * 0.28
+					_append_collision_quad(
+						Vector3(r0.x, yr0 + ROAD_Y_OFFSET_M, r0.y),
+						Vector3(ramp_r0.x, yr0 + SIDEWALK_Y_OFFSET_M, ramp_r0.y),
+						Vector3(r1.x, yr1 + ROAD_Y_OFFSET_M, r1.y),
+						Vector3(ramp_r1.x, yr1 + SIDEWALK_Y_OFFSET_M, ramp_r1.y),
+						road_trimesh_faces
+					)
+					_append_collision_quad(
+						Vector3(sr0_in.x, yr0 + SIDEWALK_Y_OFFSET_M, sr0_in.y),
+						Vector3(sr0_out.x, yr0 + SIDEWALK_Y_OFFSET_M, sr0_out.y),
+						Vector3(sr1_in.x, yr1 + SIDEWALK_Y_OFFSET_M, sr1_in.y),
+						Vector3(sr1_out.x, yr1 + SIDEWALK_Y_OFFSET_M, sr1_out.y),
+						road_trimesh_faces
+					)
 
 		if is_marked_road and width_m >= 5.0 and total_len >= 10.0:
 			var half_dash_w: float = LANE_DASH_WIDTH_M * 0.5
@@ -443,7 +521,7 @@ static func _append_road_ribbons(
 				var d0: Vector2 = seg_start + dir * dist
 				var d1: Vector2 = seg_start + dir * (dist + LANE_DASH_LEN_M)
 				var dmid: Vector2 = (d0 + d1) * 0.5
-				if not _point_in_other_road(dmid, all_roads, road_idx):
+				if not _point_in_other_road(dmid, all_roads, road_aabbs, road_idx):
 					var dy0: float = sample_heightgrid_bilinear(heights, d0.x, d0.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
 					var dy1: float = sample_heightgrid_bilinear(heights, d1.x, d1.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
 					_append_ribbon_quad(
@@ -463,7 +541,7 @@ static func _append_road_ribbons(
 					var z0: Vector2 = seg_start + dir * end_dist
 					var z1: Vector2 = seg_start + dir * (end_dist + 2.2)
 					var zmid: Vector2 = (z0 + z1) * 0.5
-					if _point_in_other_road(z0, all_roads, road_idx) or _point_in_other_road(z1, all_roads, road_idx) or _point_in_other_road(zmid, all_roads, road_idx):
+					if _point_in_other_road(z0, all_roads, road_aabbs, road_idx) or _point_in_other_road(z1, all_roads, road_aabbs, road_idx) or _point_in_other_road(zmid, all_roads, road_aabbs, road_idx):
 						continue
 					var zy: float = sample_heightgrid_bilinear(heights, z0.x, z0.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
 					var usable_w: float = width_m - 0.8
@@ -547,6 +625,7 @@ static func _append_ribbon_quad_normal(
 
 static func _append_intersection_aprons(
 	roads: Array[Dictionary],
+	road_aabbs: Array[Rect2],
 	heights: PackedFloat32Array,
 	chunk_origin_local: Vector3,
 	chunk_size_m: float,
@@ -554,7 +633,8 @@ static func _append_intersection_aprons(
 	normals: PackedVector3Array,
 	uvs: PackedVector2Array,
 	colors: PackedColorArray,
-	indices: PackedInt32Array
+	indices: PackedInt32Array,
+	road_trimesh_faces: PackedVector3Array
 ) -> void:
 	if roads.is_empty():
 		return
@@ -575,6 +655,8 @@ static func _append_intersection_aprons(
 		var pts_a: PackedVector2Array = ra.get("points_enu", ra.get("points", PackedVector2Array()))
 		var hwa: float = maxf(float(ra.get("width_m", 6.4)), 2.0) * 0.5
 		for b_idx: int in range(a_idx + 1, roads.size()):
+			if a_idx < road_aabbs.size() and b_idx < road_aabbs.size() and not road_aabbs[a_idx].intersects(road_aabbs[b_idx]):
+				continue
 			var rb: Dictionary = roads[b_idx]
 			var pts_b: PackedVector2Array = rb.get("points_enu", rb.get("points", PackedVector2Array()))
 			var hwb: float = maxf(float(rb.get("width_m", 6.4)), 2.0) * 0.5
@@ -603,23 +685,34 @@ static func _append_intersection_aprons(
 	for j_d: Dictionary in junctions:
 		var c: Vector2 = j_d["pos"] as Vector2
 		var rad: float = float(j_d["rad"])
-		var cy: float = sample_heightgrid_bilinear(heights, c.x, c.y, chunk_origin_local, chunk_size_m) + ROAD_Y_OFFSET_M + float(j_d["y_bias"])
+		var y_bias: float = float(j_d["y_bias"])
+		var cy_ground: float = sample_heightgrid_bilinear(heights, c.x, c.y, chunk_origin_local, chunk_size_m)
+		var cy_vis: float = cy_ground + ROAD_Y_OFFSET_M + y_bias
+		var c_col: Vector3 = Vector3(c.x, cy_ground + ROAD_Y_OFFSET_M, c.y)
 		var base: int = verts.size()
-		verts.append(Vector3(c.x, cy, c.y))
+		verts.append(Vector3(c.x, cy_vis, c.y))
 		normals.append(Vector3.UP)
 		uvs.append(Vector2(0.24, 0.24))
 		colors.append(asphalt_col)
 		var segs: int = 8
+		var rim_col: Array[Vector3] = []
 		for k: int in range(segs):
 			var ang: float = (float(k) / float(segs)) * TAU
 			var ox: float = cos(ang) * rad
 			var oz: float = sin(ang) * rad
-			verts.append(Vector3(c.x + ox, cy, c.y + oz))
+			var rx: float = c.x + ox
+			var rz: float = c.y + oz
+			var ry_ground: float = sample_heightgrid_bilinear(heights, rx, rz, chunk_origin_local, chunk_size_m)
+			verts.append(Vector3(rx, ry_ground + ROAD_Y_OFFSET_M + y_bias, rz))
 			normals.append(Vector3.UP)
 			uvs.append(Vector2(0.24 + 0.18 * cos(ang), 0.24 + 0.18 * sin(ang)))
 			colors.append(asphalt_col)
+			rim_col.append(Vector3(rx, ry_ground + ROAD_Y_OFFSET_M, rz))
 		for k: int in range(segs):
 			var next_k: int = (k + 1) % segs
 			indices.append(base)
-			indices.append(base + 1 + next_k)
 			indices.append(base + 1 + k)
+			indices.append(base + 1 + next_k)
+			road_trimesh_faces.append(c_col)
+			road_trimesh_faces.append(rim_col[k])
+			road_trimesh_faces.append(rim_col[next_k])

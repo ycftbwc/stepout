@@ -188,7 +188,7 @@ static func build_chunk_buildings_buffers(
 			var plinth_col: Color = Color(base_rgb.r * 0.76, base_rgb.g * 0.76, base_rgb.b * 0.76, 0.78)
 			_append_extruded_band(
 				plinth_fp, base_y - 2.4, 2.74, plinth_col, roof_uv2,
-				verts, normals, uvs, uv2s, colors, indices
+				verts, normals, uvs, uv2s, colors, indices, false
 			)
 
 		# Footprint-conforming Overhanging Roof Cornice Cap (0.38m thick slab overhanging by +0.26m)
@@ -202,8 +202,7 @@ static func build_chunk_buildings_buffers(
 		if roof_shape == "gabled" and fp.size() <= 8:
 			_append_gabled_roof(obb, base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
 		else:
-			_append_flat_roof(fp, base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
-			# Rooftop Mechanical HVAC Box on flat roofs >= 8.0m
+			# Rooftop Mechanical HVAC Box on flat roofs >= 8.0m (cornice already caps flat roof)
 			if height_m >= 8.0 and half_ext.x >= 2.0 and half_ext.y >= 2.0:
 				var hvac_col: Color = Color(0.55, 0.57, 0.60, 0.85)
 				var ux: Vector2 = Vector2(cos(yaw), sin(yaw))
@@ -300,7 +299,8 @@ static func _append_extruded_band(
 	uvs: PackedVector2Array,
 	uv2s: PackedVector2Array,
 	colors: PackedColorArray,
-	indices: PackedInt32Array
+	indices: PackedInt32Array,
+	cap_top: bool = true
 ) -> void:
 	var n: int = fp.size()
 	var y_top: float = y_bot + band_h
@@ -322,7 +322,8 @@ static func _append_extruded_band(
 			verts, normals, uvs, uv2s, colors, indices
 		)
 
-	_append_flat_roof(fp, y_top, col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	if cap_top:
+		_append_flat_roof(fp, y_top, col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
 
 
 

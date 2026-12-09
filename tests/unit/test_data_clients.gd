@@ -63,6 +63,20 @@ func test_terrarium_dem_client_sampling_and_fallback() -> void:
 	assert_bool(bool(fb["has_dem"])).is_false()
 	assert_float(fb_heights[0]).is_equal_approx(0.0, 0.001)
 
+	# Missing neighbor DEM tile and black NODATA (0,0,0 -> -32768m) must not create vertical cliffs
+	var nodata_img: Image = Image.create(16, 16, false, Image.FORMAT_RGB8)
+	nodata_img.fill(Color8(128, 120, 0)) # 120m elevation
+	nodata_img.set_pixel(8, 8, Color8(0, 0, 0)) # NODATA -32768m pixel
+	var base_slippy: PackedFloat64Array = GeoProjection.latlon_to_slippy_f64(48.8566, 2.3522, TerrariumDemClient.TILE_ZOOM)
+	var base_tx: int = int(floor(base_slippy[0]))
+	var base_ty: int = int(floor(base_slippy[1]))
+	var partial_lookup: Callable = func(tx: int, ty: int) -> Variant:
+		return nodata_img if (tx == base_tx and ty == base_ty) else null
+	var partial_res: Dictionary = TerrariumDemClient.sample_chunk_heightgrid(proj, Vector2i(0, 0), partial_lookup)
+	assert_bool(bool(partial_res["has_dem"])).is_true()
+	assert_float(float(partial_res["min_y"])).is_greater(50.0)
+	assert_float(float(partial_res["max_y"]) - float(partial_res["min_y"])).is_less(10.0)
+
 
 func test_overpass_client_parse_sample() -> void:
 	var json_text: String = FileAccess.get_file_as_string("res://tests/fixtures/overpass_sample.json")

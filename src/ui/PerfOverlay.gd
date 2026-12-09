@@ -9,11 +9,16 @@ var _copy_button: Button
 var _copied_label: Label
 var _copied_timer_s: float = 0.0
 var _active_chunks: int = 0
+var _refresh_accum: float = 0.25
+var _cpu_name: String = "unknown"
+var _gpu_name: String = "unknown"
 
 
 func _ready() -> void:
 	layer = 100
 	visible = false
+	_cpu_name = OS.get_processor_name()
+	_gpu_name = RenderingServer.get_video_adapter_name()
 	_build_ui()
 
 
@@ -32,6 +37,10 @@ func _process(delta: float) -> void:
 			_copied_label.visible = false
 	if not visible or _label == null:
 		return
+	_refresh_accum += delta
+	if _refresh_accum < 0.25:
+		return
+	_refresh_accum = 0.0
 	var stats: Dictionary = collect_stats()
 	_label.text = (
 		"FPS: %.1f | p50/p95: %.1f / %.1f ms\n"
@@ -81,8 +90,8 @@ func collect_stats() -> Dictionary:
 		"preset_name": preset_name,
 		"render_scale": scale,
 		"active_chunks": _active_chunks,
-		"cpu_name": OS.get_processor_name(),
-		"gpu_name": RenderingServer.get_video_adapter_name(),
+		"cpu_name": _cpu_name,
+		"gpu_name": _gpu_name,
 	}
 
 

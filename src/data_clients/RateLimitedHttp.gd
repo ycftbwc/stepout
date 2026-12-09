@@ -10,18 +10,24 @@ var max_retries: int = DEFAULT_MAX_RETRIES
 
 var _last_request_ms: Dictionary = {}
 var _host_intervals_ms: Dictionary = {}
+var _rate_mutex: Mutex = Mutex.new()
 
 
 func configure_host_interval(host: String, min_interval_ms: int) -> void:
+	_rate_mutex.lock()
 	_host_intervals_ms[host.to_lower()] = maxi(0, min_interval_ms)
+	_rate_mutex.unlock()
 
 
 func can_request_now(host: String) -> bool:
 	var key: String = host.to_lower()
+	_rate_mutex.lock()
 	var min_interval: int = int(_host_intervals_ms.get(key, 0))
 	if min_interval <= 0:
+		_rate_mutex.unlock()
 		return true
 	var last_ms: int = int(_last_request_ms.get(key, -min_interval))
+	_rate_mutex.unlock()
 	return (Time.get_ticks_msec() - last_ms) >= min_interval
 
 
@@ -77,7 +83,9 @@ func fetch_sync(
 
 	while attempt <= max_retries:
 		_wait_for_rate_limit(host)
+		_rate_mutex.lock()
 		_last_request_ms[host.to_lower()] = Time.get_ticks_msec()
+		_rate_mutex.unlock()
 
 		last_result = _execute_once(host, port, use_tls, path_query, method, body, extra_headers, timeout_ms)
 		if bool(last_result.get("ok", false)):
@@ -100,11 +108,14 @@ func fetch_sync(
 
 func _wait_for_rate_limit(host: String) -> void:
 	var key: String = host.to_lower()
+	_rate_mutex.lock()
 	var min_interval: int = int(_host_intervals_ms.get(key, 0))
 	if min_interval <= 0:
+		_rate_mutex.unlock()
 		return
 	var last_ms: int = int(_last_request_ms.get(key, -min_interval))
 	var elapsed: int = Time.get_ticks_msec() - last_ms
+	_rate_mutex.unlock()
 	if elapsed < min_interval:
 		OS.delay_msec(min_interval - elapsed)
 

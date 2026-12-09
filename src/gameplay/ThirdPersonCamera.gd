@@ -62,10 +62,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			_idle_mouse_timer = 0.0
 	elif event is InputEventKey:
 		var ke: InputEventKey = event as InputEventKey
-		if ke.pressed and not ke.echo and ke.keycode == KEY_V:
+		if ke.pressed and not ke.echo:
 			var vp: Viewport = get_viewport() if is_inside_tree() else null
 			var focus_ctrl: Control = vp.gui_get_focus_owner() if vp != null else null
-			if not (focus_ctrl is LineEdit or focus_ctrl is TextEdit):
+			var text_focused: bool = focus_ctrl is LineEdit or focus_ctrl is TextEdit
+			if ke.keycode == KEY_ESCAPE and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED and not text_focused:
+				Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+			elif ke.keycode == KEY_V and not text_focused:
 				cycle_camera_distance()
 
 
@@ -74,14 +77,17 @@ func _process(delta: float) -> void:
 	_idle_mouse_timer += maxf(0.0, delta)
 
 	if orbit_enabled:
-		var orbit_x: float = Input.get_action_strength(&"ui_right") - Input.get_action_strength(&"ui_left")
-		var orbit_y: float = Input.get_action_strength(&"ui_down") - Input.get_action_strength(&"ui_up")
-		if absf(orbit_x) > 0.01:
-			yaw_rad -= orbit_x * key_orbit_speed * delta
-			_idle_mouse_timer = 0.0
-		if absf(orbit_y) > 0.01:
-			pitch_rad = clampf(pitch_rad - orbit_y * key_orbit_speed * delta, -1.18, 0.62)
-			_idle_mouse_timer = 0.0
+		var vp: Viewport = get_viewport() if is_inside_tree() else null
+		var focus: Control = vp.gui_get_focus_owner() if vp != null else null
+		if not (focus is LineEdit or focus is TextEdit):
+			var orbit_x: float = Input.get_action_strength(&"ui_right") - Input.get_action_strength(&"ui_left")
+			var orbit_y: float = Input.get_action_strength(&"ui_down") - Input.get_action_strength(&"ui_up")
+			if absf(orbit_x) > 0.01:
+				yaw_rad -= orbit_x * key_orbit_speed * delta
+				_idle_mouse_timer = 0.0
+			if absf(orbit_y) > 0.01:
+				pitch_rad = clampf(pitch_rad - orbit_y * key_orbit_speed * delta, -1.18, 0.62)
+				_idle_mouse_timer = 0.0
 
 	if _spring_arm != null and delta > 0.0:
 		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, _target_spring_len, clampf(10.0 * delta, 0.0, 1.0))
@@ -189,6 +195,10 @@ func _ensure_children() -> void:
 		_spring_arm.name = "SpringArm3D"
 		_spring_arm.spring_length = _target_spring_len
 		_spring_arm.collision_mask = 1
+		var cam_shape: SphereShape3D = SphereShape3D.new()
+		cam_shape.radius = 0.25
+		_spring_arm.shape = cam_shape
+		_spring_arm.margin = 0.05
 		add_child(_spring_arm)
 
 	if _spring_arm != null and target != null and is_instance_valid(target) and target is PhysicsBody3D and target.is_inside_tree():

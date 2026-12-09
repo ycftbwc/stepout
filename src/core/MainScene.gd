@@ -14,6 +14,7 @@ var hud_node: GoOutsideHud
 var _ambient_player: AudioStreamPlayer
 
 var _loc_hud_accum: float = 0.0
+var _env_sync_accum: float = 0.0
 var _ci_phase1: bool = false
 var _ci_smoke: bool = false
 var _ci_switch_test: bool = false
@@ -73,7 +74,10 @@ func _process(delta: float) -> void:
 	if player != null and chunk_streamer != null:
 		player.floor_safety_y = chunk_streamer.get_chunk_height_at(player.position)
 		chunk_streamer.update_player_position(player.position)
-	_sync_environment()
+	_env_sync_accum += maxf(0.0, delta)
+	if _env_sync_accum >= 0.25:
+		_env_sync_accum = 0.0
+		_sync_environment()
 	if render_env_ctrl != null and third_person_cam != null and go_outside != null:
 		var rain_val: float = float(go_outside.current_weather.get("rain_intensity", 0.0))
 		render_env_ctrl.update_rain_camera(third_person_cam.get_camera(), rain_val)
@@ -270,7 +274,7 @@ func _build_scene_tree() -> void:
 	adaptive_quality = AdaptiveQuality.new()
 	adaptive_quality.name = "AdaptiveQuality"
 	adaptive_quality.feature_registry = go_outside.feature_registry
-	adaptive_quality.preset = AdaptiveQuality.Preset.LOW
+	adaptive_quality.preset = AdaptiveQuality.Preset.AUTO
 	add_child(adaptive_quality)
 	adaptive_quality.preset_applied.connect(_on_preset_applied)
 	adaptive_quality.shed_changed.connect(_on_shed_changed)

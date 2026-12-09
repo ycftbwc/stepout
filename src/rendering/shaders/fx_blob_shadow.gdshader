@@ -6,6 +6,7 @@ uniform sampler2D tex_blob : source_color, filter_linear_mipmap, repeat_disable;
 varying float v_fade;
 
 void vertex() {
+	VERTEX.y += 0.015;
 	v_fade = INSTANCE_CUSTOM.a;
 }
 

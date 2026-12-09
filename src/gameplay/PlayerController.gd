@@ -29,6 +29,18 @@ const STAND_HEIGHT: float = 1.75
 const CROUCH_HEIGHT: float = 1.1
 const CAPSULE_RADIUS: float = 0.35
 
+const ANIM_IDLE: Array[StringName] = [&"Idle", &"Idle_Loop"]
+const ANIM_WALK: Array[StringName] = [&"Walk", &"Walk_Loop"]
+const ANIM_RUN: Array[StringName] = [&"Jog_Fwd", &"Jog_Fwd_Loop"]
+const ANIM_SPRINT: Array[StringName] = [&"Sprint", &"Sprint_Loop"]
+const ANIM_CROUCH_FWD: Array[StringName] = [&"Crouch_Fwd", &"Crouch_Fwd_Loop"]
+const ANIM_CROUCH_IDLE: Array[StringName] = [&"Crouch_Idle", &"Crouch_Idle_Loop"]
+const ANIM_JUMP: Array[StringName] = [&"Jump", &"Jump_Loop"]
+const ANIM_VAULT: Array[StringName] = [&"Jump_Start"]
+const ANIM_SWIM_FWD: Array[StringName] = [&"Swim_Fwd", &"Swim_Fwd_Loop"]
+const ANIM_SWIM_IDLE: Array[StringName] = [&"Swim_Idle", &"Swim_Idle_Loop"]
+const ANIM_STUMBLE: Array[StringName] = [&"Death01", &"Idle", &"Idle_Loop"]
+
 @export var max_stamina: float = 100.0
 @export var water_level_m: float = -0.5
 @export var water_enabled: bool = false
@@ -75,9 +87,12 @@ var _turn_bank: float = 0.0
 
 var _stumble_timer: float = 0.0
 var _vault_timer: float = 0.0
+var _vault_start_pos: Vector3 = Vector3.ZERO
 var _vault_target_pos: Vector3 = Vector3.ZERO
 var _last_air_vy: float = 0.0
 var _was_on_floor: bool = true
+var _coyote_timer: float = 0.0
+var _jump_buffer_timer: float = 0.0
 
 var _use_scripted_input: bool = false
 var _scripted_move: Vector2 = Vector2.ZERO
@@ -111,9 +126,13 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		return
 	step_movement(delta, camera_yaw_rad)
-	if is_inside_tree() and floor_safety_y > -9000.0 and position.y < floor_safety_y - 1.5:
-		position.y = floor_safety_y + 0.15
-		velocity.y = maxf(0.0, velocity.y)
+	if is_inside_tree() and floor_safety_y > -9000.0:
+		var cur_pos: Vector3 = _get_pos()
+		if cur_pos.y < floor_safety_y - 1.5:
+			cur_pos.y = floor_safety_y + 0.15
+			_set_pos(cur_pos)
+			velocity.y = maxf(0.0, velocity.y)
+			_last_air_vy = 0.0
 
 
 func set_scripted_input(move_vec: Vector2, sprint: bool, jump: bool, crouch: bool) -> void:
@@ -165,7 +184,8 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 		want_crouch = _scripted_crouch
 	else:
 		var vp: Viewport = get_viewport() if is_inside_tree() else null
-		var typing_ui: bool = vp != null and (vp.gui_get_focus_owner() is LineEdit)
+		var focus_owner: Control = vp.gui_get_focus_owner() if vp != null else null
+		var typing_ui: bool = focus_owner is LineEdit or focus_owner is TextEdit
 		if not typing_ui:
 			var ix: float = Input.get_action_strength(&"move_right") - Input.get_action_strength(&"move_left")
 			var iy: float = Input.get_action_strength(&"move_back") - Input.get_action_strength(&"move_forward")
@@ -190,7 +210,8 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 
 	if state == MoveState.VAULT_CLIMB:
 		_vault_timer -= delta
-		_set_pos(_get_pos().lerp(_vault_target_pos, clampf(delta * 10.0, 0.0, 1.0)))
+		var t: float = clampf(1.0 - (_vault_timer / 0.25), 0.0, 1.0)
+		_set_pos(_vault_start_pos.lerp(_vault_target_pos, t))
 		velocity = Vector3.ZERO
 		if _vault_timer <= 0.0:
 			_set_pos(_vault_target_pos)
@@ -227,7 +248,10 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 	_update_stamina(can_sprint, delta)
 	var sprinting: bool = can_sprint and not exhausted
 
-	var target_h: float = CROUCH_HEIGHT if (want_crouch and on_floor_now) else STAND_HEIGHT
+	var is_crouching_now: bool = want_crouch and on_floor_now
+	if not is_crouching_now and _capsule != null and _capsule.height < STAND_HEIGHT - 0.01 and not _can_stand_up():
+		is_crouching_now = true
+	var target_h: float = CROUCH_HEIGHT if is_crouching_now else STAND_HEIGHT
 	if _capsule != null and _collision_shape != null:
 		_capsule.height = move_toward(_capsule.height, target_h, 4.0 * delta)
 		_collision_shape.position.y = _capsule.height * 0.5
@@ -235,7 +259,7 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 	var move_dir: Vector3 = _camera_relative_dir(move_input, p_camera_yaw_rad)
 	var target_speed: float = 0.0
 	if move_input.length() > 0.05:
-		if want_crouch and on_floor_now:
+		if is_crouching_now:
 			target_speed = CROUCH_SPEED
 		elif sprinting:
 			target_speed = SPRINT_SPEED
@@ -251,12 +275,29 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 	velocity.z = move_toward(velocity.z, move_dir.z * target_speed, accel * delta)
 
 	if on_floor_now:
-		if want_jump:
-			if try_vault_or_climb():
-				_was_on_floor = false
-				return
-			velocity.y = JUMP_VEL
-			on_floor_now = false
+		_coyote_timer = 0.12
+	else:
+		_coyote_timer = maxf(0.0, _coyote_timer - delta)
+	if want_jump:
+		_jump_buffer_timer = 0.12
+	else:
+		_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
+
+	var can_jump: bool = _jump_buffer_timer > 0.0 and (on_floor_now or _coyote_timer > 0.0)
+	if can_jump:
+		if try_vault_or_climb():
+			_jump_buffer_timer = 0.0
+			_coyote_timer = 0.0
+			_was_on_floor = false
+			return
+		velocity.y = JUMP_VEL
+		on_floor_now = false
+		_jump_buffer_timer = 0.0
+		_coyote_timer = 0.0
+	elif on_floor_now:
+		if is_inside_tree():
+			velocity.y = -0.2
+			apply_floor_snap()
 		else:
 			velocity.y = 0.0
 	else:
@@ -270,7 +311,7 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 
 	if not on_floor_now:
 		state = MoveState.JUMP_AIR
-	elif want_crouch:
+	elif is_crouching_now:
 		state = MoveState.CROUCH
 	elif move_input.length() <= 0.05:
 		state = MoveState.IDLE
@@ -282,6 +323,8 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 		state = MoveState.WALK
 
 	_apply_motion(delta)
+	if is_inside_tree() and on_floor_now and is_on_wall() and move_dir.length_squared() > 0.01:
+		_try_step_up(move_dir, delta)
 	_update_facing(move_dir, delta)
 
 
@@ -317,10 +360,55 @@ func try_vault_or_climb() -> bool:
 	if not high_hit.is_empty():
 		return false
 
-	_vault_target_pos = global_position + forward * 0.85 + Vector3(0.0, 1.15, 0.0)
+	var down_origin: Vector3 = global_position + forward * 0.85 + Vector3(0.0, 1.65, 0.0)
+	var down_end: Vector3 = global_position + forward * 0.85 + Vector3(0.0, 0.25, 0.0)
+	var down_query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(down_origin, down_end)
+	down_query.exclude = [get_rid()]
+	var down_hit: Dictionary = space.intersect_ray(down_query)
+	if down_hit.is_empty():
+		return false
+
+	var ledge_y: float = down_hit.position.y
+	var height_diff: float = ledge_y - global_position.y
+	if height_diff < 0.2 or height_diff > 1.5:
+		return false
+
+	_vault_start_pos = _get_pos()
+	_vault_target_pos = Vector3(down_hit.position.x, ledge_y + 0.05, down_hit.position.z)
 	_vault_timer = 0.25
 	state = MoveState.VAULT_CLIMB
 	return true
+
+
+func _can_stand_up() -> bool:
+	if not is_inside_tree() or _capsule == null:
+		return true
+	var needed: float = STAND_HEIGHT - _capsule.height
+	if needed <= 0.01:
+		return true
+	return not test_move(global_transform, Vector3.UP * needed)
+
+
+func _try_step_up(move_dir: Vector3, delta: float) -> void:
+	var step_height: float = 0.26
+	var horiz_dir: Vector3 = Vector3(move_dir.x, 0.0, move_dir.z)
+	if horiz_dir.length_squared() < 0.001:
+		return
+	horiz_dir = horiz_dir.normalized()
+	var horiz_dist: float = maxf(Vector2(velocity.x, velocity.z).length() * delta, 0.08)
+	var xform: Transform3D = global_transform
+	var col_up: KinematicCollision3D = KinematicCollision3D.new()
+	if test_move(xform, Vector3.UP * step_height, col_up):
+		return
+	xform.origin += Vector3.UP * step_height
+	var col_fwd: KinematicCollision3D = KinematicCollision3D.new()
+	if test_move(xform, horiz_dir * horiz_dist, col_fwd):
+		return
+	xform.origin += horiz_dir * horiz_dist
+	var col_down: KinematicCollision3D = KinematicCollision3D.new()
+	if test_move(xform, Vector3.DOWN * step_height, col_down):
+		if col_down.get_normal().y > 0.7:
+			global_position = xform.origin + col_down.get_travel()
 
 
 func _update_stamina(is_sprinting: bool, delta: float) -> void:
@@ -418,34 +506,34 @@ func _update_skeletal_anim(horiz_speed: float) -> void:
 
 	match state:
 		MoveState.IDLE:
-			target_anim = _pick_anim([&"Idle", &"Idle_Loop"])
+			target_anim = _pick_anim(ANIM_IDLE)
 		MoveState.WALK:
-			target_anim = _pick_anim([&"Walk", &"Walk_Loop"])
+			target_anim = _pick_anim(ANIM_WALK)
 			play_speed = clampf(horiz_speed / WALK_SPEED, 0.8, 1.3)
 		MoveState.RUN:
-			target_anim = _pick_anim([&"Jog_Fwd", &"Jog_Fwd_Loop"])
+			target_anim = _pick_anim(ANIM_RUN)
 			play_speed = clampf(horiz_speed / RUN_SPEED, 0.85, 1.3)
 		MoveState.SPRINT:
-			target_anim = _pick_anim([&"Sprint", &"Sprint_Loop"])
+			target_anim = _pick_anim(ANIM_SPRINT)
 			play_speed = clampf(horiz_speed / SPRINT_SPEED, 0.9, 1.35)
 		MoveState.CROUCH:
 			if horiz_speed > 0.35:
-				target_anim = _pick_anim([&"Crouch_Fwd", &"Crouch_Fwd_Loop"])
+				target_anim = _pick_anim(ANIM_CROUCH_FWD)
 				play_speed = clampf(horiz_speed / CROUCH_SPEED, 0.8, 1.25)
 			else:
-				target_anim = _pick_anim([&"Crouch_Idle", &"Crouch_Idle_Loop"])
+				target_anim = _pick_anim(ANIM_CROUCH_IDLE)
 		MoveState.JUMP_AIR:
-			target_anim = _pick_anim([&"Jump", &"Jump_Loop"])
+			target_anim = _pick_anim(ANIM_JUMP)
 		MoveState.VAULT_CLIMB:
-			target_anim = _pick_anim([&"Jump_Start"])
+			target_anim = _pick_anim(ANIM_VAULT)
 			play_speed = 1.4
 		MoveState.SWIM:
 			if horiz_speed > 0.35:
-				target_anim = _pick_anim([&"Swim_Fwd", &"Swim_Fwd_Loop"])
+				target_anim = _pick_anim(ANIM_SWIM_FWD)
 			else:
-				target_anim = _pick_anim([&"Swim_Idle", &"Swim_Idle_Loop"])
+				target_anim = _pick_anim(ANIM_SWIM_IDLE)
 		MoveState.STUMBLE_RAGDOLL:
-			target_anim = _pick_anim([&"Death01", &"Idle", &"Idle_Loop"])
+			target_anim = _pick_anim(ANIM_STUMBLE)
 			play_speed = 0.8
 
 	if target_anim.is_empty():
@@ -624,6 +712,12 @@ func _play_footstep() -> void:
 
 
 func _ensure_children() -> void:
+	floor_snap_length = 0.28
+	floor_max_angle = deg_to_rad(46.0)
+	floor_constant_speed = true
+	floor_stop_on_slope = true
+	safe_margin = 0.008
+
 	if _collision_shape == null:
 		_collision_shape = get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if _collision_shape == null:

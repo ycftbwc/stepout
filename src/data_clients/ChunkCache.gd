@@ -14,20 +14,26 @@ const DEFAULT_MAX_BYTES: int = 536870912 # 512 MB
 const DEFAULT_TARGET_BYTES: int = 469762048 # 448 MB
 
 static var _crc_table: PackedInt64Array = PackedInt64Array()
+static var _crc_mutex: Mutex = Mutex.new()
 
 
 static func _ensure_crc_table() -> void:
 	if not _crc_table.is_empty():
 		return
-	_crc_table.resize(256)
-	for i: int in range(256):
-		var c: int = i
-		for _bit: int in range(8):
-			if (c & 1) != 0:
-				c = 0xEDB88320 ^ (c >> 1)
-			else:
-				c = c >> 1
-		_crc_table[i] = c & 0xFFFFFFFF
+	_crc_mutex.lock()
+	if _crc_table.is_empty():
+		var table: PackedInt64Array = PackedInt64Array()
+		table.resize(256)
+		for i: int in range(256):
+			var c: int = i
+			for _bit: int in range(8):
+				if (c & 1) != 0:
+					c = 0xEDB88320 ^ (c >> 1)
+				else:
+					c = c >> 1
+			table[i] = c & 0xFFFFFFFF
+		_crc_table = table
+	_crc_mutex.unlock()
 
 
 static func _crc32(bytes: PackedByteArray) -> int:
@@ -193,7 +199,7 @@ static func write_chunk_atomic(
 		return mk_err
 
 	var target_path: String = region_dir.path_join("%d_%d.gchk" % [cx, cz])
-	var tmp_path: String = "%s.tmp.%d" % [target_path, OS.get_process_id()]
+	var tmp_path: String = "%s.tmp.%d.%d" % [target_path, OS.get_process_id(), OS.get_thread_caller_id()]
 
 	var fa: FileAccess = FileAccess.open(tmp_path, FileAccess.WRITE)
 	if fa == null:

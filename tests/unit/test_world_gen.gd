@@ -39,6 +39,13 @@ func test_building_and_terrain_mesh_buffers_from_fixture() -> void:
 	assert_int(terrain_arrays.size()).is_equal(Mesh.ARRAY_MAX)
 	var t_verts: PackedVector3Array = terrain_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
 	assert_int(t_verts.size()).is_greater(1089)
+	assert_int((terrain_res.get("road_slabs", []) as Array).size()).is_equal(0)
+	var road_faces: PackedVector3Array = terrain_res.get("road_trimesh_faces", PackedVector3Array()) as PackedVector3Array
+	assert_int(road_faces.size()).is_greater(0)
+	assert_int(road_faces.size() % 3).is_equal(0)
+	for fi: int in range(0, road_faces.size(), 3):
+		var cross_up: Vector3 = (road_faces[fi + 2] - road_faces[fi]).cross(road_faces[fi + 1] - road_faces[fi])
+		assert_float(cross_up.y).is_greater_equal(0.0)
 
 	var bldg_res: Dictionary = BuildingMeshBuilder.build_chunk_buildings_buffers(buildings, heights, Vector3.ZERO)
 	var bldg_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(bldg_res.get("mesh_buffers", {}), true)

@@ -208,32 +208,38 @@ func _worker_load_location(
 			if not w_text.is_empty():
 				weather = OpenMeteoClient.parse_hourly_json(w_text, hour_idx)
 
-		# 2) Terrarium DEM zoom-15 tile + neighbors covering Ring 0
+		# 2) Terrarium DEM zoom-15 tiles covering Ring-1 world bounds (-450m .. +450m)
+		var raw_dem_dir: String = XdgPaths.get_cache_dir().path_join("raw_dem")
+		DirAccess.make_dir_recursive_absolute(raw_dem_dir)
+		var dem_tile_coords: Dictionary = {}
 		var slippy: PackedFloat64Array = GeoProjection.latlon_to_slippy_f64(lat_deg, lon_deg, TerrariumDemClient.TILE_ZOOM)
-		var base_tx: int = int(floor(slippy[0]))
-		var base_ty: int = int(floor(slippy[1]))
-		for dy_t: int in [-1, 0, 1]:
-			for dx_t: int in [-1, 0, 1]:
-				var tx: int = base_tx + dx_t
-				var ty: int = base_ty + dy_t
-				var dem_cache_path: String = XdgPaths.get_cache_dir().path_join("raw_dem").path_join("15_%d_%d.png" % [tx, ty])
-				var dem_bytes: PackedByteArray = PackedByteArray()
-				if FileAccess.file_exists(dem_cache_path):
-					dem_bytes = FileAccess.get_file_as_bytes(dem_cache_path)
-				elif dx_t == 0 and dy_t == 0:
-					var dem_url: String = TerrariumDemClient.TILE_URL_TEMPLATE % [tx, ty]
-					var dem_resp: Dictionary = http.fetch_sync(dem_url, HTTPClient.METHOD_GET, "", PackedStringArray(), 5000)
-					if bool(dem_resp.get("ok", false)):
-						dem_bytes = dem_resp.get("body", PackedByteArray()) as PackedByteArray
-						if not dem_bytes.is_empty():
-							var f_dem: FileAccess = FileAccess.open(dem_cache_path, FileAccess.WRITE)
-							if f_dem != null:
-								f_dem.store_buffer(dem_bytes)
-								f_dem.close()
-				if not dem_bytes.is_empty():
-					var dem_img: Image = TerrariumDemClient.decode_png_buffer(dem_bytes)
-					if dem_img != null:
-						new_dem_tiles[Vector2i(tx, ty)] = dem_img
+		dem_tile_coords[Vector2i(int(floor(slippy[0])), int(floor(slippy[1])))] = true
+		for corner_z: float in [-450.0, 450.0]:
+			for corner_x: float in [-450.0, 450.0]:
+				var cwgs: Dictionary = proj.enu_to_wgs84(Vector3(corner_x, 0.0, corner_z))
+				var cs: PackedFloat64Array = GeoProjection.latlon_to_slippy_f64(float(cwgs["lat"]), float(cwgs["lon"]), TerrariumDemClient.TILE_ZOOM)
+				dem_tile_coords[Vector2i(int(floor(cs[0])), int(floor(cs[1])))] = true
+		for tile_coord: Vector2i in dem_tile_coords.keys():
+			var tx: int = tile_coord.x
+			var ty: int = tile_coord.y
+			var dem_cache_path: String = raw_dem_dir.path_join("15_%d_%d.png" % [tx, ty])
+			var dem_bytes: PackedByteArray = PackedByteArray()
+			if FileAccess.file_exists(dem_cache_path):
+				dem_bytes = FileAccess.get_file_as_bytes(dem_cache_path)
+			else:
+				var dem_url: String = TerrariumDemClient.TILE_URL_TEMPLATE % [tx, ty]
+				var dem_resp: Dictionary = http.fetch_sync(dem_url, HTTPClient.METHOD_GET, "", PackedStringArray(), 5000)
+				if bool(dem_resp.get("ok", false)):
+					dem_bytes = dem_resp.get("body", PackedByteArray()) as PackedByteArray
+					if not dem_bytes.is_empty():
+						var f_dem: FileAccess = FileAccess.open(dem_cache_path, FileAccess.WRITE)
+						if f_dem != null:
+							f_dem.store_buffer(dem_bytes)
+							f_dem.close()
+			if not dem_bytes.is_empty():
+				var dem_img: Image = TerrariumDemClient.decode_png_buffer(dem_bytes)
+				if dem_img != null:
+					new_dem_tiles[tile_coord] = dem_img
 
 		# 3) Overpass API tight 460m x 460m query centered on (lat_deg, lon_deg)
 		var d_lat: float = 230.0 / proj.lat_m_per_deg
@@ -339,12 +345,15 @@ func _worker_load_location(
 	var psz: float = 0.0
 	var heights: PackedFloat32Array = PackedFloat32Array()
 	if not new_dem_tiles.is_empty():
+		var dem_shift: Vector2 = Vector2(100.0, 100.0)
 		var dem_res: Dictionary = TerrariumDemClient.sample_chunk_heightgrid(
 			proj,
 			Vector2i.ZERO,
-			func(tx_k: int, ty_k: int) -> Variant: return new_dem_tiles.get(Vector2i(tx_k, ty_k), null)
+			func(tx_k: int, ty_k: int) -> Variant: return new_dem_tiles.get(Vector2i(tx_k, ty_k), null),
+			dem_shift
 		)
-		heights = dem_res.get("heights", PackedFloat32Array()) as PackedFloat32Array
+		if bool(dem_res.get("has_dem", false)):
+			heights = dem_res.get("heights", PackedFloat32Array()) as PackedFloat32Array
 	elif fix_dem != null:
 		var dem_res: Dictionary = TerrariumDemClient.sample_chunk_heightgrid(
 			proj,
@@ -444,20 +453,23 @@ func provide_chunk_data(chunk: Vector2i) -> Dictionary:
 		var dem_res: Dictionary = TerrariumDemClient.sample_chunk_heightgrid(
 			proj_ref,
 			chunk,
-			func(tx: int, ty: int) -> Variant: return dem_tiles_copy.get(Vector2i(tx, ty), null)
+			func(tx: int, ty: int) -> Variant: return dem_tiles_copy.get(Vector2i(tx, ty), null),
+			Vector2(100.0, 100.0)
 		)
-		heights = dem_res.get("heights", PackedFloat32Array()) as PackedFloat32Array
-		for i: int in range(heights.size()):
-			heights[i] = heights[i] - base_off
+		if bool(dem_res.get("has_dem", false)):
+			heights = dem_res.get("heights", PackedFloat32Array()) as PackedFloat32Array
+			for i: int in range(heights.size()):
+				heights[i] = heights[i] - base_off
 	elif chunk == Vector2i.ZERO and fix_dem != null and proj_ref != null:
 		var dem_res: Dictionary = TerrariumDemClient.sample_chunk_heightgrid(
 			proj_ref,
 			chunk,
 			func(_tx: int, _ty: int) -> Image: return fix_dem
 		)
-		heights = dem_res.get("heights", PackedFloat32Array()) as PackedFloat32Array
-		for i: int in range(heights.size()):
-			heights[i] = heights[i] - base_off
+		if bool(dem_res.get("has_dem", false)):
+			heights = dem_res.get("heights", PackedFloat32Array()) as PackedFloat32Array
+			for i: int in range(heights.size()):
+				heights[i] = heights[i] - base_off
 
 	if heights.size() != 1089:
 		heights.resize(1089)
@@ -793,7 +805,11 @@ func _build_procedural_district_into(
 
 
 func _find_safe_doorstep_xz() -> Vector2:
-	return _find_safe_doorstep_xz_from(_fixture_buildings, _fixture_roads)
+	_cache_mutex.lock()
+	var b0: Array = _chunk_buildings.get(Vector2i.ZERO, []) as Array
+	var r0: Array = _chunk_roads.get(Vector2i.ZERO, []) as Array
+	_cache_mutex.unlock()
+	return _find_safe_doorstep_xz_from(b0, r0)
 
 
 func _find_safe_doorstep_xz_from(buildings: Array, roads: Array) -> Vector2:
@@ -848,14 +864,12 @@ func get_live_location_context(local_pos: Vector3, origin_offset: Vector2i = Vec
 		abs_z - float(c.y) * GeoProjection.CHUNK_SIZE_M
 	)
 
-	_cache_mutex.lock()
-	var r_list: Array = (_chunk_roads.get(c, []) as Array).duplicate()
-	if r_list.is_empty() and c == Vector2i.ZERO:
-		r_list = _fixture_roads.duplicate()
-	_cache_mutex.unlock()
-
 	var best_street: String = ""
 	var best_dist: float = 34.0
+	_cache_mutex.lock()
+	var r_list: Array = _chunk_roads.get(c, []) as Array
+	if r_list.is_empty() and c == Vector2i.ZERO:
+		r_list = _fixture_roads
 	for r_v: Variant in r_list:
 		if not (r_v is Dictionary):
 			continue
@@ -876,6 +890,7 @@ func get_live_location_context(local_pos: Vector3, origin_offset: Vector2i = Vec
 			if d < best_dist:
 				best_dist = d
 				best_street = rname
+	_cache_mutex.unlock()
 
 	if best_street.is_empty() and not _fallback_street_name.is_empty():
 		best_street = _fallback_street_name

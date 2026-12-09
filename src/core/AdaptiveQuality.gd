@@ -54,7 +54,7 @@ func _process(delta: float) -> void:
 		return
 	var dt: float = _sample_accum_s
 	_sample_accum_s = 0.0
-	var frame_ms: float = 1000.0 / maxf(1.0, Engine.get_frames_per_second())
+	var frame_ms: float = delta * 1000.0
 	var rss_mb: float = AdaptiveQuality.read_process_rss_mb()
 	var vram_mb: float = float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / (1024.0 * 1024.0)
 	evaluate_sample(dt, frame_ms, rss_mb + vram_mb)
@@ -119,9 +119,10 @@ func _step_down() -> void:
 		render_scale = SCALE_STEPS[_scale_idx]
 		_apply_viewport_scale()
 		changed = true
-	if shed_level >= 2:
+	if not changed and shed_level >= 2 and ring1_enabled:
 		ring1_enabled = false
-	if changed or ring1_enabled:
+		changed = true
+	if changed:
 		shed_level += 1
 		shed_changed.emit(shed_level)
 		preset_applied.emit(effective_preset, render_scale)
