@@ -33,7 +33,7 @@ void fragment() {
 		rough = mix(0.65, 0.22, u_wetness);
 		spec = mix(0.35, 0.65, u_wetness);
 	} else if (is_asphalt) {
-		float grain = sin(v_wpos_xz.x * 19.3) * cos(v_wpos_xz.y * 23.7) * 0.04;
+		float grain = sin(v_wpos_xz.x * 5.7 + v_wpos_xz.y * 4.3) * cos(v_wpos_xz.x * 3.1 - v_wpos_xz.y * 6.9) * 0.004;
 		float puddle = smoothstep(0.45, 0.85, orm.b) * u_wetness;
 		float darken = mix(1.0, 0.65, u_wetness * (0.65 + 0.35 * puddle));
 		albedo = (albedo + vec3(grain)) * mix(1.0, 0.92, v_wear) * COLOR.a * darken;

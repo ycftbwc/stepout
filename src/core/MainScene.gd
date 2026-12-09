@@ -332,7 +332,7 @@ func _run_ci_capture() -> void:
 		# 1. Street eye-level day (Noon clear)
 		await _capture_angle(
 			ci_cam,
-			base_p + Vector3(8.0, 1.7, 18.0),
+			base_p + Vector3(2.8, 1.8, 16.0),
 			base_p + Vector3(-4.0, 4.5, -35.0),
 			"01_street_eye_day.png",
 			screenshots
@@ -348,7 +348,7 @@ func _run_ci_capture() -> void:
 		_sync_hud_status()
 		await _capture_angle(
 			ci_cam,
-			base_p + Vector3(8.0, 1.7, 18.0),
+			base_p + Vector3(2.8, 1.8, 16.0),
 			base_p + Vector3(-4.0, 4.5, -35.0),
 			"02_street_eye_rain_dusk.png",
 			screenshots
