@@ -22,7 +22,7 @@ const STEP_UP_COOLDOWN_S: float = 15.0
 const SCALE_STEPS: Array[float] = [1.0, 0.85, 0.75]
 
 @export var preset: int = Preset.AUTO
-@export var feature_registry: FeatureRegistry
+var feature_registry: FeatureRegistry
 
 var effective_preset: int = Preset.LOW
 var render_scale: float = 1.0
