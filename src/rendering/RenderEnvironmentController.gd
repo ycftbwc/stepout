@@ -7,6 +7,7 @@ extends Node
 
 var material_library: MaterialLibrary
 var _sky_material: ProceduralSkyMaterial
+var _base_fog_end: float = 260.0
 
 
 func _ready() -> void:
@@ -28,6 +29,8 @@ func _setup_environment() -> void:
 	sky.sky_material = _sky_material
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.75
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
@@ -51,13 +54,14 @@ func apply_preset(preset_index: int) -> void:
 		var env: Environment = world_environment.environment
 		if preset_index <= 0:
 			env.fog_depth_begin = 140.0
-			env.fog_depth_end = 260.0
+			_base_fog_end = 260.0
 		elif preset_index == 1:
 			env.fog_depth_begin = 220.0
-			env.fog_depth_end = 400.0
+			_base_fog_end = 400.0
 		else:
 			env.fog_depth_begin = 300.0
-			env.fog_depth_end = 550.0
+			_base_fog_end = 550.0
+		env.fog_depth_end = _base_fog_end
 
 
 func update_from_sim(
@@ -89,10 +93,11 @@ func update_from_sim(
 		_sky_material.sky_horizon_color = horizon_col
 		_sky_material.ground_horizon_color = horizon_col
 		_sky_material.sky_top_color = Color(0.32, 0.52, 0.78).lerp(Color(0.05, 0.07, 0.12), night_factor)
+		_sky_material.ground_bottom_color = Color(0.14, 0.16, 0.18).lerp(Color(0.03, 0.04, 0.06), night_factor)
 
 	if world_environment != null and world_environment.environment != null:
 		world_environment.environment.fog_light_color = horizon_col
-		world_environment.environment.fog_depth_end = minf(world_environment.environment.fog_depth_end, maxf(80.0, visibility_m * 0.25))
+		world_environment.environment.fog_depth_end = minf(_base_fog_end, maxf(80.0, visibility_m * 0.25))
 
 	if material_library != null:
 		material_library.update_environment_uniforms(origin_offset_m, wetness, night_factor, power_cut)

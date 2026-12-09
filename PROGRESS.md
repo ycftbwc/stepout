@@ -2,9 +2,9 @@
 
 > *Tracking file for pause/resume safety across power interruptions or user pauses.*
 
-- **Current Phase:** Phase 1 / Tier 1A — P1.4 Player, Camera, AdaptiveQuality & F3 Overlay
-- **Active Gate:** Verifying `BuildingMeshBuilder` `<= 24`-vert fix (`P1.3`) + `P1.4` (`PlayerController`, `ThirdPersonCamera`, `AdaptiveQuality`, `PerfOverlay`) in CI
-- **Last Green CI Run:** `7b7c513` — CI Run [`48320770341`](https://github.com/ycftbwc/stepout/actions/runs/48320770341) + Assets Run [`48320770266`](https://github.com/ycftbwc/stepout/actions/runs/48320770266) (2026-12-09 UTC)
+- **Current Phase:** Phase 1 / Tier 1A — P1.5 Go Outside Integration & 5-Angle Visual Sign-Off
+- **Active Gate:** Running full `CI` across `P1.1`–`P1.5` (`gdUnit4` + 5-angle OpenGL3 screenshot capture + budget verification + AppImage smoke)
+- **Last Green CI Run:** `aaa384c` (`P1.1`+`P1.2`, `23/23` `gdUnit4` — Run [`48323822642`](https://github.com/ycftbwc/stepout/actions/runs/48323822642)) + Phase 0 (`7b7c513` — CI [`48320770341`](https://github.com/ycftbwc/stepout/actions/runs/48320770341))
 - **Active Branch:** `main`
 - **Repository:** `https://github.com/ycftbwc/stepout`
 - **Pinned Toolchain:** Godot `4.7.2-stable` (`gl_compatibility` / `opengl3`), `gdUnit4 v6.2.3`, Blender `5.2.4` LTS, `appimagetool v1.9.1`
@@ -24,9 +24,10 @@
 | P0.4 | `assets.yml` Headless Blender `5.2.4` LTS + `verify_assets.py` | **DONE** | `7b7c513` | Run `48320770266` | `Blender 5.2.4 LTS` verified via `ftp.nluug.nl` + SHA-256 |
 | P1.1 | Core Math, Registry, AstroSolver, OpeningHours, `.gchk` ChunkCache | **DONE** | `aaa384c` | Run `48323822642` | 18+ `gdUnit4` tests verified green |
 | P1.2 | Data Clients (`OsmPbfStreamParser`, Terrarium, Overpass, Nominatim, Open-Meteo) + Fixtures | **DONE** | `aaa384c` | Run `48323822642` | 23/23 `gdUnit4` tests passing (incl. zlib PBF & DEM) |
-| P1.3 | OpenGL3 Shaders, Atlases, Modular Buildings & 2-Thread `ChunkStreamer` | **DONE** | Pending CI | Pending | `douglas_peucker` adaptive `<= 24` vert cap applied |
-| P1.4 | Walkable `PlayerController`, `ThirdPersonCamera`, `AdaptiveQuality`, `F3` Overlay | **IN_PROGRESS** | Pending push | Pending | Walk/run/sprint/crouch/vault/swim/stumble + EMA hysteresis |
-| P1.0 | Phase 1 / Tier 1A (Walkable digital twin + Go Outside + weather/sun) | IN_PROGRESS | — | — | System-by-system rollout |
+| P1.3 | OpenGL3 Shaders, Atlases, Modular Buildings & 2-Thread `ChunkStreamer` | **DONE** | Pending CI | Run `48326649654` (`3/3` suite) | Fixed `fx_blob_shadow.gdshader` `repeat_disable` + sky ambient |
+| P1.4 | Walkable `PlayerController`, `ThirdPersonCamera`, `AdaptiveQuality`, `F3` Overlay | **DONE** | Pending CI | Run `48326649654` + fix | Broke `AdaptiveQuality`<->`PerfOverlay` cycle, fixed Tier 3-6 restore |
+| P1.5 | Go Outside Integration, `MainScene`, `GoOutsideHud`, `main.tscn`, 5-Angle CI | **IN_PROGRESS** | Pending push | Pending | Mutex-safe `ChunkStreamer` provider + continuous terrain + 5 PNG checks |
+| P1.0 | Phase 1 / Tier 1A (Walkable digital twin + Go Outside + weather/sun) | IN_PROGRESS | — | — | Pending green `P1.5` CI + 5-angle screenshot visual critique |
 | P2.0 | Phase 2 / Tier 1B (Raycast vehicles, Tag/Verb props, Phone, Photo mode) | PENDING | — | — | Blocked on P1.0 |
 | P3.0 | Phase 3 / Tier 2A (Traffic/Ped AI, GTFS transit, 1-slot interiors) | PENDING | — | — | Blocked on P2.0 |
 | P4.0 | Phase 4 / Tier 2B & 3 (Crowd model, Trip Report, Scenarios, Jobs/Economy) | PENDING | — | — | Blocked on P3.0 |
@@ -34,10 +35,5 @@
 | P6.0 | Phase 6 / Tier 5 & 6 (Missions, Minimap, Audio/Radio, Replays, Mods) | PENDING | — | — | Blocked on P5.0 |
 
 ## Resume Instructions (Next Atomic Step)
-1. **Start Phase 1 / Tier 1A (`P1.1`):** Implement core math & offline data foundations one system at a time:
-   - `src/core/GeoProjection.gd` (0.25° snapped Region Anchor, ENU conversion, 200m floating-origin math) + `gdUnit4` tests
-   - `src/data_clients/OpeningHoursParser.gd` + `gdUnit4` tests
-   - `src/data_clients/ChunkCache.gd` (`.gchk` v1 atomic read/write, CRC32, 512 MB LRU evictor) + `gdUnit4` tests
-   - `src/data_clients/OsmPbfStreamParser.gd` (time-sliced streaming parser + spatial bbox culling + `COMPRESSION_DEFLATE` zlib framing test on `tests/fixtures/sample_micro.osm.pbf`)
-   - `src/data_clients/TerrariumDemClient.gd`, `RateLimitedHttp.gd`, `OverpassClient.gd`, `NominatimClient.gd`, `OpenMeteoClient.gd`
-2. **Continue Phase 1 (`P1.2`):** Build `ChunkStreamer`, modular OSM building + terrain builder, `JoltPhysics3D` (`30 Hz`) ground/building box colliders, walkable/sprinting/jumping/vaulting player + 3rd-person camera, `AstroSolver`, Open-Meteo weather/wetness, "Go Outside" doorstep spawn, `AdaptiveQuality` + `F3` Copy-Report overlay, and 5-angle `xvfb` screenshot verification.
+1. Verify `CI` green for `P1.5` (`gdUnit4` `33/33` tests + 0 orphans, `phase1_telemetry.json`, `.tar.xz` + `.AppImage` smoke).
+2. Download `ci_artifacts/phase1/*.png`, inspect all 5 screenshots with `read_file`, and critique against `STYLE_GUIDE.md` before finishing Phase 1.

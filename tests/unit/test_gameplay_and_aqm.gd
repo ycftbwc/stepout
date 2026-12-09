@@ -68,7 +68,7 @@ func test_adaptive_quality_hysteresis_step_down_and_up() -> void:
 	assert_bool(reg.is_enabled(&"living_world_audio")).is_false()
 
 	# Feed sustained 16ms frame times with 700 MB UMA so EMA drops < 22ms and restores
-	for _i: int in range(60):
+	for _i: int in range(100):
 		aqm.evaluate_sample(0.5, 16.0, 700.0)
 	assert_int(aqm.shed_level).is_equal(0)
 	assert_bool(reg.is_enabled(&"living_world_audio")).is_true()

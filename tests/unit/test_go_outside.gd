@@ -1,0 +1,80 @@
+extends GdUnitTestSuite
+
+
+func test_configure_location_and_doorstep() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl.configure_location(
+		GoOutsideController.DEFAULT_LAT,
+		GoOutsideController.DEFAULT_LON,
+		GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
+		true,
+		true
+	)
+
+	assert_object(ctrl.geo_proj).is_not_null()
+	assert_object(ctrl.feature_registry).is_not_null()
+	assert_bool(ctrl.current_astro.has("sun_elevation_deg")).is_true()
+	assert_bool(ctrl.current_weather.has("temperature_c")).is_true()
+	assert_bool(is_finite(ctrl.doorstep_local_pos.x) and is_finite(ctrl.doorstep_local_pos.y) and is_finite(ctrl.doorstep_local_pos.z)).is_true()
+	assert_float(absf(ctrl.doorstep_local_pos.y)).is_less(5.0)
+
+	ctrl.free()
+
+
+func test_provide_chunk_data_origin() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl.configure_location(
+		GoOutsideController.DEFAULT_LAT,
+		GoOutsideController.DEFAULT_LON,
+		GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
+		true,
+		true
+	)
+
+	var data: Dictionary = ctrl.provide_chunk_data(Vector2i.ZERO)
+	var heights: PackedFloat32Array = data.get("heights", PackedFloat32Array()) as PackedFloat32Array
+	var buildings: Array = data.get("buildings", []) as Array
+	var roads: Array = data.get("roads", []) as Array
+
+	assert_int(heights.size()).is_equal(1089)
+	assert_int(buildings.size()).is_equal(6)
+	assert_int(roads.size()).is_equal(3)
+
+	for b_v: Variant in buildings:
+		var b: Dictionary = b_v as Dictionary
+		var fp: PackedVector2Array = b.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
+		for p: Vector2 in fp:
+			assert_float(p.x).is_between(0.0, 200.0)
+			assert_float(p.y).is_between(0.0, 200.0)
+
+	for r_v: Variant in roads:
+		var r: Dictionary = r_v as Dictionary
+		var pts: PackedVector2Array = r.get("points_enu", PackedVector2Array()) as PackedVector2Array
+		for p: Vector2 in pts:
+			assert_float(p.x).is_between(0.0, 200.0)
+			assert_float(p.y).is_between(0.0, 200.0)
+
+	# Verify adjacent chunk matches shared border height cleanly
+	var neighbor: Dictionary = ctrl.provide_chunk_data(Vector2i(1, 0))
+	var nh: PackedFloat32Array = neighbor.get("heights", PackedFloat32Array()) as PackedFloat32Array
+	assert_int(nh.size()).is_equal(1089)
+	assert_float(absf(heights[16 * 33 + 32] - nh[16 * 33 + 0])).is_less(0.25)
+
+	ctrl.free()
+
+
+func test_time_and_weather_override() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl.configure_location(
+		GoOutsideController.DEFAULT_LAT,
+		GoOutsideController.DEFAULT_LON,
+		GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
+		true,
+		true
+	)
+
+	ctrl.set_time_and_weather_override(1718492400, {"wetness": 0.85})
+	assert_float(float(ctrl.current_astro.get("night_factor", 0.0))).is_greater(0.5)
+	assert_float(float(ctrl.current_weather.get("wetness", 0.0))).is_equal_approx(0.85, 0.001)
+
+	ctrl.free()

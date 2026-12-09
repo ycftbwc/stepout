@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode unshaded, blend_mul, depth_draw_never, cull_disabled;
 
-uniform sampler2D tex_blob : source_color, filter_linear_mipmap, repeat_clamp;
+uniform sampler2D tex_blob : source_color, filter_linear_mipmap, repeat_disable;
 
 varying float v_fade;
 

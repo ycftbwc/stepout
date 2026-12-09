@@ -134,7 +134,7 @@ func _step_up() -> void:
 		changed = true
 	elif feature_registry != null:
 		var crime_on: bool = feature_registry.is_crime_sandbox_enabled()
-		var restored_id: StringName = feature_registry.restore_lowest_shed(2, crime_on)
+		var restored_id: StringName = feature_registry.restore_lowest_shed(99, crime_on)
 		if restored_id != &"":
 			changed = true
 	if shed_level > 0:

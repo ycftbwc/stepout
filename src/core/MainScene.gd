@@ -1,0 +1,346 @@
+class_name MainScene
+extends Node3D
+
+var world_env: WorldEnvironment
+var sun_light: DirectionalLight3D
+var render_env_ctrl: RenderEnvironmentController
+var chunk_streamer: ChunkStreamer
+var player: PlayerController
+var third_person_cam: ThirdPersonCamera
+var adaptive_quality: AdaptiveQuality
+var perf_overlay: PerfOverlay
+var go_outside: GoOutsideController
+var hud_node: GoOutsideHud
+
+var _ci_phase1: bool = false
+var _ci_smoke: bool = false
+var _ci_out_dir: String = ""
+
+
+func _ready() -> void:
+	_setup_input_map()
+	_parse_cmdline_args()
+	_build_scene_tree()
+
+	go_outside.configure_location(
+		GoOutsideController.DEFAULT_LAT,
+		GoOutsideController.DEFAULT_LON,
+		GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
+		true,
+		true
+	)
+
+	chunk_streamer.chunk_data_provider = Callable(go_outside, &"provide_chunk_data")
+	if _ci_phase1 or _ci_smoke:
+		chunk_streamer.use_threads = false
+		chunk_streamer.commit_budget_usec = 1000000
+
+	player.position = go_outside.doorstep_local_pos
+	chunk_streamer.update_player_position(player.position)
+	_sync_environment()
+	_sync_hud_status()
+
+	if _ci_phase1 or _ci_smoke:
+		_run_ci_capture.call_deferred()
+
+
+func _process(_delta: float) -> void:
+	if _ci_phase1 or _ci_smoke:
+		return
+	if player != null and chunk_streamer != null:
+		chunk_streamer.update_player_position(player.position)
+	_sync_environment()
+	if perf_overlay != null and chunk_streamer != null:
+		perf_overlay.set_active_chunks(chunk_streamer.get_active_chunk_count())
+
+
+func _sync_environment() -> void:
+	if render_env_ctrl == null or go_outside == null or chunk_streamer == null:
+		return
+	var offset_m: Vector2 = Vector2(
+		float(chunk_streamer.origin_chunk_offset.x) * GeoProjection.CHUNK_SIZE_M,
+		float(chunk_streamer.origin_chunk_offset.y) * GeoProjection.CHUNK_SIZE_M
+	)
+	render_env_ctrl.update_from_sim(
+		go_outside.current_astro,
+		go_outside.current_weather,
+		offset_m,
+		0.0
+	)
+
+
+func _sync_hud_status() -> void:
+	if hud_node == null or go_outside == null:
+		return
+	var w_label: String = str(go_outside.current_weather.get("weather_label", "Clear"))
+	var temp_c: float = float(go_outside.current_weather.get("temperature_c", 18.0))
+	hud_node.set_status(go_outside.target_unix_utc, w_label, temp_c, go_outside.offline_mode)
+
+
+func _on_step_out_requested(lat: float, lon: float, unix_utc: int, offline: bool, preset_idx: int) -> void:
+	go_outside.configure_location(lat, lon, unix_utc, offline, offline)
+	adaptive_quality.apply_preset(preset_idx)
+	player.position = go_outside.doorstep_local_pos
+	chunk_streamer.origin_chunk_offset = Vector2i.ZERO
+	chunk_streamer.update_player_position(player.position)
+	_sync_environment()
+	_sync_hud_status()
+
+
+func _build_scene_tree() -> void:
+	world_env = WorldEnvironment.new()
+	world_env.name = "WorldEnvironment"
+	add_child(world_env)
+
+	sun_light = DirectionalLight3D.new()
+	sun_light.name = "SunLight"
+	add_child(sun_light)
+
+	go_outside = GoOutsideController.new()
+	go_outside.name = "GoOutsideController"
+	add_child(go_outside)
+
+	render_env_ctrl = RenderEnvironmentController.new()
+	render_env_ctrl.name = "RenderEnvironmentController"
+	render_env_ctrl.world_environment = world_env
+	render_env_ctrl.sun_light = sun_light
+	add_child(render_env_ctrl)
+
+	chunk_streamer = ChunkStreamer.new()
+	chunk_streamer.name = "ChunkStreamer"
+	chunk_streamer.material_library = render_env_ctrl.material_library
+	add_child(chunk_streamer)
+
+	player = PlayerController.new()
+	player.name = "PlayerController"
+	add_child(player)
+
+	third_person_cam = ThirdPersonCamera.new()
+	third_person_cam.name = "ThirdPersonCamera"
+	third_person_cam.target = player
+	add_child(third_person_cam)
+
+	adaptive_quality = AdaptiveQuality.new()
+	adaptive_quality.name = "AdaptiveQuality"
+	adaptive_quality.feature_registry = go_outside.feature_registry
+	adaptive_quality.preset = AdaptiveQuality.Preset.LOW
+	add_child(adaptive_quality)
+	adaptive_quality.preset_applied.connect(_on_preset_applied)
+	adaptive_quality.shed_changed.connect(_on_shed_changed)
+	adaptive_quality.apply_preset(adaptive_quality.preset)
+
+	perf_overlay = PerfOverlay.new()
+	perf_overlay.name = "PerfOverlay"
+	perf_overlay.adaptive_quality = adaptive_quality
+	add_child(perf_overlay)
+
+	hud_node = GoOutsideHud.new()
+	hud_node.name = "GoOutsideHud"
+	add_child(hud_node)
+	hud_node.step_out_requested.connect(_on_step_out_requested)
+
+
+func _on_preset_applied(effective_preset: int, _render_scale: float) -> void:
+	if render_env_ctrl != null:
+		render_env_ctrl.apply_preset(effective_preset)
+
+
+func _on_shed_changed(_shed_level: int) -> void:
+	if chunk_streamer != null and adaptive_quality != null:
+		chunk_streamer.set_ring1_enabled(adaptive_quality.ring1_enabled)
+
+
+func _parse_cmdline_args() -> void:
+	for arg: String in OS.get_cmdline_user_args():
+		if arg == "--ci-phase1":
+			_ci_phase1 = true
+		elif arg == "--ci-smoke":
+			_ci_smoke = true
+		elif arg.begins_with("--out-dir="):
+			_ci_out_dir = arg.substr(10).strip_edges()
+	if not _ci_out_dir.is_empty() and not _ci_out_dir.is_absolute_path():
+		var pwd: String = OS.get_environment("PWD").strip_edges()
+		if not pwd.is_empty():
+			_ci_out_dir = pwd.path_join(_ci_out_dir)
+	if (_ci_phase1 or _ci_smoke) and _ci_out_dir.is_empty():
+		_ci_out_dir = OS.get_user_data_dir().path_join("ci_phase1")
+
+
+func _setup_input_map() -> void:
+	_ensure_key_action(&"move_forward", KEY_W)
+	_ensure_key_action(&"move_back", KEY_S)
+	_ensure_key_action(&"move_left", KEY_A)
+	_ensure_key_action(&"move_right", KEY_D)
+	_ensure_key_action(&"sprint", KEY_SHIFT)
+	_ensure_key_action(&"jump", KEY_SPACE)
+	_ensure_key_action(&"crouch", KEY_C)
+	_ensure_key_action(&"crouch", KEY_CTRL)
+	_ensure_key_action(&"toggle_hud", KEY_TAB)
+
+
+static func _ensure_key_action(action_name: StringName, keycode: Key) -> void:
+	if not InputMap.has_action(action_name):
+		InputMap.add_action(action_name)
+	for ev: InputEvent in InputMap.action_get_events(action_name):
+		if ev is InputEventKey and (ev as InputEventKey).keycode == keycode:
+			return
+	var key_ev: InputEventKey = InputEventKey.new()
+	key_ev.keycode = keycode
+	InputMap.action_add_event(action_name, key_ev)
+
+
+func _run_ci_capture() -> void:
+	DirAccess.make_dir_recursive_absolute(_ci_out_dir)
+
+	# Shot 1 / Smoke uses Noon Clear baseline
+	go_outside.set_time_and_weather_override(
+		GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
+		{"wetness": 0.0, "rain_intensity": 0.0, "cloud_cover": 0.15, "visibility_m": 24000.0, "weather_label": "Clear"}
+	)
+	_sync_environment()
+	_sync_hud_status()
+
+	var start_pos: Vector3 = player.position
+	var draw_calls_max: int = 0
+	var triangles_max: int = 0
+	var rss_mb_peak: float = 0.0
+
+	player.set_scripted_input(Vector2(0.0, -1.0), false, false, false)
+	for _i: int in range(25):
+		await get_tree().process_frame
+		chunk_streamer.update_player_position(player.position)
+		_sync_environment()
+		var dc: int = int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		var tris: int = int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
+		var rss: float = AdaptiveQuality.read_process_rss_mb()
+		draw_calls_max = maxi(draw_calls_max, dc)
+		triangles_max = maxi(triangles_max, tris)
+		rss_mb_peak = maxf(rss_mb_peak, rss)
+
+	player.clear_scripted_input()
+	var player_moved_m: float = player.position.distance_to(start_pos)
+
+	var ci_cam: Camera3D = Camera3D.new()
+	ci_cam.name = "CiPhase1Camera"
+	ci_cam.fov = 65.0
+	ci_cam.far = 600.0
+	add_child(ci_cam)
+	ci_cam.current = true
+
+	var screenshots: Array[String] = []
+	var base_p: Vector3 = player.position
+
+	if _ci_smoke and not _ci_phase1:
+		await _capture_angle(
+			ci_cam,
+			base_p + Vector3(8.0, 1.7, 18.0),
+			base_p + Vector3(-4.0, 4.5, -35.0),
+			"cam_01.png",
+			screenshots
+		)
+	else:
+		# 1. Street eye-level day (Noon clear)
+		await _capture_angle(
+			ci_cam,
+			base_p + Vector3(8.0, 1.7, 18.0),
+			base_p + Vector3(-4.0, 4.5, -35.0),
+			"01_street_eye_day.png",
+			screenshots
+		)
+
+		# 2. Street eye-level rain dusk (~20:05 UTC sunset + wet puddles + lit open shops)
+		var dusk_unix: int = GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC + 29100
+		go_outside.set_time_and_weather_override(
+			dusk_unix,
+			{"wetness": 0.85, "rain_intensity": 0.7, "cloud_cover": 0.65, "visibility_m": 4500.0, "weather_label": "Rain"}
+		)
+		_sync_environment()
+		_sync_hud_status()
+		await _capture_angle(
+			ci_cam,
+			base_p + Vector3(8.0, 1.7, 18.0),
+			base_p + Vector3(-4.0, 4.5, -35.0),
+			"02_street_eye_rain_dusk.png",
+			screenshots
+		)
+
+		# Restore day clear for angles 3-5
+		go_outside.set_time_and_weather_override(
+			GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
+			{"wetness": 0.0, "rain_intensity": 0.0, "cloud_cover": 0.15, "visibility_m": 24000.0, "weather_label": "Clear"}
+		)
+		render_env_ctrl.apply_preset(adaptive_quality.effective_preset)
+		_sync_environment()
+		_sync_hud_status()
+
+		# 3. Intersection elevated (12m height, ~35 deg downward pitch)
+		await _capture_angle(
+			ci_cam,
+			base_p + Vector3(-16.0, 12.0, 22.0),
+			base_p + Vector3(0.0, 0.0, -4.0),
+			"03_intersection_elevated.png",
+			screenshots
+		)
+
+		# 4. Horizon Ring 1 vista (25m height looking out over Ring 0 -> Ring 1 fog)
+		await _capture_angle(
+			ci_cam,
+			base_p + Vector3(0.0, 25.0, 32.0),
+			base_p + Vector3(0.0, 6.0, -210.0),
+			"04_horizon_ring1.png",
+			screenshots
+		)
+
+		# 5. Closeup hero (3.2m from player on street)
+		await _capture_angle(
+			ci_cam,
+			base_p + Vector3(1.8, 1.35, 2.65),
+			base_p + Vector3(0.0, 0.9, 0.0),
+			"05_closeup_hero.png",
+			screenshots
+		)
+
+	ci_cam.queue_free()
+
+	var render_method: String = RenderingServer.get_current_rendering_method()
+	var renderer_tag: String = "opengl3" if render_method == "gl_compatibility" else render_method
+	var vram_est_mb: float = float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / (1024.0 * 1024.0)
+
+	var telemetry: Dictionary = {
+		"renderer": renderer_tag,
+		"adapter_name": RenderingServer.get_video_adapter_name(),
+		"draw_calls_max": draw_calls_max,
+		"triangles_max": triangles_max,
+		"rss_mb_peak": rss_mb_peak,
+		"vram_est_mb": vram_est_mb,
+		"active_chunks": chunk_streamer.get_active_chunk_count(),
+		"impostor_chunks": chunk_streamer.get_impostor_chunk_count(),
+		"player_moved_m": player_moved_m,
+		"screenshots": screenshots,
+	}
+
+	var tel_name: String = "telemetry.json" if (_ci_smoke and not _ci_phase1) else "phase1_telemetry.json"
+	var tel_path: String = _ci_out_dir.path_join(tel_name)
+	var f: FileAccess = FileAccess.open(tel_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(telemetry, "\t"))
+		f.close()
+
+	get_tree().quit(0)
+
+
+func _capture_angle(
+	cam: Camera3D,
+	cam_pos: Vector3,
+	look_target: Vector3,
+	filename: String,
+	out_list: Array[String]
+) -> void:
+	cam.look_at_from_position(cam_pos, look_target, Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var img: Image = get_viewport().get_texture().get_image()
+	if img != null:
+		var full_path: String = _ci_out_dir.path_join(filename)
+		img.save_png(full_path)
+		out_list.append(filename)

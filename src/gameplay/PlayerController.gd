@@ -360,7 +360,11 @@ func _ensure_children() -> void:
 		_blob_shadow.rotation_degrees.x = -90.0
 		_blob_shadow.position = Vector3(0.0, 0.04, 0.0)
 		var shadow_mat: StandardMaterial3D = StandardMaterial3D.new()
-		shadow_mat.albedo_color = Color(0.08, 0.09, 0.11, 0.45)
+		if ResourceLoader.exists("res://assets/atlases/fx_blob_shadow.png"):
+			shadow_mat.albedo_texture = ResourceLoader.load("res://assets/atlases/fx_blob_shadow.png") as Texture2D
+			shadow_mat.albedo_color = Color.WHITE
+		else:
+			shadow_mat.albedo_color = Color(0.08, 0.09, 0.11, 0.45)
 		shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_blob_shadow.material_override = shadow_mat

@@ -170,6 +170,47 @@ jobs:
           assert rss <= 1300.0, f"Expected rss_mb_peak <= 1300, got {rss}"
           PY
 
+      - name: Run Phase 1 5-angle scene capture under xvfb + llvmpipe
+        run: |
+          mkdir -p ci_artifacts/phase1
+          LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            xvfb-run -a -s "-screen 0 1280x720x24" \
+            godot --path . --rendering-driver opengl3 --audio-driver Dummy --resolution 1280x720 \
+            res://scenes/main.tscn -- --ci-phase1 --out-dir="${PWD}/ci_artifacts/phase1"
+
+      - name: Verify Phase 1 screenshots and budget telemetry
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          out = pathlib.Path("ci_artifacts/phase1")
+          required = [
+              "01_street_eye_day.png",
+              "02_street_eye_rain_dusk.png",
+              "03_intersection_elevated.png",
+              "04_horizon_ring1.png",
+              "05_closeup_hero.png",
+          ]
+          for name in required:
+              p = out / name
+              if not p.is_file() or p.stat().st_size <= 2048:
+                  sz = p.stat().st_size if p.is_file() else 0
+                  print(f"ERROR: {p} missing or too small ({sz} bytes)", file=sys.stderr)
+                  sys.exit(1)
+
+          tel_p = out / "phase1_telemetry.json"
+          assert tel_p.is_file(), f"Missing {tel_p}"
+          tel = json.loads(tel_p.read_text(encoding="utf-8"))
+          print("Phase 1 Telemetry:", json.dumps(tel, indent=2))
+          assert tel.get("renderer") == "opengl3", f"Expected opengl3, got {tel.get('renderer')}"
+          assert float(tel.get("player_moved_m", 0.0)) > 0.5, f"Player did not move: {tel.get('player_moved_m')}"
+          assert int(tel.get("draw_calls_max", 99999)) <= 90, f"Draw calls > 90: {tel.get('draw_calls_max')}"
+          assert int(tel.get("triangles_max", 9999999)) <= 85000, f"Triangles > 85000: {tel.get('triangles_max')}"
+          assert float(tel.get("rss_mb_peak", 999999.0)) <= 1300.0, f"RSS > 1300 MB: {tel.get('rss_mb_peak')}"
+          PY
+
       - name: Export Linux release binary
         run: |
           mkdir -p build/tarball/stepout
