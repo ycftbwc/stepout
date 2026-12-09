@@ -10,18 +10,19 @@ float hash21(vec2 p) {
 }
 
 void fragment() {
-	vec2 uv = vec2(UV.x * 28.0, UV.y * 4.5 + TIME * 3.8);
+	vec2 uv = vec2(UV.x * 165.0 + UV.y * 2.5, UV.y * 11.0 + TIME * 5.2);
 	vec2 cell = floor(uv);
 	vec2 f = fract(uv);
 
-	float rnd = hash21(vec2(cell.x, floor(cell.y * 0.25)));
-	float streak_x = smoothstep(0.18, 0.0, abs(f.x - 0.5));
-	float streak_y = smoothstep(0.0, 0.25, f.y) * smoothstep(1.0, 0.35, f.y);
-	float streak = streak_x * streak_y * step(0.55, rnd);
+	float rnd = hash21(vec2(cell.x, floor(cell.y * 0.35)));
+	float rnd_off = (hash21(cell.xx) - 0.5) * 0.35;
+	float streak_x = smoothstep(0.085, 0.0, abs(f.x - (0.5 + rnd_off)));
+	float streak_y = smoothstep(0.0, 0.25, f.y) * smoothstep(1.0, 0.30, f.y);
+	float streak = streak_x * streak_y * step(0.62, rnd);
 
 	float rim_fade = sin(clamp(UV.y, 0.0, 1.0) * PI);
-	float alpha = streak * rim_fade * u_rain_intensity * 0.38;
+	float alpha = streak * rim_fade * u_rain_intensity * 0.34;
 
-	ALBEDO = vec3(0.75, 0.84, 0.95);
+	ALBEDO = vec3(0.78, 0.86, 0.96);
 	ALPHA = alpha;
 }

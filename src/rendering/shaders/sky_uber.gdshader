@@ -51,11 +51,11 @@ void sky() {
 	if (y > 0.01 && u_cloud_cover > 0.01) {
 		vec2 cloud_uv = dir.xz / (y + 0.18) * 1.15 + vec2(TIME * 0.015, TIME * 0.006);
 		float n = fbm2(cloud_uv);
-		float thresh = mix(0.76, 0.30, u_cloud_cover);
+		float thresh = mix(0.64, 0.28, u_cloud_cover);
 		float cloud_mask = smoothstep(thresh, thresh + 0.22, n);
 		cloud_mask *= smoothstep(0.01, 0.18, y);
 
-		vec3 cloud_lit = mix(u_horizon_col.rgb * 1.08, u_sun_col.rgb * 1.12, pow(sun_dot, 4.0) * 0.65);
+		vec3 cloud_lit = mix(vec3(0.95, 0.96, 0.98), u_sun_col.rgb * 1.10, pow(sun_dot, 3.0) * 0.55);
 		cloud_lit = mix(cloud_lit, u_sky_top_col.rgb * 0.65, u_night_factor * 0.78);
 		base_col = mix(base_col, cloud_lit, cloud_mask * 0.76);
 	}

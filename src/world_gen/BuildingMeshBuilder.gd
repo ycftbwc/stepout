@@ -186,12 +186,12 @@ static func build_chunk_buildings_buffers(
 
 		_append_building_walls(fp, base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices)
 
-		# Footprint-conforming Base Stone Plinth (1.15m height on buildings >= 5.0m)
-		if height_m >= 5.0:
+		# Footprint-conforming Low Stone Foundation Plinth (0.38m sill height so storefront doors stay clear)
+		if height_m >= 4.0:
 			var plinth_fp: PackedVector2Array = _offset_polygon_outward(fp, 0.10)
-			var plinth_col: Color = Color(base_rgb.r * 0.78, base_rgb.g * 0.78, base_rgb.b * 0.78, 0.65)
+			var plinth_col: Color = Color(base_rgb.r * 0.74, base_rgb.g * 0.74, base_rgb.b * 0.74, 0.72)
 			_append_extruded_band(
-				plinth_fp, base_y - 1.2, 2.35, plinth_col, roof_uv2,
+				plinth_fp, base_y - 1.2, 1.58, plinth_col, roof_uv2,
 				verts, normals, uvs, uv2s, colors, indices
 			)
 

@@ -543,7 +543,7 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 		var width_m: float = maxf(float(r.get("width_m", 6.4)), 2.0)
 		var half_w: float = width_m * 0.5
 		var rclass: String = String(r.get("road_class", r.get("highway", "residential"))).to_lower()
-		var can_park: bool = width_m >= 5.8 and rclass in ["residential", "tertiary", "secondary", "unclassified"]
+		var can_park: bool = width_m >= 5.6 and rclass in ["residential", "tertiary", "secondary", "primary", "unclassified", "service"]
 
 		for i: int in range(pts.size() - 1):
 			var p0: Vector2 = pts[i]
@@ -591,10 +591,11 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 						var b_yaw: float = yaw + (PI if side_sign > 0.0 else 0.0)
 						bench_xforms.append(Transform3D(Basis(Vector3.UP, b_yaw), Vector3(bp.x, by, bp.y)))
 
-				# Parked sedan along residential road shoulder away from intersections
-				if can_park and car_xforms.size() < 6 and seg_len >= 24.0 and d >= 14.0 and (d + 11.0) <= (seg_len - 12.0) and (toggle % 2 == 1):
-					var cp: Vector2 = (p0 + dir * (d + 11.0)) + perp * side_sign * (half_w - 1.15)
-					if cp.x > 6.0 and cp.x < 194.0 and cp.y > 6.0 and cp.y < 194.0 and not _near_building(cp, bldg_cols, 1.8) and not _near_other_road(cp, roads, r_idx, half_w + 3.0):
+				# Parked sedan along street curb shoulder clear of intersections
+				if can_park and car_xforms.size() < 6 and seg_len >= 18.0:
+					var car_d: float = clampf(d + 5.0, 9.0, seg_len - 9.0)
+					var cp: Vector2 = (p0 + dir * car_d) + perp * side_sign * (half_w - 1.15)
+					if cp.x > 6.0 and cp.x < 194.0 and cp.y > 6.0 and cp.y < 194.0 and not _near_building(cp, bldg_cols, 1.8) and not _near_other_road(cp, roads, r_idx, half_w + 2.8):
 						var cy: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, cp.x, cp.y, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M
 						var c_yaw: float = yaw + (0.0 if side_sign > 0.0 else PI)
 						car_xforms.append(Transform3D(Basis(Vector3.UP, c_yaw), Vector3(cp.x, cy, cp.y)))
@@ -1030,18 +1031,21 @@ static func _st_append_box(st: SurfaceTool, center: Vector3, sz: Vector3, col: C
 
 static func _st_append_octa(st: SurfaceTool, center: Vector3, rad: Vector3, col: Color) -> void:
 	var top: Vector3 = center + Vector3(0.0, rad.y, 0.0)
-	var bot: Vector3 = center + Vector3(0.0, -rad.y, 0.0)
-	var ring: Array[Vector3] = [
-		center + Vector3(rad.x, 0.0, 0.0),
-		center + Vector3(0.0, 0.0, rad.z),
-		center + Vector3(-rad.x, 0.0, 0.0),
-		center + Vector3(0.0, 0.0, -rad.z),
-	]
-	for i: int in range(4):
-		var a: Vector3 = ring[i]
-		var b: Vector3 = ring[(i + 1) % 4]
-		_st_tri(st, a, b, top, col)
-		_st_tri(st, b, a, bot, col)
+	var bot: Vector3 = center + Vector3(0.0, -rad.y * 0.78, 0.0)
+	var hi_ring: Array[Vector3] = []
+	var lo_ring: Array[Vector3] = []
+	var segs: int = 8
+	for i: int in range(segs):
+		var ang: float = (float(i) / float(segs)) * TAU
+		var ca: float = cos(ang)
+		var sa: float = sin(ang)
+		hi_ring.append(center + Vector3(ca * rad.x * 0.72, rad.y * 0.36, sa * rad.z * 0.72))
+		lo_ring.append(center + Vector3(ca * rad.x, -rad.y * 0.18, sa * rad.z))
+	for i: int in range(segs):
+		var j: int = (i + 1) % segs
+		_st_tri(st, hi_ring[i], hi_ring[j], top, col)
+		_st_quad(st, lo_ring[i], lo_ring[j], hi_ring[j], hi_ring[i], Vector3(hi_ring[i].x - center.x, 0.0, hi_ring[i].z - center.z).normalized(), col)
+		_st_tri(st, lo_ring[j], lo_ring[i], bot, col)
 
 
 static func _st_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color) -> void:

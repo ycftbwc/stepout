@@ -38,7 +38,8 @@ func _setup_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.05
+	env.tonemap_exposure = 0.94
+	env.tonemap_white = 2.4
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.80
 	env.ambient_light_energy = 0.42
@@ -160,12 +161,12 @@ func update_from_sim(
 		var up_vec: Vector3 = Vector3.FORWARD if absf(light_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		sun_light.transform = Transform3D(Basis.looking_at(-light_dir, up_vec), Vector3.ZERO)
 
-		var day_energy: float = 1.80 * lerpf(1.0, 0.54, cloud_cover)
+		var day_energy: float = 1.38 * lerpf(1.0, 0.52, cloud_cover)
 		var night_energy: float = 0.46
 		sun_light.light_energy = lerpf(day_energy, night_energy, night_factor)
 		sun_light.light_color = active_light_col
 
-	var horizon_col: Color = Color(0.72, 0.79, 0.86).lerp(Color(0.16, 0.21, 0.32), night_factor)
+	var horizon_col: Color = Color(0.62, 0.74, 0.86).lerp(Color(0.15, 0.20, 0.31), night_factor)
 	horizon_col = horizon_col.lerp(Color(0.55, 0.58, 0.62), cloud_cover * 0.45 * day_factor)
 	horizon_col = Color(
 		maxf(horizon_col.r, 0.16),
@@ -173,7 +174,7 @@ func update_from_sim(
 		maxf(horizon_col.b, 0.32)
 	)
 
-	var sky_top_col: Color = Color(0.32, 0.52, 0.78).lerp(Color(0.08, 0.12, 0.21), night_factor)
+	var sky_top_col: Color = Color(0.18, 0.42, 0.74).lerp(Color(0.07, 0.11, 0.20), night_factor)
 	sky_top_col = Color(
 		maxf(sky_top_col.r, 0.08),
 		maxf(sky_top_col.g, 0.12),
