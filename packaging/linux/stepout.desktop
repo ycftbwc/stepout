@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=StepOut
+GenericName=Open-World City Simulation
+Comment=Procedural real-world city exploration and simulation
+Exec=stepout.x86_64 --rendering-driver opengl3
+Icon=stepout
+Terminal=false
+Categories=Game;Simulation;
+StartupNotify=true

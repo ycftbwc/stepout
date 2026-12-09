@@ -1,0 +1,238 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.7.2-stable"
+  GODOT_TEMPLATES_DIR: "4.7.2.stable"
+  GDUNIT4_VERSION: "v6.2.3"
+  APPIMAGETOOL_VERSION: "1.9.1"
+  TOOLCHAIN_DIR: "${{ runner.temp }}/stepout-toolchain"
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install minimal Xvfb, Mesa, and desktop-file-utils dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb \
+            libgl1 \
+            libgl1-mesa-dri \
+            desktop-file-utils \
+            libxcursor1 \
+            libxinerama1 \
+            libxrandr2 \
+            libxi6 \
+            libxext6 \
+            libxkbcommon0 \
+            libfontconfig1
+
+      - name: Cache Godot 4.7.2-stable, export templates, gdUnit4 v6.2.3, and appimagetool 1.9.1
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.TOOLCHAIN_DIR }}
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}
+          key: stepout-toolchain-godot-${{ env.GODOT_VERSION }}-gdunit-${{ env.GDUNIT4_VERSION }}-ait-${{ env.APPIMAGETOOL_VERSION }}-v1
+
+      - name: Download and setup toolchain (on cache miss)
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ env.TOOLCHAIN_DIR }}"
+          mkdir -p "${HOME}/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}"
+
+          # Godot 4.7.2-stable Linux editor
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot_extract
+          mv /tmp/godot_extract/Godot_v4.7.2-stable_linux.x86_64 "${{ env.TOOLCHAIN_DIR }}/godot"
+          chmod +x "${{ env.TOOLCHAIN_DIR }}/godot"
+          rm -rf /tmp/godot.zip /tmp/godot_extract
+
+          # Godot 4.7.2-stable export templates
+          curl -fsSL -o /tmp/templates.tpz \
+            "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz"
+          unzip -q /tmp/templates.tpz -d /tmp/templates_extract
+          cp -r /tmp/templates_extract/templates/* \
+            "${HOME}/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}/"
+          rm -rf /tmp/templates.tpz /tmp/templates_extract
+
+          # gdUnit4 v6.2.3
+          curl -fsSL -o /tmp/gdunit4.tar.gz \
+            "https://github.com/godot-gdunit-labs/gdUnit4/archive/refs/tags/v6.2.3.tar.gz"
+          mkdir -p /tmp/gdunit4_extract
+          tar -xzf /tmp/gdunit4.tar.gz -C /tmp/gdunit4_extract --strip-components=1
+          rm -rf "${{ env.TOOLCHAIN_DIR }}/gdUnit4"
+          mv /tmp/gdunit4_extract/addons/gdUnit4 "${{ env.TOOLCHAIN_DIR }}/gdUnit4"
+          rm -rf /tmp/gdunit4.tar.gz /tmp/gdunit4_extract
+
+          # appimagetool 1.9.1 (extracted because runners lack /dev/fuse)
+          curl -fsSL -o /tmp/appimagetool-x86_64.AppImage \
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool-x86_64.AppImage
+          (cd /tmp && ./appimagetool-x86_64.AppImage --appimage-extract >/dev/null)
+          rm -rf "${{ env.TOOLCHAIN_DIR }}/appimagetool"
+          mv /tmp/squashfs-root "${{ env.TOOLCHAIN_DIR }}/appimagetool"
+          rm -f /tmp/appimagetool-x86_64.AppImage
+
+      - name: Install gdUnit4 into workspace and expose toolchain on PATH
+        run: |
+          mkdir -p addons
+          rm -rf addons/gdUnit4
+          cp -r "${{ env.TOOLCHAIN_DIR }}/gdUnit4" addons/gdUnit4
+          echo "${{ env.TOOLCHAIN_DIR }}" >> "$GITHUB_PATH"
+
+      - name: Import Godot project resources
+        run: godot --headless --path . --import --quit
+
+      - name: Run gdUnit4 unit tests and verify XML results
+        run: |
+          set -euo pipefail
+          set +e
+          rm -rf reports
+          godot --headless --path . -s -d --remote-debug tcp://127.0.0.1:0 \
+            res://addons/gdUnit4/bin/GdUnitCmdTool.gd \
+            -a res://tests/unit -c --ignoreHeadlessMode -rd res://reports
+          rc=$?
+          set -e
+          echo "gdUnit4 exited with code: ${rc}"
+          if [ "${rc}" -ne 0 ]; then
+            echo "ERROR: gdUnit4 failed with exit code ${rc}"
+            exit "${rc}"
+          fi
+          python3 - <<'PY'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+
+          xml_path = pathlib.Path("reports/report_1/results.xml")
+          if not xml_path.is_file():
+              print(f"ERROR: Missing gdUnit4 report at {xml_path}", file=sys.stderr)
+              sys.exit(1)
+
+          root = ET.parse(xml_path).getroot()
+          if root.tag == "testsuites":
+              suites = list(root.findall("testsuite"))
+              tests = int(root.attrib.get("tests", sum(int(s.attrib.get("tests", 0)) for s in suites)))
+              failures = int(root.attrib.get("failures", sum(int(s.attrib.get("failures", 0)) for s in suites)))
+              errors = int(root.attrib.get("errors", sum(int(s.attrib.get("errors", 0)) for s in suites)))
+          else:
+              tests = int(root.attrib.get("tests", 0))
+              failures = int(root.attrib.get("failures", 0))
+              errors = int(root.attrib.get("errors", 0))
+
+          print(f"gdUnit4 XML summary: tests={tests}, failures={failures}, errors={errors}")
+          assert tests >= 1, f"Expected tests >= 1, got {tests}"
+          assert failures == 0, f"Expected failures == 0, got {failures}"
+          assert errors == 0, f"Expected errors == 0, got {errors}"
+          PY
+
+      - name: Run CI smoke scene under xvfb + llvmpipe (OpenGL3)
+        run: |
+          mkdir -p ci_artifacts
+          LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            xvfb-run -a -s "-screen 0 1280x720x24" \
+            godot --path . --rendering-driver opengl3 --audio-driver Dummy --resolution 1280x720 \
+            res://scenes/ci_smoke.tscn -- --ci-smoke --out-dir="${PWD}/ci_artifacts"
+
+      - name: Verify smoke screenshot and telemetry budgets
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          cam = pathlib.Path("ci_artifacts/cam_01.png")
+          if not cam.is_file() or cam.stat().st_size <= 1024:
+              size = cam.stat().st_size if cam.is_file() else 0
+              print(f"ERROR: {cam} missing or <= 1024 bytes (size={size})", file=sys.stderr)
+              sys.exit(1)
+
+          tel_path = pathlib.Path("ci_artifacts/telemetry.json")
+          if not tel_path.is_file():
+              print(f"ERROR: Missing {tel_path}", file=sys.stderr)
+              sys.exit(1)
+
+          tel = json.loads(tel_path.read_text(encoding="utf-8"))
+          print("Telemetry:", json.dumps(tel, indent=2))
+          assert tel.get("renderer") == "opengl3", f"Expected renderer == 'opengl3', got {tel.get('renderer')}"
+          rss = float(tel.get("rss_mb_peak", 999999))
+          assert rss <= 1300.0, f"Expected rss_mb_peak <= 1300, got {rss}"
+          PY
+
+      - name: Export Linux release binary
+        run: |
+          mkdir -p build/tarball/stepout
+          godot --headless --path . --export-release "Linux" build/tarball/stepout/stepout.x86_64
+
+      - name: Assemble .tar.xz and StepOut-x86_64.AppImage
+        run: |
+          set -euo pipefail
+          # Tarball
+          cp packaging/linux/stepout.sh build/tarball/stepout/stepout.sh
+          cp packaging/linux/stepout.desktop build/tarball/stepout/stepout.desktop
+          cp assets/icons/stepout.png build/tarball/stepout/stepout.png
+          cp README.md ASSETS.md build/tarball/stepout/
+          chmod +x build/tarball/stepout/stepout.x86_64 build/tarball/stepout/stepout.sh
+          tar -C build/tarball -cJf build/StepOut-linux-x86_64.tar.xz stepout
+
+          # AppDir
+          mkdir -p build/AppDir/usr/bin build/AppDir/usr/share/icons/hicolor/256x256/apps
+          cp packaging/linux/AppRun build/AppDir/AppRun
+          chmod +x build/AppDir/AppRun
+          cp packaging/linux/stepout.desktop build/AppDir/stepout.desktop
+          cp assets/icons/stepout.png build/AppDir/stepout.png
+          ln -sf stepout.png build/AppDir/.DirIcon
+          mkdir -p build/AppDir/usr/share/doc/stepout
+          cp README.md ASSETS.md build/AppDir/usr/share/doc/stepout/
+          cp assets/icons/stepout.png build/AppDir/usr/share/icons/hicolor/256x256/apps/stepout.png
+          cp -r build/tarball/stepout/*.x86_64 build/AppDir/usr/bin/
+          if compgen -G "build/tarball/stepout/*.pck" > /dev/null; then
+            cp build/tarball/stepout/*.pck build/AppDir/usr/bin/
+          fi
+
+          desktop-file-validate build/AppDir/stepout.desktop
+          ARCH=x86_64 "${{ env.TOOLCHAIN_DIR }}/appimagetool/AppRun" --no-appstream \
+            build/AppDir build/StepOut-x86_64.AppImage
+          chmod +x build/StepOut-x86_64.AppImage
+
+      - name: Smoke test StepOut-x86_64.AppImage under xvfb + llvmpipe
+        run: |
+          mkdir -p ci_artifacts/appimage_check
+          LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            xvfb-run -a -s "-screen 0 1280x720x24" \
+            ./build/StepOut-x86_64.AppImage --appimage-extract-and-run \
+            --audio-driver Dummy -- --ci-smoke --out-dir="${PWD}/ci_artifacts/appimage_check"
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          cam = pathlib.Path("ci_artifacts/appimage_check/cam_01.png")
+          assert cam.is_file() and cam.stat().st_size > 1024, f"AppImage cam_01.png invalid: {cam}"
+          tel = json.loads(pathlib.Path("ci_artifacts/appimage_check/telemetry.json").read_text(encoding="utf-8"))
+          assert tel.get("renderer") == "opengl3", f"Unexpected AppImage renderer: {tel.get('renderer')}"
+          assert float(tel.get("rss_mb_peak", 999999)) <= 1300.0
+          PY
+
+      - name: Upload CI artifacts and Linux packages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stepout-ci-artifacts
+          path: |
+            ci_artifacts/
+            reports/
+            build/StepOut-linux-x86_64.tar.xz
+            build/StepOut-x86_64.AppImage

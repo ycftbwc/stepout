@@ -1,0 +1,65 @@
+name: Assets Verification
+
+on:
+  push:
+    paths:
+      - "tools/blender/**"
+      - "tools/assets/**"
+  pull_request:
+    paths:
+      - "tools/blender/**"
+      - "tools/assets/**"
+  workflow_dispatch:
+
+env:
+  BLENDER_VERSION: "5.2.4"
+  BLENDER_TARBALL: "blender-5.2.4-linux-x64.tar.xz"
+  BLENDER_CACHE_DIR: "${{ runner.temp }}/blender-5.2.4"
+
+jobs:
+  verify-assets:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install minimal runtime libs for headless Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxi6 \
+            libxrender1 \
+            libxfixes3 \
+            libgl1 \
+            libxxf86vm1 \
+            libsm6
+
+      - name: Cache Blender 5.2.4 LTS
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.BLENDER_CACHE_DIR }}
+          key: blender-${{ env.BLENDER_VERSION }}-linux-x64-v1
+
+      - name: Download, verify SHA-256, and extract Blender 5.2.4 LTS
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ env.BLENDER_CACHE_DIR }}"
+          curl -fsSL -o "/tmp/${{ env.BLENDER_TARBALL }}" \
+            "https://download.blender.org/release/Blender5.2/blender-5.2.4-linux-x64.tar.xz"
+          curl -fsSL -o "/tmp/${{ env.BLENDER_TARBALL }}.sha256" \
+            "https://download.blender.org/release/Blender5.2/blender-5.2.4-linux-x64.tar.xz.sha256"
+
+          expected_hash="$(awk '{print $1}' "/tmp/${{ env.BLENDER_TARBALL }}.sha256")"
+          echo "${expected_hash}  /tmp/${{ env.BLENDER_TARBALL }}" | sha256sum -c -
+
+          tar -xJf "/tmp/${{ env.BLENDER_TARBALL }}" -C "${{ env.BLENDER_CACHE_DIR }}" --strip-components=1
+          rm -f "/tmp/${{ env.BLENDER_TARBALL }}" "/tmp/${{ env.BLENDER_TARBALL }}.sha256"
+
+      - name: Verify Blender binary
+        run: |
+          "${{ env.BLENDER_CACHE_DIR }}/blender" --version
+
+      - name: Verify project assets and ASSETS.md provenance
+        run: python3 tools/assets/verify_assets.py

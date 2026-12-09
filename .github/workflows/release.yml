@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.7.2-stable"
+  GODOT_TEMPLATES_DIR: "4.7.2.stable"
+  APPIMAGETOOL_VERSION: "1.9.1"
+  TOOLCHAIN_DIR: "${{ runner.temp }}/stepout-release-toolchain"
+
+jobs:
+  release-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install desktop-file-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils
+
+      - name: Cache Godot 4.7.2-stable, export templates, and appimagetool 1.9.1
+        id: cache-release-tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.TOOLCHAIN_DIR }}
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}
+          key: stepout-release-godot-${{ env.GODOT_VERSION }}-ait-${{ env.APPIMAGETOOL_VERSION }}-v1
+
+      - name: Download and setup release toolchain (on cache miss)
+        if: steps.cache-release-tools.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ env.TOOLCHAIN_DIR }}"
+          mkdir -p "${HOME}/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}"
+
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot_extract
+          mv /tmp/godot_extract/Godot_v4.7.2-stable_linux.x86_64 "${{ env.TOOLCHAIN_DIR }}/godot"
+          chmod +x "${{ env.TOOLCHAIN_DIR }}/godot"
+          rm -rf /tmp/godot.zip /tmp/godot_extract
+
+          curl -fsSL -o /tmp/templates.tpz \
+            "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz"
+          unzip -q /tmp/templates.tpz -d /tmp/templates_extract
+          cp -r /tmp/templates_extract/templates/* \
+            "${HOME}/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}/"
+          rm -rf /tmp/templates.tpz /tmp/templates_extract
+
+          curl -fsSL -o /tmp/appimagetool-x86_64.AppImage \
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool-x86_64.AppImage
+          (cd /tmp && ./appimagetool-x86_64.AppImage --appimage-extract >/dev/null)
+          rm -rf "${{ env.TOOLCHAIN_DIR }}/appimagetool"
+          mv /tmp/squashfs-root "${{ env.TOOLCHAIN_DIR }}/appimagetool"
+          rm -f /tmp/appimagetool-x86_64.AppImage
+
+      - name: Import and export Linux release
+        run: |
+          "${{ env.TOOLCHAIN_DIR }}/godot" --headless --path . --import --quit
+          mkdir -p build/tarball/stepout
+          "${{ env.TOOLCHAIN_DIR }}/godot" --headless --path . --export-release "Linux" build/tarball/stepout/stepout.x86_64
+
+      - name: Build .tar.xz, .AppImage, and SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          cp packaging/linux/stepout.sh build/tarball/stepout/stepout.sh
+          cp packaging/linux/stepout.desktop build/tarball/stepout/stepout.desktop
+          cp assets/icons/stepout.png build/tarball/stepout/stepout.png
+          chmod +x build/tarball/stepout/stepout.x86_64 build/tarball/stepout/stepout.sh
+          tar -C build/tarball -cJf dist/StepOut-linux-x86_64.tar.xz stepout
+
+          mkdir -p build/AppDir/usr/bin build/AppDir/usr/share/icons/hicolor/256x256/apps
+          cp packaging/linux/AppRun build/AppDir/AppRun
+          chmod +x build/AppDir/AppRun
+          cp packaging/linux/stepout.desktop build/AppDir/stepout.desktop
+          cp assets/icons/stepout.png build/AppDir/stepout.png
+          cp assets/icons/stepout.png build/AppDir/usr/share/icons/hicolor/256x256/apps/stepout.png
+          cp -r build/tarball/stepout/*.x86_64 build/AppDir/usr/bin/
+          if compgen -G "build/tarball/stepout/*.pck" > /dev/null; then
+            cp build/tarball/stepout/*.pck build/AppDir/usr/bin/
+          fi
+
+          desktop-file-validate build/AppDir/stepout.desktop
+          ARCH=x86_64 "${{ env.TOOLCHAIN_DIR }}/appimagetool/AppRun" --no-appstream \
+            build/AppDir dist/StepOut-x86_64.AppImage
+          chmod +x dist/StepOut-x86_64.AppImage
+
+          cp ASSETS.md dist/ASSETS.md
+          (cd dist && sha256sum StepOut-x86_64.AppImage StepOut-linux-x86_64.tar.xz ASSETS.md > SHA256SUMS.txt)
+
+      - name: Upload release build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: stepout-release-linux
+          path: |
+            dist/StepOut-x86_64.AppImage
+            dist/StepOut-linux-x86_64.tar.xz
+            dist/SHA256SUMS.txt
+            dist/ASSETS.md
+
+      - name: Publish GitHub Release (on v*.*.* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/StepOut-x86_64.AppImage
+            dist/StepOut-linux-x86_64.tar.xz
+            dist/SHA256SUMS.txt
+            dist/ASSETS.md
