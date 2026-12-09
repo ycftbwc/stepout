@@ -223,8 +223,8 @@ Stored at `$XDG_CACHE_HOME/stepout/chunks/<region_id>/<cx>_<cz>.gchk`:
 
 | Feature ID | Tier | Shed Priority | Crime Only | Est. RSS (MB) | Est. VRAM (MB) | Est. CPU (ms) | Measured (CI / N5000) |
 |---|---:|---:|---|---:|---:|---:|---|
-| `core_movement` | 0 | 0 | No | 12.0 | 4.0 | 0.8 | *TBD Phase 1* |
-| `chunk_streaming` | 0 | 0 | No | 140.0 | 60.0 | 3.5 | *TBD Phase 1* |
+| `core_movement` | 0 | 0 | No | 12.0 | 4.0 | 0.8 | CI `359364f`: `4.84m`/25f walk, `0` orphans; N5000 TBD |
+| `chunk_streaming` | 0 | 0 | No | 140.0 | 60.0 | 3.5 | CI `359364f`: 9+16 chunks, `26` draws, `13,040` tris, `26.6 MB` VRAM, `298.1 MB` AppImage RSS; N5000 TBD |
 | `go_outside_sim` | 0 | 10 | No | 18.0 | 0.0 | 1.2 | *TBD Phase 1* |
 | `vehicle_driving` | 1 | 0 | No | 35.0 | 18.0 | 2.0 | *TBD Phase 2* |
 | `props_interaction` | 1 | 70 | No | 16.0 | 8.0 | 0.6 | *TBD Phase 2* |
