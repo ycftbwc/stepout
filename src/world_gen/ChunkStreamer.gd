@@ -1,0 +1,549 @@
+# src/world_gen/ChunkStreamer.gd
+class_name ChunkStreamer
+extends Node3D
+
+signal origin_rebased(new_offset: Vector2i)
+
+enum ChunkState {
+	UNLOADED,
+	QUEUED,
+	PARSING,
+	BUILDING,
+	COMMITTING,
+	ACTIVE,
+	IMPOSTOR,
+	UNLOADING,
+}
+
+@export var use_threads: bool = true
+@export var active_collider_radius_m: float = 80.0
+@export var commit_budget_usec: int = 4000
+@export var ring1_enabled: bool = true
+
+var material_library: MaterialLibrary
+var chunk_data_provider: Callable
+var origin_chunk_offset: Vector2i = Vector2i.ZERO
+
+# Main-thread-only chunk registry; worker threads never read or mutate _chunks.
+var _chunks: Dictionary = {}
+var _io_queue: Array[Vector2i] = []
+var _build_queue: Array[Dictionary] = []
+var _commit_queue: Array[Dictionary] = []
+
+var _io_thread: Thread
+var _build_thread: Thread
+var _mutex: Mutex
+var _io_sem: Semaphore
+var _build_sem: Semaphore
+var _shutting_down: bool = false
+var _worker_provider: Callable
+
+var _player_chunk: Vector2i = Vector2i(999999, 999999)
+var _last_player_local_pos: Vector3 = Vector3.ZERO
+
+
+func _ready() -> void:
+	if material_library == null:
+		material_library = MaterialLibrary.new()
+	_worker_provider = chunk_data_provider
+	if use_threads:
+		_start_workers()
+
+
+func _exit_tree() -> void:
+	shutdown()
+
+
+func _start_workers() -> void:
+	if _mutex != null:
+		return
+	_mutex = Mutex.new()
+	_io_sem = Semaphore.new()
+	_build_sem = Semaphore.new()
+	_shutting_down = false
+	_io_thread = Thread.new()
+	_build_thread = Thread.new()
+	_io_thread.start(_io_worker_loop)
+	_build_thread.start(_build_worker_loop)
+
+
+func shutdown() -> void:
+	_shutting_down = true
+	if _io_sem != null:
+		_io_sem.post()
+	if _build_sem != null:
+		_build_sem.post()
+	if _io_thread != null and _io_thread.is_started():
+		_io_thread.wait_to_finish()
+	if _build_thread != null and _build_thread.is_started():
+		_build_thread.wait_to_finish()
+	_io_thread = null
+	_build_thread = null
+
+	var keys: Array = _chunks.keys()
+	for k: Variant in keys:
+		_unload_chunk(k as Vector2i)
+	_chunks.clear()
+	if _mutex != null:
+		_mutex.lock()
+		_io_queue.clear()
+		_build_queue.clear()
+		_commit_queue.clear()
+		_mutex.unlock()
+	else:
+		_io_queue.clear()
+		_build_queue.clear()
+		_commit_queue.clear()
+
+
+func get_chunk_state(chunk: Vector2i) -> int:
+	if not _chunks.has(chunk):
+		return ChunkState.UNLOADED
+	return int(_chunks[chunk]["state"])
+
+
+func get_active_chunk_count() -> int:
+	var count: int = 0
+	for entry: Variant in _chunks.values():
+		var d: Dictionary = entry as Dictionary
+		if int(d["state"]) == ChunkState.ACTIVE:
+			count += 1
+	return count
+
+
+func get_impostor_chunk_count() -> int:
+	var count: int = 0
+	for entry: Variant in _chunks.values():
+		var d: Dictionary = entry as Dictionary
+		if int(d["state"]) == ChunkState.IMPOSTOR:
+			count += 1
+	return count
+
+
+func get_chunk_height_at(local_pos: Vector3) -> float:
+	var c: Vector2i = GeoProjection.enu_to_chunk(local_pos, origin_chunk_offset)
+	if not _chunks.has(c):
+		return 0.0
+	var d: Dictionary = _chunks[c] as Dictionary
+	var heights: PackedFloat32Array = d.get("heights", PackedFloat32Array()) as PackedFloat32Array
+	if heights.size() != 1089:
+		return 0.0
+	var origin_enu: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
+	return TerrainMeshBuilder.sample_heightgrid_bilinear(heights, local_pos.x, local_pos.z, origin_enu)
+
+
+func set_ring1_enabled(enabled: bool) -> void:
+	if ring1_enabled == enabled:
+		return
+	ring1_enabled = enabled
+	if not ring1_enabled:
+		var keys: Array = _chunks.keys()
+		for k: Variant in keys:
+			var c: Vector2i = k as Vector2i
+			var d: Dictionary = _chunks[c] as Dictionary
+			if int(d.get("ring", 0)) == 1:
+				_unload_chunk(c)
+
+
+func update_player_position(local_pos: Vector3) -> void:
+	if material_library == null:
+		material_library = MaterialLibrary.new()
+	_worker_provider = chunk_data_provider
+
+	var rebased_pos: Vector3 = local_pos
+	var delta: Vector2i = GeoProjection.compute_rebase_delta(local_pos)
+	if delta != Vector2i.ZERO:
+		origin_chunk_offset += delta
+		var shift: Vector3 = Vector3(
+			-float(delta.x) * GeoProjection.CHUNK_SIZE_M,
+			0.0,
+			-float(delta.y) * GeoProjection.CHUNK_SIZE_M
+		)
+		rebased_pos += shift
+		for entry: Variant in _chunks.values():
+			var d: Dictionary = entry as Dictionary
+			var root: Node3D = d.get("root_node", null) as Node3D
+			if root != null:
+				root.position += shift
+		origin_rebased.emit(origin_chunk_offset)
+
+	_last_player_local_pos = rebased_pos
+	var new_chunk: Vector2i = GeoProjection.enu_to_chunk(_last_player_local_pos, origin_chunk_offset)
+	_player_chunk = new_chunk
+
+	var desired_ring0: Dictionary = {}
+	var desired_ring1: Dictionary = {}
+	for dz: int in range(-1, 2):
+		for dx: int in range(-1, 2):
+			desired_ring0[Vector2i(new_chunk.x + dx, new_chunk.y + dz)] = true
+
+	if ring1_enabled:
+		for dz: int in range(-2, 3):
+			for dx: int in range(-2, 3):
+				var c: Vector2i = Vector2i(new_chunk.x + dx, new_chunk.y + dz)
+				if not desired_ring0.has(c):
+					desired_ring1[c] = true
+
+	var existing_keys: Array = _chunks.keys()
+	for k: Variant in existing_keys:
+		var c: Vector2i = k as Vector2i
+		if not desired_ring0.has(c) and not desired_ring1.has(c):
+			_unload_chunk(c)
+
+	for c_var: Variant in desired_ring0.keys():
+		var c: Vector2i = c_var as Vector2i
+		_ensure_chunk_ring(c, 0)
+
+	for c_var: Variant in desired_ring1.keys():
+		var c: Vector2i = c_var as Vector2i
+		_ensure_chunk_ring(c, 1)
+
+	if not use_threads:
+		_process_sync_queues()
+	else:
+		step_commit_queue()
+
+	_update_collider_bubble()
+
+
+func _ensure_chunk_ring(chunk: Vector2i, ring: int) -> void:
+	if not _chunks.has(chunk):
+		_chunks[chunk] = {
+			"state": ChunkState.QUEUED,
+			"ring": ring,
+			"terrain_arrays": [],
+			"building_arrays": [],
+			"impostor_arrays": [],
+			"building_colliders": [],
+			"road_slabs": [],
+			"heights": PackedFloat32Array(),
+			"root_node": null,
+			"collider_body": null,
+			"colliders_active": false,
+		}
+		if use_threads:
+			_mutex.lock()
+			_io_queue.append(chunk)
+			_mutex.unlock()
+			_io_sem.post()
+		else:
+			_io_queue.append(chunk)
+		return
+
+	var d: Dictionary = _chunks[chunk]
+	var prev_ring: int = int(d["ring"])
+	d["ring"] = ring
+	var st: int = int(d["state"])
+	if prev_ring != ring and (st == ChunkState.ACTIVE or st == ChunkState.IMPOSTOR):
+		_apply_ring_visibility(chunk, d)
+
+
+func _process_sync_queues() -> void:
+	while not _io_queue.is_empty():
+		var c: Vector2i = _io_queue.pop_front()
+		if _chunks.has(c):
+			_chunks[c]["state"] = ChunkState.PARSING
+			var data: Dictionary = _load_chunk_data(c)
+			_build_queue.append({"chunk": c, "data": data})
+
+	while not _build_queue.is_empty():
+		var item: Dictionary = _build_queue.pop_front()
+		var c: Vector2i = item["chunk"] as Vector2i
+		if _chunks.has(c):
+			_chunks[c]["state"] = ChunkState.BUILDING
+			var built: Dictionary = _build_chunk_geometry_payload(item["data"] as Dictionary)
+			_commit_queue.append({"chunk": c, "built": built})
+
+	step_commit_queue()
+
+
+func step_commit_queue() -> int:
+	var start_usec: int = Time.get_ticks_usec()
+	var committed: int = 0
+	while true:
+		var item: Dictionary = {}
+		if use_threads:
+			_mutex.lock()
+			if not _commit_queue.is_empty():
+				item = _commit_queue.pop_front()
+			_mutex.unlock()
+		else:
+			if not _commit_queue.is_empty():
+				item = _commit_queue.pop_front()
+
+		if item.is_empty():
+			break
+
+		var c: Vector2i = item["chunk"] as Vector2i
+		if _chunks.has(c):
+			var built: Dictionary = item["built"] as Dictionary
+			var d: Dictionary = _chunks[c] as Dictionary
+			d["heights"] = built["heights"]
+			d["terrain_arrays"] = built["terrain_arrays"]
+			d["road_slabs"] = built["road_slabs"]
+			d["building_arrays"] = built["building_arrays"]
+			d["impostor_arrays"] = built["impostor_arrays"]
+			d["building_colliders"] = built["building_colliders"]
+			_commit_chunk(c)
+			committed += 1
+
+		if (Time.get_ticks_usec() - start_usec) >= commit_budget_usec:
+			break
+	return committed
+
+
+func _io_worker_loop() -> void:
+	while not _shutting_down:
+		_io_sem.wait()
+		if _shutting_down:
+			break
+		while not _shutting_down:
+			var c: Vector2i = Vector2i.ZERO
+			var has_item: bool = false
+			_mutex.lock()
+			if not _io_queue.is_empty():
+				c = _io_queue.pop_front()
+				has_item = true
+			_mutex.unlock()
+			if not has_item:
+				break
+			var data: Dictionary = _load_chunk_data(c)
+			_mutex.lock()
+			_build_queue.append({"chunk": c, "data": data})
+			_mutex.unlock()
+			_build_sem.post()
+
+
+func _build_worker_loop() -> void:
+	while not _shutting_down:
+		_build_sem.wait()
+		if _shutting_down:
+			break
+		while not _shutting_down:
+			var item: Dictionary = {}
+			_mutex.lock()
+			if not _build_queue.is_empty():
+				item = _build_queue.pop_front()
+			_mutex.unlock()
+			if item.is_empty():
+				break
+			var c: Vector2i = item["chunk"] as Vector2i
+			var built: Dictionary = _build_chunk_geometry_payload(item["data"] as Dictionary)
+			_mutex.lock()
+			_commit_queue.append({"chunk": c, "built": built})
+			_mutex.unlock()
+
+
+func _load_chunk_data(chunk: Vector2i) -> Dictionary:
+	var data: Dictionary = {}
+	if _worker_provider.is_valid():
+		data = _worker_provider.call(chunk) as Dictionary
+	if data.is_empty():
+		var flat: PackedFloat32Array = PackedFloat32Array()
+		flat.resize(1089)
+		flat.fill(0.0)
+		data = {
+			"heights": flat,
+			"buildings": [],
+			"roads": [],
+		}
+	return data
+
+
+func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
+	var heights: PackedFloat32Array = data.get("heights", PackedFloat32Array()) as PackedFloat32Array
+	if heights.size() != 1089:
+		heights = PackedFloat32Array()
+		heights.resize(1089)
+		heights.fill(0.0)
+
+	var roads: Array[Dictionary] = []
+	for r_v: Variant in (data.get("roads", []) as Array):
+		if r_v is Dictionary:
+			roads.append(r_v as Dictionary)
+	var buildings: Array[Dictionary] = []
+	for b_v: Variant in (data.get("buildings", []) as Array):
+		if b_v is Dictionary:
+			buildings.append(b_v as Dictionary)
+
+	var weekday: int = int(data.get("weekday", 0))
+	var minute_of_day: int = int(data.get("minute_of_day", 720))
+	var is_holiday: bool = bool(data.get("is_holiday", false))
+
+	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(heights, roads, Vector3.ZERO)
+	var terrain_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("mesh_buffers", {}), false)
+	var road_slabs: Array = terrain_res.get("road_slabs", [])
+
+	var bldg_res: Dictionary = BuildingMeshBuilder.build_chunk_buildings_buffers(
+		buildings, heights, Vector3.ZERO, GeoProjection.CHUNK_SIZE_M, weekday, minute_of_day, is_holiday
+	)
+	var building_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(bldg_res.get("mesh_buffers", {}), true)
+	var impostor_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(bldg_res.get("impostor_buffers", {}), false)
+	if impostor_arrays.is_empty():
+		impostor_arrays = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("impostor_buffers", {}), false)
+
+	return {
+		"heights": heights,
+		"terrain_arrays": terrain_arrays,
+		"road_slabs": road_slabs,
+		"building_arrays": building_arrays,
+		"impostor_arrays": impostor_arrays,
+		"building_colliders": bldg_res.get("colliders", []),
+	}
+
+
+func _commit_chunk(chunk: Vector2i) -> void:
+	if not _chunks.has(chunk):
+		return
+	var d: Dictionary = _chunks[chunk]
+	d["state"] = ChunkState.COMMITTING
+
+	var root: Node3D = Node3D.new()
+	root.name = "Chunk_%d_%d" % [chunk.x, chunk.y]
+	root.position = GeoProjection.chunk_origin_enu(chunk, origin_chunk_offset)
+	add_child(root)
+	d["root_node"] = root
+
+	var terrain_arrays: Array = d["terrain_arrays"] as Array
+	if not terrain_arrays.is_empty():
+		var t_mesh: ArrayMesh = ArrayMesh.new()
+		t_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, terrain_arrays)
+		var t_inst: MeshInstance3D = MeshInstance3D.new()
+		t_inst.name = "Terrain"
+		t_inst.mesh = t_mesh
+		if material_library != null and material_library.road_terrain_mat != null:
+			t_inst.material_override = material_library.road_terrain_mat
+		root.add_child(t_inst)
+		d["terrain_mesh_inst"] = t_inst
+
+	var bldg_arrays: Array = d["building_arrays"] as Array
+	if not bldg_arrays.is_empty():
+		var b_mesh: ArrayMesh = ArrayMesh.new()
+		b_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, bldg_arrays)
+		var b_inst: MeshInstance3D = MeshInstance3D.new()
+		b_inst.name = "Buildings"
+		b_inst.mesh = b_mesh
+		if material_library != null and material_library.building_mat != null:
+			b_inst.material_override = material_library.building_mat
+		root.add_child(b_inst)
+		d["building_mesh_inst"] = b_inst
+
+	var imp_arrays: Array = d["impostor_arrays"] as Array
+	if not imp_arrays.is_empty():
+		var i_mesh: ArrayMesh = ArrayMesh.new()
+		i_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, imp_arrays)
+		var i_inst: MeshInstance3D = MeshInstance3D.new()
+		i_inst.name = "Impostor"
+		i_inst.mesh = i_mesh
+		if material_library != null and material_library.impostor_mat != null:
+			i_inst.material_override = material_library.impostor_mat
+		root.add_child(i_inst)
+		d["impostor_mesh_inst"] = i_inst
+
+	_apply_ring_visibility(chunk, d)
+
+
+func _apply_ring_visibility(_chunk: Vector2i, d: Dictionary) -> void:
+	var ring: int = int(d["ring"])
+	var t_inst: MeshInstance3D = d.get("terrain_mesh_inst", null) as MeshInstance3D
+	var b_inst: MeshInstance3D = d.get("building_mesh_inst", null) as MeshInstance3D
+	var i_inst: MeshInstance3D = d.get("impostor_mesh_inst", null) as MeshInstance3D
+
+	if ring == 0:
+		d["state"] = ChunkState.ACTIVE
+		if t_inst != null:
+			t_inst.visible = true
+		if b_inst != null:
+			b_inst.visible = true
+		if i_inst != null:
+			i_inst.visible = false
+	else:
+		d["state"] = ChunkState.IMPOSTOR
+		if t_inst != null:
+			t_inst.visible = false
+		if b_inst != null:
+			b_inst.visible = false
+		if i_inst != null:
+			i_inst.visible = true
+		_set_chunk_colliders_active(d, false)
+
+
+func _update_collider_bubble() -> void:
+	var max_dist: float = active_collider_radius_m + GeoProjection.CHUNK_SIZE_M * 0.5
+	var max_dist_sq: float = max_dist * max_dist
+	for entry: Variant in _chunks.values():
+		var d: Dictionary = entry as Dictionary
+		if int(d["state"]) != ChunkState.ACTIVE:
+			continue
+		var root: Node3D = d.get("root_node", null) as Node3D
+		if root == null:
+			continue
+		var center_xz: Vector2 = Vector2(
+			root.position.x + GeoProjection.CHUNK_SIZE_M * 0.5,
+			root.position.z + GeoProjection.CHUNK_SIZE_M * 0.5
+		)
+		var player_xz: Vector2 = Vector2(_last_player_local_pos.x, _last_player_local_pos.z)
+		var should_enable: bool = center_xz.distance_squared_to(player_xz) <= max_dist_sq
+		_set_chunk_colliders_active(d, should_enable)
+
+
+func _set_chunk_colliders_active(d: Dictionary, enable: bool) -> void:
+	var currently_active: bool = bool(d.get("colliders_active", false))
+	if currently_active == enable:
+		return
+	var root: Node3D = d.get("root_node", null) as Node3D
+	if root == null:
+		return
+
+	if not enable:
+		var body: StaticBody3D = d.get("collider_body", null) as StaticBody3D
+		if body != null:
+			root.remove_child(body)
+			body.free()
+		d["collider_body"] = null
+		d["colliders_active"] = false
+		return
+
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = "Colliders"
+	root.add_child(body)
+
+	var heights: PackedFloat32Array = d.get("heights", PackedFloat32Array()) as PackedFloat32Array
+	if heights.size() == 1089:
+		var hm_shape: HeightMapShape3D = HeightMapShape3D.new()
+		hm_shape.map_width = 33
+		hm_shape.map_depth = 33
+		hm_shape.map_data = heights
+		var hm_col: CollisionShape3D = CollisionShape3D.new()
+		hm_col.shape = hm_shape
+		hm_col.position = Vector3(GeoProjection.CHUNK_SIZE_M * 0.5, 0.0, GeoProjection.CHUNK_SIZE_M * 0.5)
+		hm_col.scale = Vector3(GeoProjection.CHUNK_SIZE_M / 32.0, 1.0, GeoProjection.CHUNK_SIZE_M / 32.0)
+		body.add_child(hm_col)
+
+	var bldg_cols: Array = d.get("building_colliders", []) as Array
+	for col_var: Variant in bldg_cols:
+		var col_dict: Dictionary = col_var as Dictionary
+		var box: BoxShape3D = BoxShape3D.new()
+		box.size = col_dict.get("size", Vector3(4.0, 4.0, 4.0)) as Vector3
+		var cs: CollisionShape3D = CollisionShape3D.new()
+		cs.shape = box
+		cs.position = col_dict.get("center", Vector3.ZERO) as Vector3
+		cs.rotation.y = -float(col_dict.get("yaw", 0.0))
+		body.add_child(cs)
+
+	d["collider_body"] = body
+	d["colliders_active"] = true
+
+
+func _unload_chunk(chunk: Vector2i) -> void:
+	if not _chunks.has(chunk):
+		return
+	var d: Dictionary = _chunks[chunk]
+	d["state"] = ChunkState.UNLOADING
+	_set_chunk_colliders_active(d, false)
+	var root: Node3D = d.get("root_node", null) as Node3D
+	if root != null:
+		if root.get_parent() == self:
+			remove_child(root)
+		root.free()
+	_chunks.erase(chunk)

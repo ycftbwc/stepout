@@ -1,0 +1,77 @@
+extends GdUnitTestSuite
+
+
+func test_douglas_peucker_and_obb_2d() -> void:
+	var circle: PackedVector2Array = PackedVector2Array()
+	for i: int in range(40):
+		var angle: float = (float(i) / 40.0) * TAU
+		circle.append(Vector2(cos(angle) * 20.0, sin(angle) * 20.0))
+
+	var simplified: PackedVector2Array = BuildingMeshBuilder.douglas_peucker(circle, 0.5)
+	assert_int(simplified.size()).is_less_equal(24)
+	assert_int(simplified.size()).is_greater_equal(4)
+
+	var obb: Dictionary = BuildingMeshBuilder.compute_obb_2d(simplified)
+	var half_ext: Vector2 = obb.get("half_extents", Vector2.ZERO) as Vector2
+	assert_float(half_ext.x).is_greater(5.0)
+	assert_float(half_ext.y).is_greater(5.0)
+
+
+func test_building_and_terrain_mesh_buffers_from_fixture() -> void:
+	var json_text: String = FileAccess.get_file_as_string("res://tests/fixtures/overpass_sample.json")
+	assert_bool(json_text.is_empty()).is_false()
+	var proj: GeoProjection = GeoProjection.new(48.8566, 2.3522, 0.0)
+	var fixture: Dictionary = OverpassClient.parse_overpass_json(json_text, proj)
+
+	var buildings: Array[Dictionary] = []
+	for b_v: Variant in (fixture.get("buildings", []) as Array):
+		buildings.append(b_v as Dictionary)
+	var roads: Array[Dictionary] = []
+	for r_v: Variant in (fixture.get("roads", []) as Array):
+		roads.append(r_v as Dictionary)
+
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	heights.resize(1089)
+	heights.fill(0.0)
+
+	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(heights, roads, Vector3.ZERO)
+	var terrain_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("mesh_buffers", {}), false)
+	assert_int(terrain_arrays.size()).is_equal(Mesh.ARRAY_MAX)
+	var t_verts: PackedVector3Array = terrain_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	assert_int(t_verts.size()).is_greater(1089)
+
+	var bldg_res: Dictionary = BuildingMeshBuilder.build_chunk_buildings_buffers(buildings, heights, Vector3.ZERO)
+	var bldg_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(bldg_res.get("mesh_buffers", {}), true)
+	assert_int(bldg_arrays.size()).is_equal(Mesh.ARRAY_MAX)
+	var b_verts: PackedVector3Array = bldg_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	assert_int(b_verts.size()).is_greater(0)
+
+	var colliders: Array = bldg_res.get("colliders", []) as Array
+	assert_int(colliders.size()).is_equal(6)
+
+
+func test_chunk_streamer_rings_rebase_and_zero_orphans() -> void:
+	var mat_lib: MaterialLibrary = MaterialLibrary.new()
+	var streamer: ChunkStreamer = ChunkStreamer.new()
+	streamer.use_threads = false
+	streamer.material_library = mat_lib
+	streamer.commit_budget_usec = 1000000
+
+	var rebased_offsets: Array[Vector2i] = []
+	streamer.origin_rebased.connect(func(new_off: Vector2i) -> void:
+		rebased_offsets.append(new_off)
+	)
+
+	streamer.update_player_position(Vector3(10.0, 0.0, 10.0))
+	assert_int(streamer.get_active_chunk_count()).is_equal(9)
+	assert_int(streamer.get_impostor_chunk_count()).is_equal(16)
+
+	streamer.update_player_position(Vector3(2150.0, 0.0, -2050.0))
+	assert_int(rebased_offsets.size()).is_equal(1)
+	assert_bool(streamer.origin_chunk_offset != Vector2i.ZERO).is_true()
+	assert_int(streamer.get_active_chunk_count()).is_equal(9)
+	assert_int(streamer.get_impostor_chunk_count()).is_equal(16)
+	assert_int(streamer.get_chunk_state(Vector2i(0, 0))).is_equal(ChunkStreamer.ChunkState.UNLOADED)
+
+	streamer.shutdown()
+	streamer.free()

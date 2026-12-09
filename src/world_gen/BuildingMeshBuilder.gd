@@ -1,0 +1,478 @@
+class_name BuildingMeshBuilder
+extends RefCounted
+
+const MAX_FOOTPRINT_VERTS: int = 24
+const FLOOR_HEIGHT_M: float = 3.0
+const GABLE_RIDGE_HEIGHT_M: float = 2.0
+
+const FACADE_SWATCHES: Array[Color] = [
+	Color(0.769, 0.725, 0.659, 1.0), # #C4B9A8 plaster
+	Color(0.780, 0.769, 0.737, 1.0), # #C7C4BC stucco
+	Color(0.702, 0.482, 0.404, 1.0), # #B37B67 brick
+	Color(0.620, 0.427, 0.357, 1.0), # #9E6D5B terracotta
+	Color(0.620, 0.651, 0.678, 1.0), # #9EA6AD concrete
+	Color(0.490, 0.518, 0.545, 1.0), # #7D848B slate
+	Color(0.549, 0.447, 0.345, 1.0), # #8C7258 timber
+]
+
+
+static func douglas_peucker(pts: PackedVector2Array, epsilon: float = 0.5) -> PackedVector2Array:
+	var work: PackedVector2Array = pts
+	if work.size() > 3 and work[0].distance_to(work[work.size() - 1]) < 0.01:
+		work = work.slice(0, work.size() - 1)
+	var res: PackedVector2Array = _dp_recursive(work, epsilon)
+	if res.size() < 3 and work.size() >= 3:
+		return PackedVector2Array([work[0], work[work.size() / 3], work[(2 * work.size()) / 3]])
+	return res
+
+
+static func _dp_recursive(pts: PackedVector2Array, epsilon: float) -> PackedVector2Array:
+	var n: int = pts.size()
+	if n <= 3:
+		return pts
+
+	var dmax: float = 0.0
+	var index: int = 0
+	var p_start: Vector2 = pts[0]
+	var p_end: Vector2 = pts[n - 1]
+
+	for i: int in range(1, n - 1):
+		var d: float = _point_segment_distance(pts[i], p_start, p_end)
+		if d > dmax:
+			index = i
+			dmax = d
+
+	if dmax > epsilon:
+		var left: PackedVector2Array = _dp_recursive(pts.slice(0, index + 1), epsilon)
+		var right: PackedVector2Array = _dp_recursive(pts.slice(index, n), epsilon)
+		var out: PackedVector2Array = PackedVector2Array()
+		for i: int in range(left.size() - 1):
+			out.append(left[i])
+		for i: int in range(right.size()):
+			out.append(right[i])
+		return out
+
+	return PackedVector2Array([p_start, p_end])
+
+
+static func compute_obb_2d(pts: PackedVector2Array) -> Dictionary:
+	if pts.is_empty():
+		return {
+			"center": Vector2.ZERO,
+			"half_extents": Vector2(1.0, 1.0),
+			"yaw": 0.0,
+		}
+
+	var best_area: float = INF
+	var best_center: Vector2 = pts[0]
+	var best_half: Vector2 = Vector2(1.0, 1.0)
+	var best_yaw: float = 0.0
+
+	var n: int = pts.size()
+	for i: int in range(n):
+		var p0: Vector2 = pts[i]
+		var p1: Vector2 = pts[(i + 1) % n]
+		var edge: Vector2 = p1 - p0
+		if edge.length_squared() < 1e-6:
+			continue
+
+		var ux: Vector2 = edge.normalized()
+		var uy: Vector2 = Vector2(-ux.y, ux.x)
+
+		var min_x: float = INF
+		var max_x: float = -INF
+		var min_y: float = INF
+		var max_y: float = -INF
+
+		for j: int in range(n):
+			var px: float = pts[j].dot(ux)
+			var py: float = pts[j].dot(uy)
+			min_x = minf(min_x, px)
+			max_x = maxf(max_x, px)
+			min_y = minf(min_y, py)
+			max_y = maxf(max_y, py)
+
+		var w: float = maxf(max_x - min_x, 0.5)
+		var h: float = maxf(max_y - min_y, 0.5)
+		var area: float = w * h
+		if area < best_area:
+			best_area = area
+			var cx_proj: float = (min_x + max_x) * 0.5
+			var cy_proj: float = (min_y + max_y) * 0.5
+			best_center = ux * cx_proj + uy * cy_proj
+			best_half = Vector2(w * 0.5, h * 0.5)
+			best_yaw = atan2(ux.y, ux.x)
+
+	return {
+		"center": best_center,
+		"half_extents": best_half,
+		"yaw": best_yaw,
+	}
+
+
+static func build_chunk_buildings_buffers(
+	buildings: Array[Dictionary],
+	heights: PackedFloat32Array,
+	chunk_origin_local: Vector3,
+	chunk_size_m: float = 200.0,
+	weekday: int = 0,
+	minute_of_day: int = 720,
+	is_holiday: bool = false
+) -> Dictionary:
+	var verts: PackedVector3Array = PackedVector3Array()
+	var normals: PackedVector3Array = PackedVector3Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	var uv2s: PackedVector2Array = PackedVector2Array()
+	var colors: PackedColorArray = PackedColorArray()
+	var indices: PackedInt32Array = PackedInt32Array()
+
+	var imp_verts: PackedVector3Array = PackedVector3Array()
+	var imp_normals: PackedVector3Array = PackedVector3Array()
+	var imp_uvs: PackedVector2Array = PackedVector2Array()
+	var imp_colors: PackedColorArray = PackedColorArray()
+	var imp_indices: PackedInt32Array = PackedInt32Array()
+
+	var colliders: Array[Dictionary] = []
+
+	for b: Dictionary in buildings:
+		var raw_fp: PackedVector2Array = b.get("footprint_enu", b.get("footprint", PackedVector2Array()))
+		if raw_fp.size() < 3:
+			continue
+
+		var fp: PackedVector2Array = raw_fp
+		if fp.size() > MAX_FOOTPRINT_VERTS:
+			fp = douglas_peucker(fp, 0.5)
+		if fp.size() < 3:
+			continue
+
+		fp = _ensure_ccw(fp)
+		var obb: Dictionary = compute_obb_2d(fp)
+		var center_xz: Vector2 = obb["center"]
+		var half_ext: Vector2 = obb["half_extents"]
+		var yaw: float = float(obb["yaw"])
+
+		var base_y: float = TerrainMeshBuilder.sample_heightgrid_bilinear(
+			heights, center_xz.x, center_xz.y, chunk_origin_local, chunk_size_m
+		)
+		var height_m: float = clampf(float(b.get("height_m", 6.2)), 2.5, 160.0)
+		var roof_shape: String = String(b.get("roof_shape", "flat")).to_lower()
+		var osm_id: int = int(b.get("id", b.get("osm_id", 0)))
+		var bldg_seed: float = float(abs(osm_id) % 1000) / 1000.0
+
+		var tags_dict: Dictionary = b.get("tags", {}) as Dictionary
+		var oh_expr: String = String(b.get("opening_hours", tags_dict.get("opening_hours", "")))
+		var open_state: int = OpeningHoursParser.evaluate(oh_expr, weekday, minute_of_day, is_holiday)
+		var open_ratio: float = 0.35
+		if open_state == OpeningHoursParser.OpenState.OPEN or open_state == OpeningHoursParser.OpenState.CLOSING_SOON:
+			open_ratio = 1.0
+		elif open_state == OpeningHoursParser.OpenState.CLOSED:
+			open_ratio = 0.0
+
+		var uv2_val: Vector2 = Vector2(bldg_seed, open_ratio)
+		var base_rgb: Color = _resolve_building_color(b, osm_id)
+
+		_append_building_walls(fp, base_y, height_m, base_rgb, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+		if roof_shape == "gabled" and fp.size() <= 8:
+			_append_gabled_roof(obb, base_y + height_m, base_rgb, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+		else:
+			_append_flat_roof(fp, base_y + height_m, base_rgb, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+
+		_append_impostor_prism(center_xz, half_ext, yaw, base_y, height_m, base_rgb, imp_verts, imp_normals, imp_uvs, imp_colors, imp_indices)
+
+		colliders.append({
+			"center": Vector3(center_xz.x, base_y + height_m * 0.5, center_xz.y),
+			"size": Vector3(half_ext.x * 2.0, height_m, half_ext.y * 2.0),
+			"yaw": yaw,
+		})
+
+	return {
+		"mesh_buffers": {
+			"verts": verts,
+			"normals": normals,
+			"uvs": uvs,
+			"uv2s": uv2s,
+			"colors": colors,
+			"indices": indices,
+		},
+		"impostor_buffers": {
+			"verts": imp_verts,
+			"normals": imp_normals,
+			"uvs": imp_uvs,
+			"colors": imp_colors,
+			"indices": imp_indices,
+		},
+		"colliders": colliders,
+	}
+
+
+static func _append_building_walls(
+	fp: PackedVector2Array,
+	base_y: float,
+	height_m: float,
+	rgb: Color,
+	uv2_val: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	uv2s: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var n: int = fp.size()
+	var floors_v: float = maxf(1.0, roundf(height_m / FLOOR_HEIGHT_M))
+	var col_bot: Color = Color(rgb.r, rgb.g, rgb.b, 0.42)
+	var col_top: Color = Color(rgb.r, rgb.g, rgb.b, 0.90)
+
+	for i: int in range(n):
+		var p0: Vector2 = fp[i]
+		var p1: Vector2 = fp[(i + 1) % n]
+		var edge: Vector2 = p1 - p0
+		var edge_len: float = edge.length()
+		if edge_len < 0.05:
+			continue
+
+		var out_n2: Vector2 = Vector2(edge.y, -edge.x).normalized()
+		var normal: Vector3 = Vector3(out_n2.x, 0.0, out_n2.y)
+		var u_tiles: float = maxf(1.0, roundf(edge_len / 3.0))
+
+		var b: int = verts.size()
+		verts.append(Vector3(p0.x, base_y, p0.y))
+		verts.append(Vector3(p1.x, base_y, p1.y))
+		verts.append(Vector3(p1.x, base_y + height_m, p1.y))
+		verts.append(Vector3(p0.x, base_y + height_m, p0.y))
+
+		for _k: int in range(4):
+			normals.append(normal)
+			uv2s.append(uv2_val)
+
+		uvs.append(Vector2(0.0, 0.0))
+		uvs.append(Vector2(u_tiles, 0.0))
+		uvs.append(Vector2(u_tiles, floors_v))
+		uvs.append(Vector2(0.0, floors_v))
+
+		colors.append(col_bot)
+		colors.append(col_bot)
+		colors.append(col_top)
+		colors.append(col_top)
+
+		indices.append(b)
+		indices.append(b + 1)
+		indices.append(b + 2)
+		indices.append(b)
+		indices.append(b + 2)
+		indices.append(b + 3)
+
+
+static func _append_flat_roof(
+	fp: PackedVector2Array,
+	roof_y: float,
+	rgb: Color,
+	uv2_val: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	uv2s: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var n: int = fp.size()
+	if n < 3:
+		return
+
+	var roof_col: Color = Color(rgb.r * 0.78, rgb.g * 0.78, rgb.b * 0.78, 0.85)
+	var b: int = verts.size()
+	for i: int in range(n):
+		verts.append(Vector3(fp[i].x, roof_y, fp[i].y))
+		normals.append(Vector3.UP)
+		uvs.append(Vector2(fp[i].x * 0.1, fp[i].y * 0.1))
+		uv2s.append(uv2_val)
+		colors.append(roof_col)
+
+	var tris: PackedInt32Array = Geometry2D.triangulate_polygon(fp)
+	if tris.size() >= 3:
+		var i: int = 0
+		while i + 2 < tris.size():
+			var i0: int = tris[i]
+			var i1: int = tris[i + 1]
+			var i2: int = tris[i + 2]
+			var v0: Vector3 = verts[b + i0]
+			var v1: Vector3 = verts[b + i1]
+			var v2: Vector3 = verts[b + i2]
+			if (v2 - v0).cross(v1 - v0).y >= 0.0:
+				indices.append(b + i0)
+				indices.append(b + i1)
+				indices.append(b + i2)
+			else:
+				indices.append(b + i0)
+				indices.append(b + i2)
+				indices.append(b + i1)
+			i += 3
+	else:
+		for i: int in range(1, n - 1):
+			indices.append(b)
+			indices.append(b + i)
+			indices.append(b + i + 1)
+
+
+static func _append_gabled_roof(
+	obb: Dictionary,
+	eave_y: float,
+	rgb: Color,
+	uv2_val: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	uv2s: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var c: Vector2 = obb["center"]
+	var he: Vector2 = obb["half_extents"]
+	var yaw: float = float(obb["yaw"])
+	var ux: Vector2 = Vector2(cos(yaw), sin(yaw))
+	var uy: Vector2 = Vector2(-ux.y, ux.x)
+
+	var p00: Vector2 = c - ux * he.x - uy * he.y
+	var p10: Vector2 = c + ux * he.x - uy * he.y
+	var p11: Vector2 = c + ux * he.x + uy * he.y
+	var p01: Vector2 = c - ux * he.x + uy * he.y
+	var r0: Vector2 = c - ux * he.x
+	var r1: Vector2 = c + ux * he.x
+
+	var roof_col: Color = Color(rgb.r * 0.72, rgb.g * 0.72, rgb.b * 0.72, 0.88)
+	var ridge_y: float = eave_y + GABLE_RIDGE_HEIGHT_M
+
+	var v00: Vector3 = Vector3(p00.x, eave_y, p00.y)
+	var v10: Vector3 = Vector3(p10.x, eave_y, p10.y)
+	var v11: Vector3 = Vector3(p11.x, eave_y, p11.y)
+	var v01: Vector3 = Vector3(p01.x, eave_y, p01.y)
+	var vr0: Vector3 = Vector3(r0.x, ridge_y, r0.y)
+	var vr1: Vector3 = Vector3(r1.x, ridge_y, r1.y)
+
+	_append_tri(v00, v10, vr1, roof_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_tri(v00, vr1, vr0, roof_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_tri(v11, v01, vr0, roof_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_tri(v11, vr0, vr1, roof_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_tri(v01, v00, vr0, roof_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+	_append_tri(v10, v11, vr1, roof_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+
+
+static func _append_tri(
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	col: Color,
+	uv2_val: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	uv2s: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var n: Vector3 = (c - a).cross(b - a).normalized()
+	if n.length_squared() < 0.5:
+		n = Vector3.UP
+	var idx: int = verts.size()
+	verts.append(a)
+	verts.append(b)
+	verts.append(c)
+	for _k: int in range(3):
+		normals.append(n)
+		uv2s.append(uv2_val)
+		colors.append(col)
+	uvs.append(Vector2(0.0, 0.0))
+	uvs.append(Vector2(1.0, 0.0))
+	uvs.append(Vector2(0.5, 1.0))
+	indices.append(idx)
+	indices.append(idx + 1)
+	indices.append(idx + 2)
+
+
+static func _append_impostor_prism(
+	c: Vector2,
+	he: Vector2,
+	yaw: float,
+	base_y: float,
+	height_m: float,
+	rgb: Color,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var ux: Vector2 = Vector2(cos(yaw), sin(yaw))
+	var uy: Vector2 = Vector2(-ux.y, ux.x)
+	var corners: Array[Vector2] = [
+		c - ux * he.x - uy * he.y,
+		c + ux * he.x - uy * he.y,
+		c + ux * he.x + uy * he.y,
+		c - ux * he.x + uy * he.y,
+	]
+	var col: Color = Color(rgb.r, rgb.g, rgb.b, 0.75)
+
+	for i: int in range(4):
+		var p0: Vector2 = corners[i]
+		var p1: Vector2 = corners[(i + 1) % 4]
+		var e: Vector2 = p1 - p0
+		var n2: Vector2 = Vector2(e.y, -e.x).normalized()
+		var n3: Vector3 = Vector3(n2.x, 0.0, n2.y)
+		var b: int = verts.size()
+		verts.append(Vector3(p0.x, base_y, p0.y))
+		verts.append(Vector3(p1.x, base_y, p1.y))
+		verts.append(Vector3(p1.x, base_y + height_m, p1.y))
+		verts.append(Vector3(p0.x, base_y + height_m, p0.y))
+		for _k: int in range(4):
+			normals.append(n3)
+			colors.append(col)
+		uvs.append(Vector2(0.0, 0.0))
+		uvs.append(Vector2(1.0, 0.0))
+		uvs.append(Vector2(1.0, 1.0))
+		uvs.append(Vector2(0.0, 1.0))
+		indices.append(b)
+		indices.append(b + 1)
+		indices.append(b + 2)
+		indices.append(b)
+		indices.append(b + 2)
+		indices.append(b + 3)
+
+
+static func _resolve_building_color(b: Dictionary, osm_id: int) -> Color:
+	var raw_col: Color = FACADE_SWATCHES[abs(osm_id) % FACADE_SWATCHES.size()]
+	if b.has("color") and b["color"] is Color:
+		raw_col = b["color"]
+	else:
+		var cstr: String = String(b.get("colour", "")).strip_edges()
+		if not cstr.is_empty() and Color.html_is_valid(cstr):
+			raw_col = Color.html(cstr)
+	var h: float = raw_col.h
+	var s: float = minf(raw_col.s, 0.38)
+	var v: float = clampf(raw_col.v, 0.22, 0.82)
+	return Color.from_hsv(h, s, v, 1.0)
+
+
+static func _ensure_ccw(pts: PackedVector2Array) -> PackedVector2Array:
+	var area2: float = 0.0
+	var n: int = pts.size()
+	for i: int in range(n):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[(i + 1) % n]
+		area2 += (a.x * b.y - b.x * a.y)
+	if area2 < 0.0:
+		var rev: PackedVector2Array = PackedVector2Array()
+		rev.resize(n)
+		for i: int in range(n):
+			rev[i] = pts[n - 1 - i]
+		return rev
+	return pts
+
+
+static func _point_segment_distance(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab: Vector2 = b - a
+	var len_sq: float = ab.length_squared()
+	if len_sq < 1e-8:
+		return p.distance_to(a)
+	var t: float = clampf((p - a).dot(ab) / len_sq, 0.0, 1.0)
+	var proj: Vector2 = a + ab * t
+	return p.distance_to(proj)

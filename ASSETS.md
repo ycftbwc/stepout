@@ -9,7 +9,12 @@
 | Asset Path | Purpose | Generator / Source | License | Date (UTC) |
 |---|---|---|---|---|
 | `assets/icons/stepout.png` | `256×256` application & `.desktop` icon | Deterministic Python script (`packaging/linux/generate_assets.py`) | **CC0 1.0** (Project original) | 2026-12-09 |
-| `assets/luts/stepout_neutral_v1.png` | `256×16` identity `16×16×16` 3D LUT strip | Deterministic Python script (`packaging/linux/generate_assets.py`) | **CC0 1.0** (Project original) | 2026-12-09 |
+| `assets/luts/stepout_neutral_v1.png` | `256×16` identity `16×16×16` 3D LUT strip | Deterministic Python script (`tools/assets/generate_smoke_assets.py`) | **CC0 1.0** (Project original) | 2026-12-09 |
+| `assets/atlases/building_albedo.png` | `512×512` modular OSM facade albedo atlas | Deterministic Python script (`tools/assets/generate_phase1_atlases.py`) | **CC0 1.0** (Project original) | 2026-12-09 |
+| `assets/atlases/building_orm.png` | `512×512` facade AO/roughness/window emissive mask | Deterministic Python script (`tools/assets/generate_phase1_atlases.py`) | **CC0 1.0** (Project original) | 2026-12-09 |
+| `assets/atlases/road_terrain_albedo.png` | `512×512` asphalt/sidewalk/grass/water albedo atlas | Deterministic Python script (`tools/assets/generate_phase1_atlases.py`) | **CC0 1.0** (Project original) | 2026-12-09 |
+| `assets/atlases/road_terrain_orm.png` | `512×512` terrain roughness & puddle mask | Deterministic Python script (`tools/assets/generate_phase1_atlases.py`) | **CC0 1.0** (Project original) | 2026-12-09 |
+| `assets/atlases/fx_blob_shadow.png` | `128×128` radial blob shadow alpha texture | Deterministic Python script (`tools/assets/generate_phase1_atlases.py`) | **CC0 1.0** (Project original) | 2026-12-09 |
 
 ---
 
