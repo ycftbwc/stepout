@@ -5,15 +5,18 @@ on:
     paths:
       - "tools/blender/**"
       - "tools/assets/**"
+      - ".github/workflows/assets.yml"
   pull_request:
     paths:
       - "tools/blender/**"
       - "tools/assets/**"
+      - ".github/workflows/assets.yml"
   workflow_dispatch:
 
 env:
   BLENDER_VERSION: "5.2.4"
   BLENDER_TARBALL: "blender-5.2.4-linux-x64.tar.xz"
+  BLENDER_SHA_FILE: "blender-5.2.4.sha256"
 
 jobs:
   verify-assets:
@@ -44,21 +47,30 @@ jobs:
         if: steps.cache-blender.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          mkdir -p "${{ runner.temp }}/blender-5.2.4"
-          curl -fsSL -o "/tmp/${{ env.BLENDER_TARBALL }}" \
-            "https://download.blender.org/release/Blender5.2/blender-5.2.4-linux-x64.tar.xz"
-          curl -fsSL -o "/tmp/${{ env.BLENDER_TARBALL }}.sha256" \
-            "https://download.blender.org/release/Blender5.2/blender-5.2.4-linux-x64.tar.xz.sha256"
+          BLENDER_CACHE_DIR="${RUNNER_TEMP}/blender-5.2.4"
+          mkdir -p "${BLENDER_CACHE_DIR}"
 
-          expected_hash="$(awk '{print $1}' "/tmp/${{ env.BLENDER_TARBALL }}.sha256")"
+          for base in \
+            "https://ftp.nluug.nl/pub/graphics/blender/release/Blender5.2" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender5.2" \
+            "https://download.blender.org/release/Blender5.2"; do
+            if curl -fsSL -A "StepOut-CI/0.1" -o "/tmp/${{ env.BLENDER_TARBALL }}" "${base}/${{ env.BLENDER_TARBALL }}" \
+              && curl -fsSL -A "StepOut-CI/0.1" -o "/tmp/${{ env.BLENDER_SHA_FILE }}" "${base}/${{ env.BLENDER_SHA_FILE }}"; then
+              echo "Downloaded Blender ${{ env.BLENDER_VERSION }} from ${base}"
+              break
+            fi
+          done
+
+          expected_hash="$(awk -v f="${{ env.BLENDER_TARBALL }}" '$2 == f {print $1}' "/tmp/${{ env.BLENDER_SHA_FILE }}")"
+          test -n "${expected_hash}"
           echo "${expected_hash}  /tmp/${{ env.BLENDER_TARBALL }}" | sha256sum -c -
 
-          tar -xJf "/tmp/${{ env.BLENDER_TARBALL }}" -C "${{ runner.temp }}/blender-5.2.4" --strip-components=1
-          rm -f "/tmp/${{ env.BLENDER_TARBALL }}" "/tmp/${{ env.BLENDER_TARBALL }}.sha256"
+          tar -xJf "/tmp/${{ env.BLENDER_TARBALL }}" -C "${BLENDER_CACHE_DIR}" --strip-components=1
+          rm -f "/tmp/${{ env.BLENDER_TARBALL }}" "/tmp/${{ env.BLENDER_SHA_FILE }}"
 
       - name: Verify Blender binary
         run: |
-          "${{ runner.temp }}/blender-5.2.4/blender" --version
+          "${RUNNER_TEMP}/blender-5.2.4/blender" --version
 
       - name: Verify project assets and ASSETS.md provenance
         run: python3 tools/assets/verify_assets.py
