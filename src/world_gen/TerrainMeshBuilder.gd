@@ -522,13 +522,20 @@ static func _append_road_ribbons(
 				var d1: Vector2 = seg_start + dir * (dist + LANE_DASH_LEN_M)
 				var dmid: Vector2 = (d0 + d1) * 0.5
 				if not _point_in_other_road(dmid, all_roads, road_aabbs, road_idx):
-					var dy0: float = sample_heightgrid_bilinear(heights, d0.x, d0.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
-					var dy1: float = sample_heightgrid_bilinear(heights, d1.x, d1.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
+					var d_y_off: float = road_y_off + MARKING_Y_OFFSET_M + 0.008
+					var dl0: Vector2 = d0 - perp * half_dash_w
+					var dr0: Vector2 = d0 + perp * half_dash_w
+					var dl1: Vector2 = d1 - perp * half_dash_w
+					var dr1: Vector2 = d1 + perp * half_dash_w
+					var dyl0: float = sample_heightgrid_bilinear(heights, dl0.x, dl0.y, chunk_origin_local, chunk_size_m) + d_y_off
+					var dyr0: float = sample_heightgrid_bilinear(heights, dr0.x, dr0.y, chunk_origin_local, chunk_size_m) + d_y_off
+					var dyl1: float = sample_heightgrid_bilinear(heights, dl1.x, dl1.y, chunk_origin_local, chunk_size_m) + d_y_off
+					var dyr1: float = sample_heightgrid_bilinear(heights, dr1.x, dr1.y, chunk_origin_local, chunk_size_m) + d_y_off
 					_append_ribbon_quad(
-						d0 - perp * half_dash_w, dy0,
-						d0 + perp * half_dash_w, dy0,
-						d1 - perp * half_dash_w, dy1,
-						d1 + perp * half_dash_w, dy1,
+						dl0, dyl0,
+						dr0, dyr0,
+						dl1, dyl1,
+						dr1, dyr1,
 						Vector2(0.52, 0.02), Vector2(0.98, 0.48),
 						paint_col,
 						verts, normals, uvs, colors, indices
@@ -537,23 +544,31 @@ static func _append_road_ribbons(
 
 			if total_len >= 16.0:
 				var zebra_col: Color = Color(0.96, 0.95, 0.91, 1.0)
+				var z_y_off: float = road_y_off + MARKING_Y_OFFSET_M + 0.008
 				for end_dist: float in [4.6, total_len - 6.8]:
 					var z0: Vector2 = seg_start + dir * end_dist
 					var z1: Vector2 = seg_start + dir * (end_dist + 2.2)
 					var zmid: Vector2 = (z0 + z1) * 0.5
 					if _point_in_other_road(z0, all_roads, road_aabbs, road_idx) or _point_in_other_road(z1, all_roads, road_aabbs, road_idx) or _point_in_other_road(zmid, all_roads, road_aabbs, road_idx):
 						continue
-					var zy: float = sample_heightgrid_bilinear(heights, z0.x, z0.y, chunk_origin_local, chunk_size_m) + road_y_off + MARKING_Y_OFFSET_M
 					var usable_w: float = width_m - 0.8
 					var stripe_w: float = usable_w / 9.0
 					for s_i: int in range(5):
 						var lat_c: float = -usable_w * 0.5 + stripe_w * (0.5 + float(s_i) * 2.0)
 						var hw: float = stripe_w * 0.5
+						var zl0: Vector2 = z0 + perp * (lat_c - hw)
+						var zr0: Vector2 = z0 + perp * (lat_c + hw)
+						var zl1: Vector2 = z1 + perp * (lat_c - hw)
+						var zr1: Vector2 = z1 + perp * (lat_c + hw)
+						var zyl0: float = sample_heightgrid_bilinear(heights, zl0.x, zl0.y, chunk_origin_local, chunk_size_m) + z_y_off
+						var zyr0: float = sample_heightgrid_bilinear(heights, zr0.x, zr0.y, chunk_origin_local, chunk_size_m) + z_y_off
+						var zyl1: float = sample_heightgrid_bilinear(heights, zl1.x, zl1.y, chunk_origin_local, chunk_size_m) + z_y_off
+						var zyr1: float = sample_heightgrid_bilinear(heights, zr1.x, zr1.y, chunk_origin_local, chunk_size_m) + z_y_off
 						_append_ribbon_quad(
-							z0 + perp * (lat_c - hw), zy,
-							z0 + perp * (lat_c + hw), zy,
-							z1 + perp * (lat_c - hw), zy,
-							z1 + perp * (lat_c + hw), zy,
+							zl0, zyl0,
+							zr0, zyr0,
+							zl1, zyl1,
+							zr1, zyr1,
 							Vector2(0.52, 0.02), Vector2(0.98, 0.48),
 							zebra_col,
 							verts, normals, uvs, colors, indices

@@ -978,13 +978,13 @@ func set_night_factor(nf: float) -> void:
 		return
 	_night_factor = clamped_nf
 	if _lamp_glow_mat != null:
-		_lamp_glow_mat.emission_energy_multiplier = lerpf(0.0, 2.4, _night_factor)
+		_lamp_glow_mat.emission_energy_multiplier = lerpf(0.0, 2.8, clampf(_night_factor * 2.2, 0.0, 1.0))
 	if _last_omni_night_factor < 0.0 or (_last_omni_night_factor <= 0.05) != (_night_factor <= 0.05):
 		_update_omni_pool(_last_lamp_xforms)
 	else:
 		_last_omni_night_factor = _night_factor
 		if _night_factor > 0.05:
-			var energy: float = _night_factor * 2.8
+			var energy: float = lerpf(1.2, 3.0, clampf(_night_factor * 1.6, 0.0, 1.0))
 			for l: OmniLight3D in _omni_pool:
 				if is_instance_valid(l) and l.visible:
 					l.light_energy = energy
@@ -1014,7 +1014,7 @@ func _update_omni_pool(lamp_xforms: Array[Transform3D]) -> void:
 			continue
 		if i < needed:
 			l.position = nearest[i].origin + Vector3(0.0, 4.1, 0.0)
-			l.light_energy = _night_factor * 2.8
+			l.light_energy = lerpf(1.2, 3.0, clampf(_night_factor * 1.6, 0.0, 1.0))
 			l.visible = true
 		else:
 			l.visible = false
