@@ -43,7 +43,28 @@ var _last_player_local_pos: Vector3 = Vector3.ZERO
 
 var _tree_mesh: ArrayMesh
 var _lamp_mesh: ArrayMesh
+var _bench_mesh: ArrayMesh
+var _car_mesh: ArrayMesh
+var _pool_mesh: ArrayMesh
+
 var _prop_mat: StandardMaterial3D
+var _car_mat: StandardMaterial3D
+
+var _global_trees_mmi: MultiMeshInstance3D
+var _global_lamps_mmi: MultiMeshInstance3D
+var _global_benches_mmi: MultiMeshInstance3D
+var _global_cars_mmi: MultiMeshInstance3D
+var _global_pools_mmi: MultiMeshInstance3D
+var _global_props_dirty: bool = false
+
+const CAR_PALETTE: Array[Color] = [
+	Color(0.43, 0.49, 0.56, 1.0),
+	Color(0.55, 0.32, 0.30, 1.0),
+	Color(0.42, 0.49, 0.43, 1.0),
+	Color(0.61, 0.63, 0.66, 1.0),
+	Color(0.65, 0.59, 0.51, 1.0),
+	Color(0.31, 0.33, 0.36, 1.0),
+]
 
 
 func _ready() -> void:
@@ -89,6 +110,9 @@ func shutdown() -> void:
 	for k: Variant in keys:
 		_unload_chunk(k as Vector2i)
 	_chunks.clear()
+	_clear_global_multimeshes()
+	_global_props_dirty = false
+
 	if _mutex != null:
 		_mutex.lock()
 		_io_queue.clear()
@@ -122,6 +146,7 @@ func flush_chunk_sync(chunk: Vector2i) -> void:
 	_ensure_shared_prop_meshes()
 	_worker_provider = chunk_data_provider
 	if _chunks.has(chunk) and int(_chunks[chunk]["state"]) == ChunkState.ACTIVE:
+		_flush_global_multimeshes_if_dirty()
 		_update_collider_bubble()
 		return
 
@@ -146,6 +171,7 @@ func flush_chunk_sync(chunk: Vector2i) -> void:
 	var d: Dictionary = _chunks[chunk] as Dictionary
 	_apply_built_payload(d, built)
 	_commit_chunk(chunk)
+	_flush_global_multimeshes_if_dirty()
 	_update_collider_bubble()
 
 
@@ -173,6 +199,16 @@ func get_impostor_chunk_count() -> int:
 	return count
 
 
+func get_pooled_prop_counts() -> Dictionary:
+	return {
+		"trees": _global_trees_mmi.multimesh.instance_count if (_global_trees_mmi != null and _global_trees_mmi.multimesh != null) else 0,
+		"lamps": _global_lamps_mmi.multimesh.instance_count if (_global_lamps_mmi != null and _global_lamps_mmi.multimesh != null) else 0,
+		"benches": _global_benches_mmi.multimesh.instance_count if (_global_benches_mmi != null and _global_benches_mmi.multimesh != null) else 0,
+		"cars": _global_cars_mmi.multimesh.instance_count if (_global_cars_mmi != null and _global_cars_mmi.multimesh != null) else 0,
+		"pools": _global_pools_mmi.multimesh.instance_count if (_global_pools_mmi != null and _global_pools_mmi.multimesh != null) else 0,
+	}
+
+
 func get_chunk_height_at(local_pos: Vector3) -> float:
 	var c: Vector2i = GeoProjection.enu_to_chunk(local_pos, origin_chunk_offset)
 	if not _chunks.has(c):
@@ -196,6 +232,7 @@ func set_ring1_enabled(enabled: bool) -> void:
 			var d: Dictionary = _chunks[c] as Dictionary
 			if int(d.get("ring", 0)) == 1:
 				_unload_chunk(c)
+	_flush_global_multimeshes_if_dirty()
 
 
 func update_player_position(local_pos: Vector3) -> void:
@@ -219,6 +256,7 @@ func update_player_position(local_pos: Vector3) -> void:
 			var root: Node3D = d.get("root_node", null) as Node3D
 			if root != null:
 				root.position += shift
+		_global_props_dirty = true
 		origin_rebased.emit(origin_chunk_offset)
 
 	_last_player_local_pos = rebased_pos
@@ -244,7 +282,6 @@ func update_player_position(local_pos: Vector3) -> void:
 		if not desired_ring0.has(c) and not desired_ring1.has(c):
 			_unload_chunk(c)
 
-	# Queue center chunk first, then inner Ring 0, then outer Ring 1
 	_ensure_chunk_ring(new_chunk, 0)
 	for c_var: Variant in desired_ring0.keys():
 		var c: Vector2i = c_var as Vector2i
@@ -260,6 +297,7 @@ func update_player_position(local_pos: Vector3) -> void:
 	else:
 		step_commit_queue()
 
+	_flush_global_multimeshes_if_dirty()
 	_update_collider_bubble()
 
 
@@ -274,6 +312,9 @@ static func _empty_chunk_entry(ring: int) -> Dictionary:
 		"road_slabs": [],
 		"tree_transforms": [],
 		"lamp_transforms": [],
+		"bench_transforms": [],
+		"car_transforms": [],
+		"pool_transforms": [],
 		"heights": PackedFloat32Array(),
 		"root_node": null,
 		"collider_body": null,
@@ -290,6 +331,9 @@ static func _apply_built_payload(d: Dictionary, built: Dictionary) -> void:
 	d["building_colliders"] = built["building_colliders"]
 	d["tree_transforms"] = built.get("tree_transforms", [])
 	d["lamp_transforms"] = built.get("lamp_transforms", [])
+	d["bench_transforms"] = built.get("bench_transforms", [])
+	d["car_transforms"] = built.get("car_transforms", [])
+	d["pool_transforms"] = built.get("pool_transforms", [])
 
 
 func _ensure_chunk_ring(chunk: Vector2i, ring: int) -> void:
@@ -353,7 +397,6 @@ func step_commit_queue() -> int:
 		var c: Vector2i = item["chunk"] as Vector2i
 		if _chunks.has(c):
 			var d: Dictionary = _chunks[c] as Dictionary
-			# Avoid double-committing if already synchronously flushed
 			if int(d["state"]) != ChunkState.ACTIVE and int(d["state"]) != ChunkState.IMPOSTOR:
 				_apply_built_payload(d, item["built"] as Dictionary)
 				_commit_chunk(c)
@@ -361,6 +404,9 @@ func step_commit_queue() -> int:
 
 		if (Time.get_ticks_usec() - start_usec) >= commit_budget_usec:
 			break
+
+	if committed > 0:
+		_flush_global_multimeshes_if_dirty()
 	return committed
 
 
@@ -442,7 +488,9 @@ func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
 	var minute_of_day: int = int(data.get("minute_of_day", 720))
 	var is_holiday: bool = bool(data.get("is_holiday", false))
 
-	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(heights, roads, Vector3.ZERO)
+	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(
+		heights, roads, Vector3.ZERO, GeoProjection.CHUNK_SIZE_M, buildings
+	)
 	var terrain_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("mesh_buffers", {}), false)
 	var road_slabs: Array = terrain_res.get("road_slabs", [])
 
@@ -466,22 +514,37 @@ func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
 		"building_colliders": bldg_cols,
 		"tree_transforms": props["trees"],
 		"lamp_transforms": props["lamps"],
+		"bench_transforms": props["benches"],
+		"car_transforms": props["cars"],
+		"pool_transforms": props["pools"],
 	}
 
 
 static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, heights: PackedFloat32Array) -> Dictionary:
 	var tree_xforms: Array[Transform3D] = []
 	var lamp_xforms: Array[Transform3D] = []
+	var bench_xforms: Array[Transform3D] = []
+	var car_xforms: Array[Transform3D] = []
+	var pool_xforms: Array[Transform3D] = []
 	if roads.is_empty():
-		return {"trees": tree_xforms, "lamps": lamp_xforms}
+		return {
+			"trees": tree_xforms,
+			"lamps": lamp_xforms,
+			"benches": bench_xforms,
+			"cars": car_xforms,
+			"pools": pool_xforms,
+		}
 
-	for r_v: Variant in roads:
-		var r: Dictionary = r_v as Dictionary
+	for r_idx: int in range(roads.size()):
+		var r: Dictionary = roads[r_idx]
 		var pts: PackedVector2Array = r.get("points_enu", r.get("points", PackedVector2Array())) as PackedVector2Array
 		if pts.size() < 2:
 			continue
 		var width_m: float = maxf(float(r.get("width_m", 6.4)), 2.0)
 		var half_w: float = width_m * 0.5
+		var rclass: String = String(r.get("road_class", r.get("highway", "residential"))).to_lower()
+		var can_park: bool = width_m >= 5.8 and rclass in ["residential", "tertiary", "secondary", "unclassified"]
+
 		for i: int in range(pts.size() - 1):
 			var p0: Vector2 = pts[i]
 			var p1: Vector2 = pts[i + 1]
@@ -497,12 +560,21 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 			while d < seg_len - 10.0:
 				var along: Vector2 = p0 + dir * d
 				var side_sign: float = 1.0 if (toggle % 2 == 0) else -1.0
+
+				# Street lamp with arm extending toward street & ground glow pool beneath bulb
 				if lamp_xforms.size() < 16:
-					var lp: Vector2 = along + perp * side_sign * (half_w + 1.0)
-					if lp.x > 4.0 and lp.x < 196.0 and lp.y > 4.0 and lp.y < 196.0 and not _near_building(lp, bldg_cols, 1.5) and not _near_any_road(lp, roads, half_w + 0.5):
+					var lp: Vector2 = along + perp * side_sign * (half_w + 0.9)
+					if lp.x > 4.0 and lp.x < 196.0 and lp.y > 4.0 and lp.y < 196.0 and not _near_building(lp, bldg_cols, 1.5) and not _near_any_road(lp, roads, half_w + 0.45):
 						var ly: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, lp.x, lp.y, Vector3.ZERO) + TerrainMeshBuilder.SIDEWALK_Y_OFFSET_M
-						var l_basis: Basis = Basis(Vector3.UP, yaw + (0.0 if side_sign > 0.0 else PI))
-						lamp_xforms.append(Transform3D(l_basis, Vector3(lp.x, ly, lp.y)))
+						var inward_yaw: float = yaw + (PI if side_sign > 0.0 else 0.0)
+						var l_basis: Basis = Basis(Vector3.UP, inward_yaw)
+						var l_xf: Transform3D = Transform3D(l_basis, Vector3(lp.x, ly, lp.y))
+						lamp_xforms.append(l_xf)
+						var pool_pos: Vector3 = l_xf * Vector3(-0.85, 0.0, 0.0)
+						var pool_y: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, pool_pos.x, pool_pos.z, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M + 0.04
+						pool_xforms.append(Transform3D(Basis.IDENTITY, Vector3(pool_pos.x, pool_y, pool_pos.z)))
+
+				# Street tree set back past sidewalk
 				if tree_xforms.size() < 16 and (toggle % 2 == 1 or seg_len > 40.0):
 					var tp: Vector2 = along - perp * side_sign * (half_w + 2.6)
 					if tp.x > 6.0 and tp.x < 194.0 and tp.y > 6.0 and tp.y < 194.0 and not _near_building(tp, bldg_cols, 2.5) and not _near_any_road(tp, roads, half_w + 1.4):
@@ -510,10 +582,33 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 						var sc: float = 0.85 + float((int(tp.x * 7.0 + tp.y * 13.0) % 4)) * 0.12
 						var t_basis: Basis = Basis(Vector3.UP, float(toggle) * 1.1).scaled(Vector3(sc, sc, sc))
 						tree_xforms.append(Transform3D(t_basis, Vector3(tp.x, ty, tp.y)))
+
+				# Street bench tucked neatly on outer sidewalk away from lamps
+				if bench_xforms.size() < 10 and (toggle % 2 == 0) and (d + 8.0) < (seg_len - 10.0):
+					var bp: Vector2 = (p0 + dir * (d + 8.0)) + perp * side_sign * (half_w + 1.15)
+					if bp.x > 5.0 and bp.x < 195.0 and bp.y > 5.0 and bp.y < 195.0 and not _near_building(bp, bldg_cols, 1.4) and not _near_any_road(bp, roads, half_w + 0.55):
+						var by: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, bp.x, bp.y, Vector3.ZERO) + TerrainMeshBuilder.SIDEWALK_Y_OFFSET_M
+						var b_yaw: float = yaw + (PI if side_sign > 0.0 else 0.0)
+						bench_xforms.append(Transform3D(Basis(Vector3.UP, b_yaw), Vector3(bp.x, by, bp.y)))
+
+				# Parked sedan along residential road shoulder away from intersections
+				if can_park and car_xforms.size() < 6 and seg_len >= 24.0 and d >= 14.0 and (d + 11.0) <= (seg_len - 12.0) and (toggle % 2 == 1):
+					var cp: Vector2 = (p0 + dir * (d + 11.0)) + perp * side_sign * (half_w - 1.15)
+					if cp.x > 6.0 and cp.x < 194.0 and cp.y > 6.0 and cp.y < 194.0 and not _near_building(cp, bldg_cols, 1.8) and not _near_other_road(cp, roads, r_idx, half_w + 3.0):
+						var cy: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, cp.x, cp.y, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M
+						var c_yaw: float = yaw + (0.0 if side_sign > 0.0 else PI)
+						car_xforms.append(Transform3D(Basis(Vector3.UP, c_yaw), Vector3(cp.x, cy, cp.y)))
+
 				toggle += 1
 				d += 34.0
 
-	return {"trees": tree_xforms, "lamps": lamp_xforms}
+	return {
+		"trees": tree_xforms,
+		"lamps": lamp_xforms,
+		"benches": bench_xforms,
+		"cars": car_xforms,
+		"pools": pool_xforms,
+	}
 
 
 static func _near_building(pt: Vector2, bldg_cols: Array, margin: float) -> bool:
@@ -528,8 +623,14 @@ static func _near_building(pt: Vector2, bldg_cols: Array, margin: float) -> bool
 
 
 static func _near_any_road(pt: Vector2, roads: Array[Dictionary], min_clearance: float) -> bool:
-	for r_v: Variant in roads:
-		var r: Dictionary = r_v as Dictionary
+	return _near_other_road(pt, roads, -1, min_clearance)
+
+
+static func _near_other_road(pt: Vector2, roads: Array[Dictionary], skip_idx: int, min_clearance: float) -> bool:
+	for r_idx: int in range(roads.size()):
+		if r_idx == skip_idx:
+			continue
+		var r: Dictionary = roads[r_idx]
 		var pts: PackedVector2Array = r.get("points_enu", r.get("points", PackedVector2Array())) as PackedVector2Array
 		for i: int in range(pts.size() - 1):
 			var p0: Vector2 = pts[i]
@@ -564,6 +665,7 @@ func _commit_chunk(chunk: Vector2i) -> void:
 		var t_inst: MeshInstance3D = MeshInstance3D.new()
 		t_inst.name = "Terrain"
 		t_inst.mesh = t_mesh
+		t_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if material_library != null and material_library.road_terrain_mat != null:
 			t_inst.material_override = material_library.road_terrain_mat
 		root.add_child(t_inst)
@@ -581,34 +683,6 @@ func _commit_chunk(chunk: Vector2i) -> void:
 		root.add_child(b_inst)
 		d["building_mesh_inst"] = b_inst
 
-	var tree_xforms: Array = d.get("tree_transforms", []) as Array
-	if not tree_xforms.is_empty() and _tree_mesh != null:
-		var mm_t: MultiMesh = MultiMesh.new()
-		mm_t.transform_format = MultiMesh.TRANSFORM_3D
-		mm_t.mesh = _tree_mesh
-		mm_t.instance_count = tree_xforms.size()
-		for idx: int in range(tree_xforms.size()):
-			mm_t.set_instance_transform(idx, tree_xforms[idx] as Transform3D)
-		var mmi_t: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		mmi_t.name = "Trees"
-		mmi_t.multimesh = mm_t
-		root.add_child(mmi_t)
-		d["trees_inst"] = mmi_t
-
-	var lamp_xforms: Array = d.get("lamp_transforms", []) as Array
-	if not lamp_xforms.is_empty() and _lamp_mesh != null:
-		var mm_l: MultiMesh = MultiMesh.new()
-		mm_l.transform_format = MultiMesh.TRANSFORM_3D
-		mm_l.mesh = _lamp_mesh
-		mm_l.instance_count = lamp_xforms.size()
-		for idx: int in range(lamp_xforms.size()):
-			mm_l.set_instance_transform(idx, lamp_xforms[idx] as Transform3D)
-		var mmi_l: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		mmi_l.name = "StreetLamps"
-		mmi_l.multimesh = mm_l
-		root.add_child(mmi_l)
-		d["lamps_inst"] = mmi_l
-
 	var imp_arrays: Array = d["impostor_arrays"] as Array
 	if not imp_arrays.is_empty():
 		var i_mesh: ArrayMesh = ArrayMesh.new()
@@ -616,6 +690,7 @@ func _commit_chunk(chunk: Vector2i) -> void:
 		var i_inst: MeshInstance3D = MeshInstance3D.new()
 		i_inst.name = "Impostor"
 		i_inst.mesh = i_mesh
+		i_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if material_library != null and material_library.impostor_mat != null:
 			i_inst.material_override = material_library.impostor_mat
 		root.add_child(i_inst)
@@ -629,8 +704,6 @@ func _apply_ring_visibility(_chunk: Vector2i, d: Dictionary) -> void:
 	var t_inst: MeshInstance3D = d.get("terrain_mesh_inst", null) as MeshInstance3D
 	var b_inst: MeshInstance3D = d.get("building_mesh_inst", null) as MeshInstance3D
 	var i_inst: MeshInstance3D = d.get("impostor_mesh_inst", null) as MeshInstance3D
-	var trees_inst: MultiMeshInstance3D = d.get("trees_inst", null) as MultiMeshInstance3D
-	var lamps_inst: MultiMeshInstance3D = d.get("lamps_inst", null) as MultiMeshInstance3D
 
 	if ring == 0:
 		d["state"] = ChunkState.ACTIVE
@@ -638,10 +711,6 @@ func _apply_ring_visibility(_chunk: Vector2i, d: Dictionary) -> void:
 			t_inst.visible = true
 		if b_inst != null:
 			b_inst.visible = true
-		if trees_inst != null:
-			trees_inst.visible = true
-		if lamps_inst != null:
-			lamps_inst.visible = true
 		if i_inst != null:
 			i_inst.visible = false
 	else:
@@ -650,13 +719,81 @@ func _apply_ring_visibility(_chunk: Vector2i, d: Dictionary) -> void:
 			t_inst.visible = false
 		if b_inst != null:
 			b_inst.visible = false
-		if trees_inst != null:
-			trees_inst.visible = false
-		if lamps_inst != null:
-			lamps_inst.visible = false
 		if i_inst != null:
 			i_inst.visible = true
 		_set_chunk_colliders_active(d, false)
+
+	_global_props_dirty = true
+
+
+func _flush_global_multimeshes_if_dirty() -> void:
+	if not _global_props_dirty:
+		return
+	_global_props_dirty = false
+	_ensure_shared_prop_meshes()
+
+	var all_trees: Array[Transform3D] = []
+	var all_lamps: Array[Transform3D] = []
+	var all_benches: Array[Transform3D] = []
+	var all_cars: Array[Transform3D] = []
+	var all_pools: Array[Transform3D] = []
+
+	for k: Variant in _chunks.keys():
+		var c: Vector2i = k as Vector2i
+		var d: Dictionary = _chunks[c] as Dictionary
+		if int(d["state"]) != ChunkState.ACTIVE:
+			continue
+		var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
+		for xf: Variant in (d.get("tree_transforms", []) as Array):
+			var t: Transform3D = xf as Transform3D
+			all_trees.append(Transform3D(t.basis, c_origin + t.origin))
+		for xf: Variant in (d.get("lamp_transforms", []) as Array):
+			var t: Transform3D = xf as Transform3D
+			all_lamps.append(Transform3D(t.basis, c_origin + t.origin))
+		for xf: Variant in (d.get("bench_transforms", []) as Array):
+			var t: Transform3D = xf as Transform3D
+			all_benches.append(Transform3D(t.basis, c_origin + t.origin))
+		for xf: Variant in (d.get("car_transforms", []) as Array):
+			var t: Transform3D = xf as Transform3D
+			all_cars.append(Transform3D(t.basis, c_origin + t.origin))
+		for xf: Variant in (d.get("pool_transforms", []) as Array):
+			var t: Transform3D = xf as Transform3D
+			all_pools.append(Transform3D(t.basis, c_origin + t.origin))
+
+	_populate_mmi(_global_trees_mmi, _tree_mesh, all_trees, false)
+	_populate_mmi(_global_lamps_mmi, _lamp_mesh, all_lamps, false)
+	_populate_mmi(_global_benches_mmi, _bench_mesh, all_benches, false)
+	_populate_mmi(_global_cars_mmi, _car_mesh, all_cars, true)
+	_populate_mmi(_global_pools_mmi, _pool_mesh, all_pools, false)
+
+
+func _clear_global_multimeshes() -> void:
+	for mmi: MultiMeshInstance3D in [_global_trees_mmi, _global_lamps_mmi, _global_benches_mmi, _global_cars_mmi, _global_pools_mmi]:
+		if mmi != null and mmi.multimesh != null:
+			mmi.multimesh.instance_count = 0
+			mmi.visible = false
+
+
+static func _populate_mmi(mmi: MultiMeshInstance3D, mesh_ref: ArrayMesh, xforms: Array[Transform3D], color_cars: bool) -> void:
+	if mmi == null or mesh_ref == null:
+		return
+	var mm: MultiMesh = mmi.multimesh
+	if mm == null:
+		mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = color_cars
+		mm.mesh = mesh_ref
+		mmi.multimesh = mm
+	if xforms.is_empty():
+		mm.instance_count = 0
+		mmi.visible = false
+		return
+	mmi.visible = true
+	mm.instance_count = xforms.size()
+	for idx: int in range(xforms.size()):
+		mm.set_instance_transform(idx, xforms[idx])
+		if color_cars:
+			mm.set_instance_color(idx, CAR_PALETTE[idx % CAR_PALETTE.size()])
 
 
 func _update_collider_bubble() -> void:
@@ -749,36 +886,126 @@ func _unload_chunk(chunk: Vector2i) -> void:
 			remove_child(root)
 		root.free()
 	_chunks.erase(chunk)
+	_global_props_dirty = true
 
 
 func _ensure_shared_prop_meshes() -> void:
 	if _prop_mat == null:
 		_prop_mat = StandardMaterial3D.new()
 		_prop_mat.vertex_color_use_as_albedo = true
-		_prop_mat.roughness = 0.85
+		_prop_mat.roughness = 0.72
+
+	if _car_mat == null:
+		_car_mat = StandardMaterial3D.new()
+		_car_mat.vertex_color_use_as_albedo = true
+		_car_mat.roughness = 0.28
+		_car_mat.metallic = 0.28
 
 	if _tree_mesh == null:
 		var st_t: SurfaceTool = SurfaceTool.new()
 		st_t.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_t.set_material(_prop_mat)
-		var bark: Color = Color(0.35, 0.25, 0.19, 1.0)
-		var leaf_lo: Color = Color(0.24, 0.39, 0.22, 1.0)
-		var leaf_hi: Color = Color(0.32, 0.49, 0.28, 1.0)
-		_st_append_box(st_t, Vector3(0.0, 1.15, 0.0), Vector3(0.32, 2.3, 0.32), bark)
-		_st_append_octa(st_t, Vector3(0.0, 2.8, 0.0), Vector3(1.55, 1.35, 1.55), leaf_lo)
-		_st_append_octa(st_t, Vector3(0.15, 3.85, -0.1), Vector3(1.15, 1.05, 1.15), leaf_hi)
+		var bark: Color = Color(0.36, 0.26, 0.19, 1.0)
+		var leaf_lo: Color = Color(0.22, 0.36, 0.20, 1.0)
+		var leaf_mid: Color = Color(0.27, 0.44, 0.24, 1.0)
+		var leaf_hi: Color = Color(0.34, 0.51, 0.29, 1.0)
+		_st_append_box(st_t, Vector3(0.0, 1.25, 0.0), Vector3(0.30, 2.5, 0.30), bark)
+		_st_append_octa(st_t, Vector3(-0.22, 2.65, 0.15), Vector3(1.45, 1.15, 1.40), leaf_lo)
+		_st_append_octa(st_t, Vector3(0.35, 3.15, -0.25), Vector3(1.30, 1.15, 1.30), leaf_mid)
+		_st_append_octa(st_t, Vector3(0.0, 4.05, 0.05), Vector3(1.10, 1.05, 1.10), leaf_hi)
 		_tree_mesh = st_t.commit()
 
 	if _lamp_mesh == null:
 		var st_l: SurfaceTool = SurfaceTool.new()
 		st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
 		st_l.set_material(_prop_mat)
-		var pole_col: Color = Color(0.20, 0.22, 0.25, 1.0)
-		var bulb_col: Color = Color(0.96, 0.89, 0.66, 1.0)
-		_st_append_box(st_l, Vector3(0.0, 2.2, 0.0), Vector3(0.12, 4.4, 0.12), pole_col)
-		_st_append_box(st_l, Vector3(-0.45, 4.35, 0.0), Vector3(0.95, 0.10, 0.12), pole_col)
-		_st_append_box(st_l, Vector3(-0.85, 4.22, 0.0), Vector3(0.28, 0.16, 0.22), bulb_col)
+		var pole_col: Color = Color(0.18, 0.20, 0.23, 1.0)
+		var bulb_col: Color = Color(1.0, 0.90, 0.65, 1.0)
+		_st_append_box(st_l, Vector3(0.0, 0.22, 0.0), Vector3(0.24, 0.44, 0.24), pole_col)
+		_st_append_box(st_l, Vector3(0.0, 2.35, 0.0), Vector3(0.11, 4.3, 0.11), pole_col)
+		_st_append_box(st_l, Vector3(-0.48, 4.45, 0.0), Vector3(1.02, 0.10, 0.12), pole_col)
+		_st_append_box(st_l, Vector3(-0.90, 4.36, 0.0), Vector3(0.32, 0.10, 0.22), pole_col)
+		_st_append_box(st_l, Vector3(-0.90, 4.26, 0.0), Vector3(0.26, 0.12, 0.18), bulb_col)
 		_lamp_mesh = st_l.commit()
+
+	if _bench_mesh == null:
+		var st_b: SurfaceTool = SurfaceTool.new()
+		st_b.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st_b.set_material(_prop_mat)
+		var iron_col: Color = Color(0.18, 0.20, 0.22, 1.0)
+		var wood_col: Color = Color(0.54, 0.36, 0.23, 1.0)
+		_st_append_box(st_b, Vector3(0.0, 0.22, -0.66), Vector3(0.46, 0.44, 0.08), iron_col)
+		_st_append_box(st_b, Vector3(0.0, 0.22, 0.66), Vector3(0.46, 0.44, 0.08), iron_col)
+		_st_append_box(st_b, Vector3(0.0, 0.46, 0.0), Vector3(0.50, 0.07, 1.56), wood_col)
+		_st_append_box(st_b, Vector3(0.21, 0.72, 0.0), Vector3(0.08, 0.42, 1.56), wood_col)
+		_bench_mesh = st_b.commit()
+
+	if _car_mesh == null:
+		var st_c: SurfaceTool = SurfaceTool.new()
+		st_c.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st_c.set_material(_car_mat)
+		var body_col: Color = Color(0.95, 0.95, 0.95, 1.0)
+		var glass_col: Color = Color(0.22, 0.26, 0.32, 1.0)
+		var tire_col: Color = Color(0.14, 0.15, 0.17, 1.0)
+		var bumper_col: Color = Color(0.20, 0.21, 0.23, 1.0)
+		# Lower chassis & fenders
+		_st_append_box(st_c, Vector3(0.0, 0.48, 0.0), Vector3(1.76, 0.56, 4.15), body_col)
+		_st_append_box(st_c, Vector3(0.0, 0.24, 2.04), Vector3(1.78, 0.16, 0.14), bumper_col)
+		_st_append_box(st_c, Vector3(0.0, 0.24, -2.04), Vector3(1.78, 0.16, 0.14), bumper_col)
+		# Upper cabin & dark windows
+		_st_append_box(st_c, Vector3(0.0, 0.98, -0.15), Vector3(1.52, 0.48, 2.15), body_col)
+		_st_append_box(st_c, Vector3(0.0, 0.97, -0.15), Vector3(1.54, 0.36, 1.95), glass_col)
+		# 4 wheels
+		for wx: float in [-0.82, 0.82]:
+			for wz: float in [-1.25, 1.25]:
+				_st_append_box(st_c, Vector3(wx, 0.28, wz), Vector3(0.22, 0.56, 0.56), tire_col)
+		_car_mesh = st_c.commit()
+
+	if _pool_mesh == null:
+		var st_p: SurfaceTool = SurfaceTool.new()
+		st_p.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var hs: float = 3.25
+		var p0: Vector3 = Vector3(-hs, 0.0, -hs)
+		var p1: Vector3 = Vector3(hs, 0.0, -hs)
+		var p2: Vector3 = Vector3(hs, 0.0, hs)
+		var p3: Vector3 = Vector3(-hs, 0.0, hs)
+		st_p.set_normal(Vector3.UP)
+		st_p.set_uv(Vector2(0.0, 0.0)); st_p.add_vertex(p0)
+		st_p.set_uv(Vector2(1.0, 0.0)); st_p.add_vertex(p1)
+		st_p.set_uv(Vector2(1.0, 1.0)); st_p.add_vertex(p2)
+		st_p.set_uv(Vector2(0.0, 0.0)); st_p.add_vertex(p0)
+		st_p.set_uv(Vector2(1.0, 1.0)); st_p.add_vertex(p2)
+		st_p.set_uv(Vector2(0.0, 1.0)); st_p.add_vertex(p3)
+		_pool_mesh = st_p.commit()
+
+	if _global_trees_mmi == null:
+		_global_trees_mmi = _create_global_mmi("GlobalTrees", _tree_mesh, material_library.tree_sway_mat if material_library != null else null, false, true)
+	if _global_lamps_mmi == null:
+		_global_lamps_mmi = _create_global_mmi("GlobalStreetLamps", _lamp_mesh, _prop_mat, false, true)
+	if _global_benches_mmi == null:
+		_global_benches_mmi = _create_global_mmi("GlobalStreetFurniture", _bench_mesh, _prop_mat, false, true)
+	if _global_cars_mmi == null:
+		_global_cars_mmi = _create_global_mmi("GlobalParkedCars", _car_mesh, _car_mat, true, true)
+	if _global_pools_mmi == null:
+		_global_pools_mmi = _create_global_mmi("GlobalLampPools", _pool_mesh, material_library.lamp_pool_mat if material_library != null else null, false, false)
+
+
+func _create_global_mmi(node_name: String, mesh_ref: ArrayMesh, mat_ref: Material, use_colors: bool, casts_shadow: bool) -> MultiMeshInstance3D:
+	var existing: MultiMeshInstance3D = get_node_or_null(node_name) as MultiMeshInstance3D
+	if existing != null:
+		return existing
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = use_colors
+	mm.mesh = mesh_ref
+	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	if mat_ref != null:
+		mmi.material_override = mat_ref
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visible = false
+	add_child(mmi)
+	return mmi
 
 
 static func _st_append_box(st: SurfaceTool, center: Vector3, sz: Vector3, col: Color) -> void:

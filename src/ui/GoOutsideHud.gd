@@ -8,13 +8,39 @@ signal modal_toggled(is_open: bool)
 @export var default_lon: float = 2.3522
 
 var _http: RateLimitedHttp
+var _theme: Theme
 
-var _corner_panel: PanelContainer
-var _status_label: Label
-var _attribution_label: Label
+# Top-center compass & weather pill
+var _top_center_panel: PanelContainer
+var _compass_label: Label
+var _weather_pill_label: Label
+
+# Top-right location pill
+var _top_right_panel: PanelContainer
 var _setup_button: Button
-var _controls_panel: PanelContainer
+var _badge_label: Label
 
+# Bottom-left auto-fading controls hint
+var _controls_panel: PanelContainer
+var _controls_timer: float = 0.0
+var _controls_auto_hidden: bool = false
+var _controls_user_forced: bool = false
+
+# Bottom-center contextual stamina bar
+var _stamina_panel: PanelContainer
+var _stamina_bar: ProgressBar
+
+# Bottom-right attribution watermark
+var _attribution_label: Label
+
+# Full-screen reveal fade & location toast
+var _fade_rect: ColorRect
+var _fade_tween: Tween
+var _toast_panel: PanelContainer
+var _toast_label: Label
+var _toast_tween: Tween
+
+# Setup modal
 var _modal_panel: PanelContainer
 var _address_edit: LineEdit
 var _search_button: Button
@@ -40,10 +66,26 @@ var _current_status_badge: String = "Offline Fixture"
 func _ready() -> void:
 	layer = 50
 	_current_unix_utc = int(Time.get_unix_time_from_system())
+	_theme = _build_dark_glass_theme()
 	_build_ui()
 	_load_saved_home()
 	_set_time_fields_from_unix(_current_unix_utc)
 	_refresh_corner_bar()
+	set_compass_yaw(0.0)
+
+
+func _process(delta: float) -> void:
+	if _controls_panel == null or _controls_user_forced or _controls_auto_hidden:
+		return
+	_controls_timer += delta
+	if _controls_timer >= 8.0:
+		_controls_auto_hidden = true
+		var tw: Tween = create_tween()
+		tw.tween_property(_controls_panel, "modulate:a", 0.0, 0.45)
+		tw.tween_callback(func() -> void:
+			if _controls_panel != null and _controls_auto_hidden:
+				_controls_panel.visible = false
+		)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -51,20 +93,46 @@ func _unhandled_input(event: InputEvent) -> void:
 		var key_event: InputEventKey = event as InputEventKey
 		if key_event.pressed and not key_event.echo:
 			if key_event.keycode == KEY_TAB:
-				set_modal_visible(not is_modal_visible())
+				toggle_modal()
 				get_viewport().set_input_as_handled()
-			elif key_event.keycode == KEY_ESCAPE and is_modal_visible():
+			elif key_event.keycode == KEY_ESCAPE and is_modal_open():
 				set_modal_visible(false)
 				get_viewport().set_input_as_handled()
+			elif key_event.keycode == KEY_H and not is_modal_open():
+				_toggle_controls_hint()
+				get_viewport().set_input_as_handled()
+
+
+func _toggle_controls_hint() -> void:
+	if _controls_panel == null:
+		return
+	_controls_user_forced = true
+	if _controls_panel.visible and _controls_panel.modulate.a > 0.1:
+		_controls_panel.visible = false
+	else:
+		_controls_panel.visible = true
+		_controls_panel.modulate.a = 1.0
 
 
 func is_modal_visible() -> bool:
 	return _modal_panel != null and _modal_panel.visible
 
 
+func is_modal_open() -> bool:
+	return is_modal_visible()
+
+
+func toggle_modal() -> void:
+	set_modal_visible(not is_modal_visible())
+
+
 func set_modal_visible(show_modal: bool) -> void:
 	if _modal_panel != null:
 		_modal_panel.visible = show_modal
+		if not show_modal and is_inside_tree() and get_viewport() != null:
+			var focus_owner: Control = get_viewport().gui_get_focus_owner()
+			if focus_owner != null:
+				focus_owner.release_focus()
 		modal_toggled.emit(show_modal)
 
 
@@ -81,19 +149,69 @@ func set_status_full(unix_utc: int, weather_label: String, temp_c: float, status
 	_refresh_corner_bar()
 
 
+func set_compass_yaw(yaw_rad: float) -> void:
+	if _compass_label == null:
+		return
+	const DIRS: Array[String] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+	var deg: float = fposmod(rad_to_deg(-yaw_rad), 360.0)
+	var idx: int = int(round(deg / 45.0)) % 8
+	var prev_idx: int = (idx + 7) % 8
+	var next_idx: int = (idx + 1) % 8
+	_compass_label.text = "%s · [ %s ] · %s" % [DIRS[prev_idx], DIRS[idx], DIRS[next_idx]]
+
+
+func set_stamina(pct: float) -> void:
+	if _stamina_panel == null or _stamina_bar == null:
+		return
+	var clamped: float = clampf(pct, 0.0, 100.0)
+	_stamina_bar.value = clamped
+	var should_show: bool = clamped < 99.0
+	_stamina_panel.visible = should_show
+
+
+func play_reveal_fade() -> void:
+	if _fade_rect == null:
+		return
+	if _fade_tween != null and _fade_tween.is_running():
+		_fade_tween.kill()
+	_fade_rect.visible = true
+	_fade_rect.color = Color(0.04, 0.05, 0.06, 1.0)
+	_fade_tween = create_tween()
+	_fade_tween.tween_property(_fade_rect, "color:a", 0.0, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_fade_tween.tween_callback(func() -> void:
+		if _fade_rect != null:
+			_fade_rect.visible = false
+	)
+
+
+func show_location_toast(title: String) -> void:
+	if _toast_panel == null or _toast_label == null:
+		return
+	if _toast_tween != null and _toast_tween.is_running():
+		_toast_tween.kill()
+	_toast_label.text = title
+	_toast_panel.visible = true
+	_toast_panel.modulate.a = 0.0
+	_toast_tween = create_tween()
+	_toast_tween.tween_property(_toast_panel, "modulate:a", 1.0, 0.25)
+	_toast_tween.tween_interval(2.4)
+	_toast_tween.tween_property(_toast_panel, "modulate:a", 0.0, 0.45)
+	_toast_tween.tween_callback(func() -> void:
+		if _toast_panel != null:
+			_toast_panel.visible = false
+	)
+
+
 func _refresh_corner_bar() -> void:
-	if _status_label != null:
+	if _weather_pill_label != null:
 		var dt: Dictionary = Time.get_datetime_dict_from_unix_time(_current_unix_utc)
-		var time_str: String = "%04d-%02d-%02d %02d:%02d UTC" % [
-			int(dt.get("year", 2026)),
-			int(dt.get("month", 1)),
-			int(dt.get("day", 1)),
+		var time_str: String = "%02d:%02d UTC" % [
 			int(dt.get("hour", 12)),
 			int(dt.get("minute", 0)),
 		]
-		_status_label.text = "%s | %s · %.1f°C" % [time_str, _current_weather_label, _current_temp_c]
-	if _attribution_label != null:
-		_attribution_label.text = "© OpenStreetMap · Open-Meteo (CC BY 4.0) | %s" % _current_status_badge
+		_weather_pill_label.text = "%s · %.1f°C %s" % [time_str, _current_temp_c, _current_weather_label]
+	if _badge_label != null:
+		_badge_label.text = _current_status_badge
 
 
 func _load_saved_home() -> void:
@@ -207,83 +325,207 @@ func _on_step_out_pressed() -> void:
 	step_out_requested.emit(lat, lon, unix_utc, offline, preset_idx)
 
 
+func _make_glass_style(bg_col: Color, border_col: Color, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = bg_col
+	sb.border_color = border_col
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = float(pad_x)
+	sb.content_margin_right = float(pad_x)
+	sb.content_margin_top = float(pad_y)
+	sb.content_margin_bottom = float(pad_y)
+	return sb
+
+
+func _build_dark_glass_theme() -> Theme:
+	var t: Theme = Theme.new()
+	var glass_bg: Color = Color(0.063, 0.075, 0.094, 0.847) # #101318D8
+	var border_col: Color = Color(1.0, 1.0, 1.0, 0.102)     # #FFFFFF1A
+	var ctrl_bg: Color = Color(0.11, 0.13, 0.165, 0.90)
+	var ctrl_hover: Color = Color(0.16, 0.185, 0.23, 0.95)
+	var ctrl_press: Color = Color(0.08, 0.095, 0.12, 0.95)
+	var text_col: Color = Color(0.93, 0.94, 0.96, 1.0)
+
+	t.set_color("font_color", "Label", text_col)
+	t.set_font_size("font_size", "Label", 13)
+
+	var panel_sb: StyleBoxFlat = _make_glass_style(glass_bg, border_col, 6, 12, 8)
+	t.set_stylebox("panel", "PanelContainer", panel_sb)
+
+	var btn_norm: StyleBoxFlat = _make_glass_style(ctrl_bg, border_col, 6, 10, 6)
+	var btn_hover: StyleBoxFlat = _make_glass_style(ctrl_hover, Color(1.0, 1.0, 1.0, 0.22), 6, 10, 6)
+	var btn_press: StyleBoxFlat = _make_glass_style(ctrl_press, Color(1.0, 1.0, 1.0, 0.18), 6, 10, 6)
+	for cls_name: String in ["Button", "OptionButton", "CheckButton"]:
+		t.set_stylebox("normal", cls_name, btn_norm)
+		t.set_stylebox("hover", cls_name, btn_hover)
+		t.set_stylebox("pressed", cls_name, btn_press)
+		t.set_stylebox("focus", cls_name, btn_hover)
+		t.set_color("font_color", cls_name, text_col)
+		t.set_color("font_hover_color", cls_name, Color.WHITE)
+		t.set_font_size("font_size", cls_name, 13)
+
+	var edit_norm: StyleBoxFlat = _make_glass_style(Color(0.045, 0.055, 0.07, 0.92), border_col, 6, 8, 5)
+	var edit_focus: StyleBoxFlat = _make_glass_style(Color(0.055, 0.065, 0.085, 0.95), Color(0.91, 0.659, 0.353, 0.65), 6, 8, 5)
+	t.set_stylebox("normal", "LineEdit", edit_norm)
+	t.set_stylebox("focus", "LineEdit", edit_focus)
+	t.set_color("font_color", "LineEdit", text_col)
+	t.set_font_size("font_size", "LineEdit", 13)
+
+	t.set_stylebox("panel", "PopupMenu", panel_sb)
+	t.set_stylebox("hover", "PopupMenu", btn_hover)
+	t.set_color("font_color", "PopupMenu", text_col)
+	t.set_color("font_hover_color", "PopupMenu", Color.WHITE)
+	t.set_font_size("font_size", "PopupMenu", 13)
+
+	return t
+
+
 func _build_ui() -> void:
-	var bg_style: StyleBoxFlat = StyleBoxFlat.new()
-	bg_style.bg_color = Color(0.078, 0.086, 0.102, 0.80) # #14161A @ 80% alpha
-	bg_style.set_content_margin_all(10)
-	bg_style.set_corner_radius_all(6)
+	# Top-center compass + weather pill
+	_top_center_panel = PanelContainer.new()
+	_top_center_panel.theme = _theme
+	_top_center_panel.anchor_left = 0.5
+	_top_center_panel.anchor_right = 0.5
+	_top_center_panel.anchor_top = 0.0
+	_top_center_panel.anchor_bottom = 0.0
+	_top_center_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_top_center_panel.offset_top = 12.0
+	_top_center_panel.offset_bottom = 48.0
+	add_child(_top_center_panel)
 
-	# Top-right compact HUD corner bar
-	_corner_panel = PanelContainer.new()
-	_corner_panel.anchor_left = 1.0
-	_corner_panel.anchor_right = 1.0
-	_corner_panel.anchor_top = 0.0
-	_corner_panel.anchor_bottom = 0.0
-	_corner_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_corner_panel.offset_left = -460.0
-	_corner_panel.offset_right = -12.0
-	_corner_panel.offset_top = 12.0
-	_corner_panel.offset_bottom = 86.0
-	_corner_panel.add_theme_stylebox_override("panel", bg_style)
-	add_child(_corner_panel)
+	var tc_hbox: HBoxContainer = HBoxContainer.new()
+	tc_hbox.add_theme_constant_override("separation", 14)
+	_top_center_panel.add_child(tc_hbox)
 
-	var corner_vbox: VBoxContainer = VBoxContainer.new()
-	_corner_panel.add_child(corner_vbox)
+	_compass_label = Label.new()
+	_compass_label.text = "NW · [ N ] · NE"
+	_compass_label.add_theme_font_size_override("font_size", 12)
+	_compass_label.modulate = Color(0.91, 0.659, 0.353, 0.95)
+	tc_hbox.add_child(_compass_label)
 
-	var top_row: HBoxContainer = HBoxContainer.new()
-	corner_vbox.add_child(top_row)
+	_weather_pill_label = Label.new()
+	_weather_pill_label.text = "12:00 UTC · 18.0°C Clear"
+	_weather_pill_label.add_theme_font_size_override("font_size", 12)
+	tc_hbox.add_child(_weather_pill_label)
 
-	_status_label = Label.new()
-	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_row.add_child(_status_label)
+	# Top-right compact location pill
+	_top_right_panel = PanelContainer.new()
+	_top_right_panel.theme = _theme
+	_top_right_panel.anchor_left = 1.0
+	_top_right_panel.anchor_right = 1.0
+	_top_right_panel.anchor_top = 0.0
+	_top_right_panel.anchor_bottom = 0.0
+	_top_right_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_top_right_panel.offset_right = -12.0
+	_top_right_panel.offset_top = 12.0
+	add_child(_top_right_panel)
+
+	var tr_hbox: HBoxContainer = HBoxContainer.new()
+	tr_hbox.add_theme_constant_override("separation", 10)
+	_top_right_panel.add_child(tr_hbox)
+
+	_badge_label = Label.new()
+	_badge_label.add_theme_font_size_override("font_size", 11)
+	_badge_label.modulate = Color(0.78, 0.80, 0.84, 0.85)
+	tr_hbox.add_child(_badge_label)
 
 	_setup_button = Button.new()
-	_setup_button.text = "Setup [Tab]"
-	_setup_button.pressed.connect(func() -> void: set_modal_visible(not is_modal_visible()))
-	top_row.add_child(_setup_button)
+	_setup_button.text = "Location [Tab]"
+	_setup_button.focus_mode = Control.FOCUS_NONE
+	_setup_button.pressed.connect(toggle_modal)
+	tr_hbox.add_child(_setup_button)
 
-	_attribution_label = Label.new()
-	_attribution_label.add_theme_font_size_override("font_size", 11)
-	_attribution_label.modulate = Color(0.82, 0.82, 0.80, 0.9)
-	corner_vbox.add_child(_attribution_label)
-
-	# Bottom-left compact controls bar
-	var controls_style: StyleBoxFlat = StyleBoxFlat.new()
-	controls_style.bg_color = Color(0.078, 0.086, 0.102, 0.65)
-	controls_style.set_content_margin_all(6)
-	controls_style.set_corner_radius_all(4)
-
+	# Bottom-left auto-fading controls hint
 	_controls_panel = PanelContainer.new()
+	_controls_panel.theme = _theme
 	_controls_panel.anchor_left = 0.0
 	_controls_panel.anchor_right = 0.0
 	_controls_panel.anchor_top = 1.0
 	_controls_panel.anchor_bottom = 1.0
 	_controls_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_controls_panel.offset_left = 12.0
-	_controls_panel.offset_right = 680.0
-	_controls_panel.offset_top = -38.0
-	_controls_panel.offset_bottom = -10.0
-	_controls_panel.add_theme_stylebox_override("panel", controls_style)
+	_controls_panel.offset_bottom = -12.0
 	add_child(_controls_panel)
 
 	var controls_lbl: Label = Label.new()
-	controls_lbl.text = "WASD Walk · Shift Sprint · C Crouch · Space Jump · RMB Drag Orbit · Scroll Zoom · Tab Setup · F3 Stats"
+	controls_lbl.text = "WASD Walk · Shift Sprint · C Crouch · Space Jump · RMB Orbit · H Controls · Tab Location"
 	controls_lbl.add_theme_font_size_override("font_size", 11)
-	controls_lbl.modulate = Color(0.88, 0.88, 0.86, 0.9)
+	controls_lbl.modulate = Color(0.86, 0.88, 0.90, 0.9)
 	_controls_panel.add_child(controls_lbl)
+
+	# Bottom-center contextual 4px stamina bar
+	_stamina_panel = PanelContainer.new()
+	_stamina_panel.visible = false
+	_stamina_panel.anchor_left = 0.5
+	_stamina_panel.anchor_right = 0.5
+	_stamina_panel.anchor_top = 1.0
+	_stamina_panel.anchor_bottom = 1.0
+	_stamina_panel.offset_left = -110.0
+	_stamina_panel.offset_right = 110.0
+	_stamina_panel.offset_top = -24.0
+	_stamina_panel.offset_bottom = -16.0
+	_stamina_panel.add_theme_stylebox_override("panel", _make_glass_style(Color(0.06, 0.07, 0.09, 0.7), Color(1, 1, 1, 0.12), 2, 2, 2))
+	add_child(_stamina_panel)
+
+	_stamina_bar = ProgressBar.new()
+	_stamina_bar.min_value = 0.0
+	_stamina_bar.max_value = 100.0
+	_stamina_bar.value = 100.0
+	_stamina_bar.show_percentage = false
+	_stamina_bar.custom_minimum_size = Vector2(216.0, 4.0)
+	var fill_sb: StyleBoxFlat = StyleBoxFlat.new()
+	fill_sb.bg_color = Color(0.91, 0.659, 0.353, 0.95)
+	fill_sb.set_corner_radius_all(2)
+	_stamina_bar.add_theme_stylebox_override("fill", fill_sb)
+	var bg_bar_sb: StyleBoxFlat = StyleBoxFlat.new()
+	bg_bar_sb.bg_color = Color(1.0, 1.0, 1.0, 0.1)
+	_stamina_bar.add_theme_stylebox_override("background", bg_bar_sb)
+	_stamina_panel.add_child(_stamina_bar)
+
+	# Bottom-right low-opacity attribution watermark
+	_attribution_label = Label.new()
+	_attribution_label.text = "© OpenStreetMap · Open-Meteo CC BY 4.0"
+	_attribution_label.anchor_left = 1.0
+	_attribution_label.anchor_right = 1.0
+	_attribution_label.anchor_top = 1.0
+	_attribution_label.anchor_bottom = 1.0
+	_attribution_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_attribution_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_attribution_label.offset_right = -12.0
+	_attribution_label.offset_bottom = -10.0
+	_attribution_label.add_theme_font_size_override("font_size", 10)
+	_attribution_label.modulate = Color(1.0, 1.0, 1.0, 0.55)
+	add_child(_attribution_label)
+
+	# Location toast
+	_toast_panel = PanelContainer.new()
+	_toast_panel.theme = _theme
+	_toast_panel.visible = false
+	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_panel.anchor_left = 0.5
+	_toast_panel.anchor_right = 0.5
+	_toast_panel.anchor_top = 0.14
+	_toast_panel.anchor_bottom = 0.14
+	_toast_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	add_child(_toast_panel)
+
+	_toast_label = Label.new()
+	_toast_label.add_theme_font_size_override("font_size", 14)
+	_toast_panel.add_child(_toast_label)
 
 	# Center setup modal panel
 	_modal_panel = PanelContainer.new()
+	_modal_panel.theme = _theme
 	_modal_panel.visible = false
 	_modal_panel.anchor_left = 0.5
 	_modal_panel.anchor_right = 0.5
 	_modal_panel.anchor_top = 0.5
 	_modal_panel.anchor_bottom = 0.5
-	_modal_panel.offset_left = -240.0
-	_modal_panel.offset_right = 240.0
-	_modal_panel.offset_top = -190.0
-	_modal_panel.offset_bottom = 190.0
-	_modal_panel.add_theme_stylebox_override("panel", bg_style)
+	_modal_panel.offset_left = -250.0
+	_modal_panel.offset_right = 250.0
+	_modal_panel.offset_top = -195.0
+	_modal_panel.offset_bottom = 195.0
 	add_child(_modal_panel)
 
 	var modal_vbox: VBoxContainer = VBoxContainer.new()
@@ -292,6 +534,7 @@ func _build_ui() -> void:
 
 	var title_lbl: Label = Label.new()
 	title_lbl.text = "Go Outside Setup"
+	title_lbl.add_theme_font_size_override("font_size", 15)
 	modal_vbox.add_child(title_lbl)
 
 	var addr_row: HBoxContainer = HBoxContainer.new()
@@ -309,6 +552,7 @@ func _build_ui() -> void:
 
 	_search_status_label = Label.new()
 	_search_status_label.add_theme_font_size_override("font_size", 11)
+	_search_status_label.modulate = Color(0.8, 0.82, 0.86, 0.85)
 	modal_vbox.add_child(_search_status_label)
 
 	var coord_row: HBoxContainer = HBoxContainer.new()
@@ -397,9 +641,26 @@ func _build_ui() -> void:
 	_step_out_button.text = "Step Out"
 	_step_out_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_step_out_button.pressed.connect(_on_step_out_pressed)
+	var cta_norm: StyleBoxFlat = _make_glass_style(Color(0.91, 0.659, 0.353, 0.92), Color(1.0, 1.0, 1.0, 0.25), 6, 12, 7)
+	var cta_hover: StyleBoxFlat = _make_glass_style(Color(0.95, 0.72, 0.42, 1.0), Color(1.0, 1.0, 1.0, 0.4), 6, 12, 7)
+	_step_out_button.add_theme_stylebox_override("normal", cta_norm)
+	_step_out_button.add_theme_stylebox_override("hover", cta_hover)
+	_step_out_button.add_theme_color_override("font_color", Color(0.06, 0.07, 0.09, 1.0))
+	_step_out_button.add_theme_color_override("font_hover_color", Color(0.04, 0.05, 0.06, 1.0))
 	action_row.add_child(_step_out_button)
 
 	_close_button = Button.new()
 	_close_button.text = "Close"
 	_close_button.pressed.connect(func() -> void: set_modal_visible(false))
 	action_row.add_child(_close_button)
+
+	# Full-screen reveal fade overlay
+	_fade_rect = ColorRect.new()
+	_fade_rect.visible = false
+	_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fade_rect.anchor_left = 0.0
+	_fade_rect.anchor_top = 0.0
+	_fade_rect.anchor_right = 1.0
+	_fade_rect.anchor_bottom = 1.0
+	_fade_rect.color = Color(0.04, 0.05, 0.06, 0.0)
+	add_child(_fade_rect)

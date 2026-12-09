@@ -186,26 +186,20 @@ static func build_chunk_buildings_buffers(
 
 		_append_building_walls(fp, base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices)
 
-		# Base Stone Plinth (1.15m height on buildings >= 5.0m)
+		# Footprint-conforming Base Stone Plinth (1.15m height on buildings >= 5.0m)
 		if height_m >= 5.0:
+			var plinth_fp: PackedVector2Array = _offset_polygon_outward(fp, 0.10)
 			var plinth_col: Color = Color(base_rgb.r * 0.78, base_rgb.g * 0.78, base_rgb.b * 0.78, 0.65)
-			_append_oriented_box(
-				Vector3(center_xz.x, base_y + 0.575, center_xz.y),
-				Vector3(half_ext.x * 2.0 + 0.14, 1.15, half_ext.y * 2.0 + 0.14),
-				yaw,
-				plinth_col,
-				roof_uv2,
+			_append_extruded_band(
+				plinth_fp, base_y - 1.2, 2.35, plinth_col, roof_uv2,
 				verts, normals, uvs, uv2s, colors, indices
 			)
 
-		# Overhanging Roof Cornice Cap (0.38m thick slab overhanging by +0.25m)
+		# Footprint-conforming Overhanging Roof Cornice Cap (0.38m thick slab overhanging by +0.26m)
+		var cornice_fp: PackedVector2Array = _offset_polygon_outward(fp, 0.26)
 		var cornice_col: Color = Color(base_rgb.r * 0.88, base_rgb.g * 0.88, base_rgb.b * 0.88, 0.90)
-		_append_oriented_box(
-			Vector3(center_xz.x, base_y + height_m + 0.19, center_xz.y),
-			Vector3(half_ext.x * 2.0 + 0.50, 0.38, half_ext.y * 2.0 + 0.50),
-			yaw,
-			cornice_col,
-			roof_uv2,
+		_append_extruded_band(
+			cornice_fp, base_y + height_m - 0.32, 0.32, cornice_col, roof_uv2,
 			verts, normals, uvs, uv2s, colors, indices
 		)
 
@@ -271,6 +265,69 @@ static func build_chunk_buildings_buffers(
 		},
 		"colliders": colliders,
 	}
+
+
+static func _offset_polygon_outward(fp: PackedVector2Array, dist: float) -> PackedVector2Array:
+	var n: int = fp.size()
+	var out: PackedVector2Array = PackedVector2Array()
+	out.resize(n)
+	for i: int in range(n):
+		var prev_p: Vector2 = fp[(i - 1 + n) % n]
+		var curr_p: Vector2 = fp[i]
+		var next_p: Vector2 = fp[(i + 1) % n]
+
+		var e0: Vector2 = (curr_p - prev_p).normalized()
+		var e1: Vector2 = (next_p - curr_p).normalized()
+		var n0: Vector2 = Vector2(e0.y, -e0.x)
+		var n1: Vector2 = Vector2(e1.y, -e1.x)
+
+		var bisector: Vector2 = n0 + n1
+		var len_sq: float = bisector.length_squared()
+		if len_sq < 1e-5:
+			out[i] = curr_p + n0 * dist
+		else:
+			var miter_dir: Vector2 = bisector / sqrt(len_sq)
+			var denom: float = maxf(miter_dir.dot(n0), 0.35)
+			var miter_len: float = minf(dist / denom, dist * 2.5)
+			out[i] = curr_p + miter_dir * miter_len
+	return out
+
+
+static func _append_extruded_band(
+	fp: PackedVector2Array,
+	y_bot: float,
+	band_h: float,
+	col: Color,
+	uv2_val: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	uv2s: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var n: int = fp.size()
+	var y_top: float = y_bot + band_h
+
+	for i: int in range(n):
+		var p0: Vector2 = fp[i]
+		var p1: Vector2 = fp[(i + 1) % n]
+		var edge: Vector2 = p1 - p0
+		if edge.length_squared() < 0.0025:
+			continue
+		var out_n2: Vector2 = Vector2(edge.y, -edge.x).normalized()
+		var normal: Vector3 = Vector3(out_n2.x, 0.0, out_n2.y)
+		_append_quad_checked(
+			Vector3(p0.x, y_bot, p0.y),
+			Vector3(p1.x, y_bot, p1.y),
+			Vector3(p1.x, y_top, p1.y),
+			Vector3(p0.x, y_top, p0.y),
+			normal, col, uv2_val,
+			verts, normals, uvs, uv2s, colors, indices
+		)
+
+	_append_flat_roof(fp, y_top, col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+
 
 
 static func _append_oriented_box(

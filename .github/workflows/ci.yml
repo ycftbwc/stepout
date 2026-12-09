@@ -92,6 +92,9 @@ jobs:
           cp -r "${{ runner.temp }}/stepout-toolchain/gdUnit4" addons/gdUnit4
           echo "${{ runner.temp }}/stepout-toolchain" >> "$GITHUB_PATH"
 
+      - name: Verify bundled assets and atlas sizes
+        run: python3 tools/assets/verify_assets.py
+
       - name: Import Godot project resources
         run: godot --headless --path . --import --quit
 
@@ -246,6 +249,34 @@ jobs:
           ARCH=x86_64 "${{ runner.temp }}/stepout-toolchain/appimagetool/AppRun" --no-appstream \
             build/AppDir build/StepOut-x86_64.AppImage
           chmod +x build/StepOut-x86_64.AppImage
+
+      - name: Smoke test standalone embedded stepout.x86_64 binary under xvfb + llvmpipe
+        run: |
+          mkdir -p ci_artifacts/binary_check
+          LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            xvfb-run -a -s "-screen 0 1280x720x24" \
+            ./build/tarball/stepout/stepout.x86_64 \
+            --audio-driver Dummy -- --ci-smoke --out-dir="${PWD}/ci_artifacts/binary_check"
+          python3 - <<'PY'
+          import json
+          import pathlib
+
+          cam = pathlib.Path("ci_artifacts/binary_check/cam_01.png")
+          assert cam.is_file() and cam.stat().st_size > 1024, f"Binary cam_01.png invalid: {cam}"
+          tel = json.loads(pathlib.Path("ci_artifacts/binary_check/telemetry.json").read_text(encoding="utf-8"))
+          print("Binary Telemetry:", json.dumps(tel, indent=2))
+          assert tel.get("renderer") == "opengl3", f"Unexpected binary renderer: {tel.get('renderer')}"
+          assert float(tel.get("rss_mb_peak", 999999)) <= 1300.0
+          assert int(tel.get("draw_calls_max", 99999)) <= 90, f"Binary draw calls > 90: {tel.get('draw_calls_max')}"
+          assert int(tel.get("triangles_max", 9999999)) <= 85000, f"Binary tris > 85000: {tel.get('triangles_max')}"
+          assert int(tel.get("origin_buildings", 0)) >= 6, f"Binary missing fixture buildings: {tel.get('origin_buildings')}"
+          assert int(tel.get("origin_roads", 0)) >= 3, f"Binary missing fixture roads: {tel.get('origin_roads')}"
+          PY
+
+          LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            xvfb-run -a -s "-screen 0 1280x720x24" \
+            ./build/tarball/stepout/stepout.x86_64 \
+            --audio-driver Dummy -- --ci-switch-test --out-dir="${PWD}/ci_artifacts/binary_check"
 
       - name: Smoke test StepOut-x86_64.AppImage under xvfb + llvmpipe
         run: |

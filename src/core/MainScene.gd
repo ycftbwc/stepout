@@ -11,6 +11,7 @@ var adaptive_quality: AdaptiveQuality
 var perf_overlay: PerfOverlay
 var go_outside: GoOutsideController
 var hud_node: GoOutsideHud
+var _ambient_player: AudioStreamPlayer
 
 var _ci_phase1: bool = false
 var _ci_smoke: bool = false
@@ -48,6 +49,11 @@ func _ready() -> void:
 		_run_ci_switch_test.call_deferred()
 	elif _ci_phase1 or _ci_smoke:
 		_run_ci_capture.call_deferred()
+	else:
+		_start_ambient_audio()
+		if hud_node != null:
+			hud_node.play_reveal_fade()
+			hud_node.show_location_toast("Sample District · Ready")
 
 
 func _process(_delta: float) -> void:
@@ -55,10 +61,17 @@ func _process(_delta: float) -> void:
 		return
 	if player != null and third_person_cam != null:
 		player.camera_yaw_rad = third_person_cam.yaw_rad
+		if hud_node != null:
+			hud_node.set_compass_yaw(third_person_cam.yaw_rad)
+			hud_node.set_stamina(player.stamina)
 	if player != null and chunk_streamer != null:
 		player.floor_safety_y = chunk_streamer.get_chunk_height_at(player.position)
 		chunk_streamer.update_player_position(player.position)
 	_sync_environment()
+	if render_env_ctrl != null and third_person_cam != null and go_outside != null:
+		var rain_val: float = float(go_outside.current_weather.get("rain_intensity", 0.0))
+		render_env_ctrl.update_rain_camera(third_person_cam.get_camera(), rain_val)
+		_update_ambient_audio(rain_val)
 	if perf_overlay != null and chunk_streamer != null:
 		perf_overlay.set_active_chunks(chunk_streamer.get_active_chunk_count())
 
@@ -106,7 +119,7 @@ func _on_location_loading(_label: String) -> void:
 	_sync_hud_status()
 
 
-func _on_location_ready(_status_text: String, _is_live_osm: bool) -> void:
+func _on_location_ready(status_text: String, _is_live_osm: bool) -> void:
 	if player != null and go_outside != null:
 		player.position = go_outside.doorstep_local_pos
 		player.floor_safety_y = go_outside.doorstep_local_pos.y - 0.5
@@ -117,11 +130,59 @@ func _on_location_ready(_status_text: String, _is_live_osm: bool) -> void:
 		third_person_cam.snap_to_target()
 	_sync_environment()
 	_sync_hud_status()
+	if not (_ci_phase1 or _ci_smoke or _ci_switch_test) and hud_node != null:
+		hud_node.play_reveal_fade()
+		hud_node.show_location_toast(status_text)
 
 
 func _on_hud_modal_toggled(is_open: bool) -> void:
 	if third_person_cam != null:
 		third_person_cam.orbit_enabled = not is_open
+
+
+func _start_ambient_audio() -> void:
+	if _ambient_player != null:
+		return
+	_ambient_player = AudioStreamPlayer.new()
+	_ambient_player.name = "AmbientAudioPlayer"
+	_ambient_player.volume_db = -28.0
+	_ambient_player.stream = _create_ambient_wav()
+	add_child(_ambient_player)
+	_ambient_player.play()
+
+
+func _update_ambient_audio(rain_val: float) -> void:
+	if _ambient_player == null:
+		return
+	var target_db: float = lerpf(-28.0, -15.0, clampf(rain_val, 0.0, 1.0))
+	_ambient_player.volume_db = target_db
+
+
+static func _create_ambient_wav() -> AudioStreamWAV:
+	var sample_rate: int = 16000
+	var num_samples: int = sample_rate * 2 # 2s seamless breeze/rain loop
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(num_samples)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var seed_val: int = 1337
+	for i: int in range(num_samples):
+		seed_val = (seed_val * 1103515245 + 12345) & 0x7FFFFFFF
+		var rnd: float = (float(seed_val % 2000) / 1000.0) - 1.0
+		lp1 = lerpf(lp1, rnd, 0.14)
+		lp2 = lerpf(lp2, lp1, 0.25)
+		var gust: float = 0.65 + 0.35 * sin((float(i) / float(num_samples)) * TAU)
+		var s: float = clampf(lp2 * gust * 0.45, -1.0, 1.0)
+		data[i] = int(roundf((s * 0.5 + 0.5) * 255.0))
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_8_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = num_samples
+	wav.data = data
+	return wav
 
 
 func _build_scene_tree() -> void:
@@ -188,6 +249,8 @@ func _on_preset_applied(effective_preset: int, _render_scale: float) -> void:
 func _on_shed_changed(_shed_level: int) -> void:
 	if chunk_streamer != null and adaptive_quality != null:
 		chunk_streamer.set_ring1_enabled(adaptive_quality.ring1_enabled)
+	if render_env_ctrl != null and adaptive_quality != null:
+		render_env_ctrl.set_shadows_allowed(adaptive_quality.shed_level < 2)
 
 
 func _parse_cmdline_args() -> void:
@@ -278,7 +341,6 @@ func _run_ci_switch_test() -> void:
 func _run_ci_capture() -> void:
 	DirAccess.make_dir_recursive_absolute(_ci_out_dir)
 
-	# Shot 1 / Smoke uses Noon Clear baseline
 	go_outside.set_time_and_weather_override(
 		GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
 		{"wetness": 0.0, "rain_intensity": 0.0, "cloud_cover": 0.15, "visibility_m": 24000.0, "weather_label": "Clear"}
@@ -330,6 +392,7 @@ func _run_ci_capture() -> void:
 		var base_p: Vector3 = player.position
 
 		# 1. Street eye-level day (Noon clear)
+		render_env_ctrl.update_rain_camera(ci_cam, 0.0)
 		await _capture_angle(
 			ci_cam,
 			base_p + Vector3(2.8, 1.8, 16.0),
@@ -338,7 +401,7 @@ func _run_ci_capture() -> void:
 			screenshots
 		)
 
-		# 2. Street eye-level rain dusk (~20:05 UTC sunset + wet puddles + lit open shops)
+		# 2. Street eye-level rain dusk (~20:05 UTC sunset + wet puddles + lit open shops + rain streaks)
 		var dusk_unix: int = GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC + 29100
 		go_outside.set_time_and_weather_override(
 			dusk_unix,
@@ -346,6 +409,7 @@ func _run_ci_capture() -> void:
 		)
 		_sync_environment()
 		_sync_hud_status()
+		render_env_ctrl.update_rain_camera(ci_cam, 0.7)
 		await _capture_angle(
 			ci_cam,
 			base_p + Vector3(2.8, 1.8, 16.0),
@@ -362,6 +426,7 @@ func _run_ci_capture() -> void:
 		render_env_ctrl.apply_preset(adaptive_quality.effective_preset)
 		_sync_environment()
 		_sync_hud_status()
+		render_env_ctrl.update_rain_camera(ci_cam, 0.0)
 
 		# 3. Intersection elevated (12m height, ~35 deg downward pitch)
 		await _capture_angle(
@@ -432,6 +497,8 @@ func _capture_angle(
 	out_list: Array[String]
 ) -> void:
 	cam.look_at_from_position(cam_pos, look_target, Vector3.UP)
+	if render_env_ctrl != null and go_outside != null:
+		render_env_ctrl.update_rain_camera(cam, float(go_outside.current_weather.get("rain_intensity", 0.0)))
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var img: Image = get_viewport().get_texture().get_image()

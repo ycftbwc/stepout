@@ -34,7 +34,7 @@ func test_building_and_terrain_mesh_buffers_from_fixture() -> void:
 	heights.resize(1089)
 	heights.fill(0.0)
 
-	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(heights, roads, Vector3.ZERO)
+	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(heights, roads, Vector3.ZERO, 200.0, buildings)
 	var terrain_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("mesh_buffers", {}), false)
 	assert_int(terrain_arrays.size()).is_equal(Mesh.ARRAY_MAX)
 	var t_verts: PackedVector3Array = terrain_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
@@ -63,6 +63,8 @@ func test_chunk_streamer_rings_rebase_and_zero_orphans() -> void:
 	)
 
 	streamer.update_player_position(Vector3(10.0, 0.0, 10.0))
+	var prop_counts: Dictionary = streamer.get_pooled_prop_counts()
+	assert_int(int(prop_counts.get("trees", -1))).is_greater_equal(0)
 	assert_int(streamer.get_active_chunk_count()).is_equal(9)
 	assert_int(streamer.get_impostor_chunk_count()).is_equal(16)
 
