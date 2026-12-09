@@ -38,7 +38,7 @@
 | `assets/meshes/cc0/lamp/streetlight.glb` | CC0 curved streetlamp (`1,028` tris) | `https://github.com/trebeljahr/quaternius-showcase/blob/main/public/glb/street_pack/Streetlight_Single.glb` | **CC0 1.0** |
 | `assets/meshes/cc0/car/sedan.glb` | CC0 low-poly sculpted street car (`brasa.glb`) | `https://github.com/kayquer/scitizia-frota-64/blob/main/modelos/brasa.glb` | **CC0 1.0** |
 
-*Atlas Sources:* Terrain, asphalt, sidewalk, cobblestone, brickwork, lime plaster, and slate roof channels in `assets/atlases/*` combine **Poly Haven CC0** 1K photography (`asphalt_02`, `concrete_floor_02`, `leafy_grass`, `cobblestone_floor_01`, `plaster_brick_01`, `red_brick`, `grey_roof_01` — `https://api.polyhaven.com`) with orthographic window/storefront cutouts generated cleanly via Gemini `image-generator`.
+*Atlas Sources:* Terrain, asphalt, sidewalk, cobblestone, brickwork, lime plaster, architectural concrete, and slate roof channels in `assets/atlases/*` combine **Poly Haven CC0** 1K photography (`asphalt_04`, `concrete_floor_02`, `leafy_grass`, `cobblestone_floor_01`, `concrete`, `plaster_brick_01`, `red_brick`, `grey_roof_01` — `https://api.polyhaven.com`) with orthographic window/storefront cutouts generated cleanly via Gemini `image-generator`.
 
 ---
 

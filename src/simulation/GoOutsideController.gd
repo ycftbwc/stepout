@@ -110,7 +110,7 @@ func configure_location(
 		_load_osm_fixture(true)
 		var surr_b: Dictionary = {}
 		var surr_r: Dictionary = {}
-		_build_procedural_district_into("paris_surround_488566", surr_b, surr_r, true, 115.4, 100.0)
+		_build_procedural_district_into("paris_surround_488566", surr_b, surr_r, true, 115.4, 100.0, true)
 		_cache_mutex.lock()
 		_chunk_buildings = surr_b
 		_chunk_roads = surr_r
@@ -240,15 +240,21 @@ func _worker_load_location(
 		var d_lon: float = 230.0 / maxf(1.0, proj.lon_m_per_deg)
 		var bbox: String = "%.6f,%.6f,%.6f,%.6f" % [lat_deg - d_lat, lon_deg - d_lon, lat_deg + d_lat, lon_deg + d_lon]
 		var osm_cache_key: String = "%.4f_%.4f" % [lat_deg, lon_deg]
-		var osm_cache_path: String = XdgPaths.get_cache_dir().path_join("raw_osm").path_join("area_%s.json" % osm_cache_key)
+		var osm_cache_dir: String = XdgPaths.get_cache_dir().path_join("raw_osm")
+		DirAccess.make_dir_recursive_absolute(osm_cache_dir)
+		var osm_cache_path: String = osm_cache_dir.path_join("area_%s.json" % osm_cache_key)
 		var osm_text: String = ""
 		if FileAccess.file_exists(osm_cache_path):
 			osm_text = FileAccess.get_file_as_string(osm_cache_path)
 		else:
-			var query: String = "[out:json][timeout:10];(way[\"building\"](%s);way[\"highway\"](%s);node[\"amenity\"](%s);node[\"shop\"](%s););out body;>;out skel qt;" % [
+			var query: String = "[out:json][timeout:14];(way[\"building\"](%s);way[\"highway\"](%s);node[\"amenity\"](%s);node[\"shop\"](%s););out body;>;out skel qt;" % [
 				bbox, bbox, bbox, bbox
 			]
-			var osm_resp: Dictionary = http.fetch_sync(OverpassClient.ENDPOINT, HTTPClient.METHOD_POST, query, PackedStringArray(), 6000)
+			var osm_headers: PackedStringArray = PackedStringArray(["Content-Type: application/x-www-form-urlencoded"])
+			var osm_body: String = "data=" + query.uri_encode()
+			var osm_resp: Dictionary = http.fetch_sync(OverpassClient.ENDPOINT, HTTPClient.METHOD_POST, osm_body, osm_headers, 16000)
+			if not bool(osm_resp.get("ok", false)) or (osm_resp.get("body", PackedByteArray()) as PackedByteArray).is_empty():
+				osm_resp = http.fetch_sync("https://overpass.kumi.systems/api/interpreter", HTTPClient.METHOD_POST, osm_body, osm_headers, 16000)
 			if bool(osm_resp.get("ok", false)):
 				osm_text = (osm_resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
 				if not osm_text.is_empty():
@@ -276,6 +282,7 @@ func _worker_load_location(
 				status_msg = "Live OSM (%.4f, %.4f)" % [lat_deg, lon_deg]
 
 		# 4) Nominatim reverse geocode (cached) so player always knows city/district/street
+		DirAccess.make_dir_recursive_absolute(XdgPaths.get_cache_dir())
 		var rev_cache_path: String = XdgPaths.get_cache_dir().path_join("rev_%.4f_%.4f.json" % [lat_deg, lon_deg])
 		var rev_dict: Dictionary = {}
 		if FileAccess.file_exists(rev_cache_path):
@@ -310,7 +317,7 @@ func _worker_load_location(
 	var fix_dem: Image = null
 	if not is_live:
 		if is_default_paris:
-			_build_procedural_district_into("paris_surround_488566", new_buildings, new_roads, true, 115.4, 100.0)
+			_build_procedural_district_into("paris_surround_488566", new_buildings, new_roads, true, 115.4, 100.0, true)
 			var paris_anchor: Vector2 = GeoProjection.snap_region_anchor(lat_deg, lon_deg)
 			var fix_proj: GeoProjection = GeoProjection.new(paris_anchor.x, paris_anchor.y, 10.0)
 			var parsed_fix: Dictionary = _parse_osm_fixture_with_proj(fix_proj)
@@ -324,7 +331,7 @@ func _worker_load_location(
 				resolved_place = "Châtelet · Paris, FR"
 			status_msg = DEFAULT_LABEL
 		else:
-			_build_procedural_district_into(GeoProjection.region_id(anchor), new_buildings, new_roads)
+			_build_procedural_district_into(GeoProjection.region_id(anchor), new_buildings, new_roads, false, 100.0, 100.0, false, resolved_street)
 			status_msg = "Procedural District (%.4f, %.4f)" % [lat_deg, lon_deg]
 
 	var base_offset: float = 0.0
@@ -680,14 +687,17 @@ func _build_procedural_district_into(
 	out_r: Dictionary,
 	skip_origin: bool = false,
 	avenue_x: float = 100.0,
-	avenue_z: float = 100.0
+	avenue_z: float = 100.0,
+	is_paris: bool = false,
+	resolved_street: String = ""
 ) -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = hash(reg_id)
 
 	var roof_choices: PackedStringArray = PackedStringArray(["flat", "gabled", "hipped"])
-	var street_names_ew: PackedStringArray = PackedStringArray(["Rue de Rivoli", "Avenue Victoria", "Rue Saint-Antoine", "Boulevard Morland"])
-	var street_names_ns: PackedStringArray = PackedStringArray(["Rue Saint-Martin", "Boulevard Sébastopol", "Rue du Temple", "Rue de Turenne"])
+	var material_choices: PackedStringArray = PackedStringArray(["brick", "plaster", "concrete", "stone"])
+	var street_names_ew: PackedStringArray = PackedStringArray(["Rue de Rivoli", "Avenue Victoria", "Rue Saint-Antoine", "Boulevard Morland"]) if is_paris else PackedStringArray(["Central Boulevard", "Market Street", "Station Road", "Park Avenue"])
+	var street_names_ns: PackedStringArray = PackedStringArray(["Rue Saint-Martin", "Boulevard Sébastopol", "Rue du Temple", "Rue de Turenne"]) if is_paris else PackedStringArray(["Main Avenue", "Cross Avenue", "Harbor Street", "Civic Way"])
 	var stone_tones: PackedStringArray = PackedStringArray(["#c8beae", "#b7a38e", "#d4cab8", "#a89886", "#9f8772"])
 	var b_id: int = 90000
 	var r_id: int = 80000
@@ -701,6 +711,8 @@ func _build_procedural_district_into(
 			var buildings: Array[Dictionary] = []
 
 			var ew_name: String = street_names_ew[absi(cz) % street_names_ew.size()]
+			if not is_paris and not resolved_street.is_empty() and key == Vector2i.ZERO:
+				ew_name = resolved_street
 			var ns_name: String = street_names_ns[absi(cx) % street_names_ns.size()]
 			roads.append({
 				"id": r_id,
@@ -734,34 +746,47 @@ func _build_procedural_district_into(
 				Rect2(x_right, z_bot, maxf(24.0, 184.0 - x_right), maxf(24.0, 184.0 - z_bot)),
 			]
 			for q_rect: Rect2 in quadrants:
-				var bw: float = minf(q_rect.size.x, rng.randf_range(26.0, 44.0))
-				var bd: float = minf(q_rect.size.y, rng.randf_range(22.0, 38.0))
-				var qx: float = q_rect.position.x + rng.randf_range(0.0, maxf(0.0, q_rect.size.x - bw))
-				var qz: float = q_rect.position.y + rng.randf_range(0.0, maxf(0.0, q_rect.size.y - bd))
-				var levels: int = rng.randi_range(3, 6)
-				var roof: String = roof_choices[rng.randi_range(0, roof_choices.size() - 1)]
-				var is_shop: bool = rng.randf() < 0.55
-				var col_hex: String = stone_tones[rng.randi_range(0, stone_tones.size() - 1)]
-				var fp: PackedVector2Array = PackedVector2Array([
-					Vector2(qx, qz),
-					Vector2(qx + bw, qz),
-					Vector2(qx + bw, qz + bd),
-					Vector2(qx, qz + bd),
-				])
-				buildings.append({
-					"id": b_id,
-					"name": "",
-					"addr_street": ew_name,
-					"addr_city": "",
-					"footprint_enu": fp,
-					"levels": levels,
-					"height_m": float(levels) * 3.1,
-					"roof_shape": roof,
-					"colour": col_hex,
-					"material": "plaster" if is_shop else "brick",
-					"tags": {"shop": "convenience"} if is_shop else {"building": "apartments"},
-				})
-				b_id += 1
+				var sub_count: int = rng.randi_range(2, 3)
+				var split_horiz: bool = q_rect.size.x >= q_rect.size.y
+				var slot_gap: float = 4.0
+				for s_idx: int in range(sub_count):
+					var sub_rect: Rect2
+					if split_horiz:
+						var slot_w: float = (q_rect.size.x - slot_gap * float(sub_count - 1)) / float(sub_count)
+						sub_rect = Rect2(q_rect.position.x + float(s_idx) * (slot_w + slot_gap), q_rect.position.y, maxf(10.0, slot_w), q_rect.size.y)
+					else:
+						var slot_h: float = (q_rect.size.y - slot_gap * float(sub_count - 1)) / float(sub_count)
+						sub_rect = Rect2(q_rect.position.x, q_rect.position.y + float(s_idx) * (slot_h + slot_gap), q_rect.size.x, maxf(10.0, slot_h))
+
+					var bw: float = clampf(sub_rect.size.x * rng.randf_range(0.76, 0.96), 8.0, sub_rect.size.x)
+					var bd: float = clampf(sub_rect.size.y * rng.randf_range(0.74, 0.96), 8.0, sub_rect.size.y)
+					var qx: float = sub_rect.position.x + rng.randf_range(0.0, maxf(0.0, sub_rect.size.x - bw))
+					var qz: float = sub_rect.position.y + rng.randf_range(0.0, maxf(0.0, sub_rect.size.y - bd))
+					var levels: int = rng.randi_range(2, 8)
+					var roof: String = roof_choices[rng.randi_range(0, roof_choices.size() - 1)]
+					var mat: String = material_choices[rng.randi_range(0, material_choices.size() - 1)]
+					var is_shop: bool = (s_idx == 0 and rng.randf() < 0.65) or rng.randf() < 0.35
+					var col_hex: String = stone_tones[rng.randi_range(0, stone_tones.size() - 1)]
+					var fp: PackedVector2Array = PackedVector2Array([
+						Vector2(qx, qz),
+						Vector2(qx + bw, qz),
+						Vector2(qx + bw, qz + bd),
+						Vector2(qx, qz + bd),
+					])
+					buildings.append({
+						"id": b_id,
+						"name": "",
+						"addr_street": ew_name,
+						"addr_city": "",
+						"footprint_enu": fp,
+						"levels": levels,
+						"height_m": float(levels) * 3.1,
+						"roof_shape": roof,
+						"colour": col_hex,
+						"material": mat,
+						"tags": {"shop": "convenience"} if is_shop else {"building": "apartments"},
+					})
+					b_id += 1
 
 			out_r[key] = roads
 			out_b[key] = buildings

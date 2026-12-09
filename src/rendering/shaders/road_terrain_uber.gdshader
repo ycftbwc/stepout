@@ -32,7 +32,8 @@ void fragment() {
 		spec = mix(0.35, 0.68, u_wetness);
 	} else if (is_asphalt) {
 		vec2 as_uv = vec2(0.02, 0.02) + fract(v_wpos_xz * 0.20) * 0.46;
-		vec4 tex = texture(tex_albedo, as_uv);
+		vec2 as_uv2 = vec2(0.02, 0.02) + fract(v_wpos_xz * 0.073 + vec2(0.37, 0.61)) * 0.46;
+		vec4 tex = mix(texture(tex_albedo, as_uv), texture(tex_albedo, as_uv2), 0.36);
 		vec4 orm = texture(tex_orm, as_uv);
 		if (u_detail_level > 0.5) {
 			NORMAL_MAP = texture(tex_normal, as_uv).rgb;
@@ -40,10 +41,11 @@ void fragment() {
 		}
 		float lane_u = abs(fract(UV.x * 2.0) - 0.5) * 2.0;
 		float tire_track = smoothstep(0.18, 0.55, lane_u) * (1.0 - smoothstep(0.55, 0.88, lane_u));
+		float patch_var = 0.94 + 0.06 * sin(v_wpos_xz.x * 0.13 + v_wpos_xz.y * 0.17) * cos(v_wpos_xz.x * 0.05 - v_wpos_xz.y * 0.07);
 		float puddle = smoothstep(0.45, 0.85, orm.b) * u_wetness;
 		float darken = mix(1.0, 0.62, u_wetness * (0.65 + 0.35 * puddle));
 
-		albedo = tex.rgb * COLOR.rgb * mix(1.0, 0.92, v_wear) * mix(1.0, 0.90, tire_track) * COLOR.a * darken;
+		albedo = tex.rgb * COLOR.rgb * mix(1.0, 0.92, v_wear) * mix(1.0, 0.90, tire_track) * patch_var * COLOR.a * darken;
 		rough = mix(orm.g, 0.08, puddle);
 		spec = mix(0.32, 0.78, u_wetness);
 	} else if (UV.y > 0.50) {

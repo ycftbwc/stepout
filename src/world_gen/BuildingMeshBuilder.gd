@@ -173,18 +173,14 @@ static func build_chunk_buildings_buffers(
 		elif open_state == OpeningHoursParser.OpenState.CLOSED:
 			open_ratio = 0.0
 
-		var btype: String = String(b.get("building", tags_dict.get("building", "yes"))).to_lower()
-		var wall_col_idx: float = 1.0
-		if btype in ["commercial", "office", "retail", "supermarket", "shop"]:
-			wall_col_idx = 0.0
-		elif btype in ["industrial", "warehouse", "factory", "garage"]:
-			wall_col_idx = 2.0
+		var wall_col_idx: float = _resolve_wall_col_idx(b, tags_dict, osm_id)
 		var wall_uv2: Vector2 = Vector2(wall_col_idx + bldg_seed, open_ratio)
 		var roof_uv2: Vector2 = Vector2(3.0 + bldg_seed, 0.0)
 		var hvac_uv2: Vector2 = Vector2(2.0 + bldg_seed, 0.0)
 		var base_rgb: Color = _resolve_building_color(b, osm_id)
+		var bay_width_m: float = 2.6 + (float(abs(osm_id) % 13) / 12.0) * 1.2
 
-		_append_building_walls(fp, base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices)
+		_append_building_walls(fp, base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices, bay_width_m)
 
 		# Deep grounded foundation plinth (-2.4m skirt, +0.34m sill so slopes never float & cafe doors stay clear)
 		if height_m >= 3.5:
@@ -431,7 +427,8 @@ static func _append_building_walls(
 	uvs: PackedVector2Array,
 	uv2s: PackedVector2Array,
 	colors: PackedColorArray,
-	indices: PackedInt32Array
+	indices: PackedInt32Array,
+	bay_width_m: float = 3.0
 ) -> void:
 	var n: int = fp.size()
 	var floors_v: float = maxf(1.0, roundf(height_m / FLOOR_HEIGHT_M))
@@ -448,7 +445,7 @@ static func _append_building_walls(
 
 		var out_n2: Vector2 = Vector2(edge.y, -edge.x).normalized()
 		var normal: Vector3 = Vector3(out_n2.x, 0.0, out_n2.y)
-		var u_tiles: float = maxf(1.0, roundf(edge_len / 3.0))
+		var u_tiles: float = maxf(1.0, roundf(edge_len / bay_width_m))
 
 		var b: int = verts.size()
 		verts.append(Vector3(p0.x, base_y, p0.y))
@@ -653,6 +650,33 @@ static func _append_impostor_prism(
 		indices.append(b + 3)
 
 
+static func _resolve_wall_col_idx(b: Dictionary, tags_dict: Dictionary, osm_id: int) -> float:
+	var mat_str: String = String(b.get("material", tags_dict.get("building:material", ""))).to_lower()
+	if mat_str in ["brick", "clinker", "terracotta"]:
+		return 2.0
+	if mat_str in ["glass", "concrete", "metal", "steel", "panel"]:
+		return 0.0
+	if mat_str in ["plaster", "stucco", "stone", "sandstone", "limestone"]:
+		return 1.0
+
+	var btype: String = String(b.get("building", tags_dict.get("building", "yes"))).to_lower()
+	if btype in ["commercial", "office", "retail", "supermarket", "shop", "civic", "public", "hospital"]:
+		return 0.0
+	if btype in ["industrial", "warehouse", "factory", "garage", "terrace"]:
+		return 2.0
+
+	var cstr: String = String(b.get("colour", tags_dict.get("building:colour", ""))).strip_edges()
+	if not cstr.is_empty() and Color.html_is_valid(cstr):
+		var c: Color = Color.html(cstr)
+		if c.r > c.b + 0.14 and c.r > 0.45:
+			return 2.0
+		if c.s < 0.15 and c.v < 0.65:
+			return 0.0
+		return 1.0
+
+	return float(abs(osm_id) % 3)
+
+
 static func _resolve_building_color(b: Dictionary, osm_id: int) -> Color:
 	var raw_col: Color = FACADE_SWATCHES[abs(osm_id) % FACADE_SWATCHES.size()]
 	if b.has("color") and b["color"] is Color:
@@ -661,9 +685,11 @@ static func _resolve_building_color(b: Dictionary, osm_id: int) -> Color:
 		var cstr: String = String(b.get("colour", "")).strip_edges()
 		if not cstr.is_empty() and Color.html_is_valid(cstr):
 			raw_col = Color.html(cstr)
-	var h: float = raw_col.h
+	var h_jitter: float = (float(abs(osm_id) % 17) / 16.0 - 0.5) * 0.04
+	var v_jitter: float = (float((abs(osm_id) / 17) % 11) / 10.0 - 0.5) * 0.10
+	var h: float = fposmod(raw_col.h + h_jitter, 1.0)
 	var s: float = minf(raw_col.s, 0.38)
-	var v: float = clampf(raw_col.v, 0.22, 0.82)
+	var v: float = clampf(raw_col.v + v_jitter, 0.22, 0.82)
 	return Color.from_hsv(h, s, v, 1.0)
 
 

@@ -4,7 +4,7 @@ extends Node3D
 
 const MIN_SPRING_LEN: float = 2.4
 const MAX_SPRING_LEN: float = 9.5
-const CAMERA_DIST_PRESETS: Array[float] = [3.4, 4.8, 7.2]
+const CAMERA_DIST_PRESETS: Array[float] = [3.6, 5.2, 7.6]
 
 @export var target: Node3D
 @export var mouse_sensitivity: float = 0.0028
@@ -24,7 +24,8 @@ var _cur_shoulder_h: float = 1.54
 var _bob_phase: float = 0.0
 var _idle_mouse_timer: float = 0.0
 var _cam_preset_idx: int = 1
-var _target_spring_len: float = 4.8
+var _target_spring_len: float = 5.2
+var _excluded_target_rid: RID = RID()
 
 
 func _ready() -> void:
@@ -86,14 +87,14 @@ func _process(delta: float) -> void:
 		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, _target_spring_len, clampf(10.0 * delta, 0.0, 1.0))
 
 	if target != null and is_instance_valid(target):
-		# Gentle GTA camera auto-follow after brief mouse inactivity while running
-		if orbit_enabled and delta > 0.0 and _idle_mouse_timer > 0.75 and target is PlayerController:
+		# Gentle GTA camera auto-follow after brief mouse inactivity while running forward
+		if orbit_enabled and delta > 0.0 and _idle_mouse_timer > 1.8 and target is PlayerController:
 			var pc: PlayerController = target as PlayerController
 			var hv: Vector2 = Vector2(pc.velocity.x, pc.velocity.z)
-			if hv.length() > 1.8 and absf(Input.get_action_strength(&"move_back")) < 0.1:
+			if hv.length() > 1.8 and Input.get_action_strength(&"move_forward") > 0.25 and Input.get_action_strength(&"move_back") < 0.05:
 				var move_yaw: float = atan2(-hv.x, -hv.y)
 				var diff: float = angle_difference(yaw_rad, move_yaw)
-				if absf(diff) > 0.08 and absf(diff) < 2.2:
+				if absf(diff) > 0.08 and absf(diff) < 1.10:
 					yaw_rad = lerp_angle(yaw_rad, move_yaw, clampf(auto_follow_strength * 0.45 * delta, 0.0, 1.0))
 
 		var desired_pos: Vector3 = _get_target_pivot_pos(delta)
@@ -189,6 +190,12 @@ func _ensure_children() -> void:
 		_spring_arm.spring_length = _target_spring_len
 		_spring_arm.collision_mask = 1
 		add_child(_spring_arm)
+
+	if _spring_arm != null and target != null and is_instance_valid(target) and target is PhysicsBody3D and target.is_inside_tree():
+		var body_rid: RID = (target as PhysicsBody3D).get_rid()
+		if _excluded_target_rid != body_rid:
+			_spring_arm.add_excluded_object(body_rid)
+			_excluded_target_rid = body_rid
 
 	if _camera == null:
 		_camera = _spring_arm.get_node_or_null("Camera3D") as Camera3D

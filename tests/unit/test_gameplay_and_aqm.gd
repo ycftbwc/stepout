@@ -138,3 +138,49 @@ func test_overpass_street_name_and_live_location_context() -> void:
 	assert_float(absf(float(ctx.get("lat", 0.0)) - GoOutsideController.DEFAULT_LAT)).is_less(0.02)
 	assert_float(absf(float(ctx.get("lon", 0.0)) - GoOutsideController.DEFAULT_LON)).is_less(0.02)
 	ctrl.free()
+
+
+func test_chunk_streamer_car_color_invariance_and_lamp_cleanup() -> void:
+	var cs: ChunkStreamer = ChunkStreamer.new()
+	cs.use_threads = false
+	cs._ready()
+
+	var pos_a: Vector3 = Vector3(12.5, 0.0, -8.0)
+	var pos_b: Vector3 = Vector3(44.0, 0.0, 19.5)
+	var col_a: Color = ChunkStreamer.get_car_color_for_world_pos(Vector2i(0, 0), pos_a)
+	var col_b: Color = ChunkStreamer.get_car_color_for_world_pos(Vector2i(1, -2), pos_b)
+
+	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	var xf_a: Transform3D = Transform3D(Basis.IDENTITY, pos_a)
+	var xf_b: Transform3D = Transform3D(Basis.IDENTITY, pos_b)
+	var xf_c: Transform3D = Transform3D(Basis.IDENTITY, Vector3(95.0, 0.0, 95.0))
+	var col_c: Color = ChunkStreamer.get_car_color_for_world_pos(Vector2i(2, 2), xf_c.origin)
+	var mesh_box: ArrayMesh = ArrayMesh.new()
+	var capped1: Dictionary = ChunkStreamer._cap_nearest_cars([xf_a, xf_b, xf_c], [col_a, col_b, col_c], pos_a, 2)
+	ChunkStreamer._populate_cars_mmi(mmi, mesh_box, capped1["xforms"] as Array[Transform3D], capped1["colors"] as Array[Color])
+	assert_bool(mmi.multimesh.get_instance_color(0).is_equal_approx(col_a)).is_true()
+
+	# Near pos_b -> order flips cleanly, colors stay glued to each car
+	var capped2: Dictionary = ChunkStreamer._cap_nearest_cars([xf_a, xf_b, xf_c], [col_a, col_b, col_c], pos_b, 2)
+	ChunkStreamer._populate_cars_mmi(mmi, mesh_box, capped2["xforms"] as Array[Transform3D], capped2["colors"] as Array[Color])
+	assert_bool(mmi.multimesh.get_instance_color(0).is_equal_approx(col_b)).is_true()
+	mmi.free()
+
+	# Soft damped footsteps verify <= 0.45 peak
+	var step: AudioStreamWAV = PlayerController.create_footstep_wav()
+	assert_int(step.format).is_equal(AudioStreamWAV.FORMAT_16_BITS)
+	var step_max: float = 0.0
+	for i: int in range(step.data.size() / 2):
+		step_max = maxf(step_max, absf(float(step.data.decode_s16(i * 2)) / 32767.0))
+	assert_float(step_max).is_less_equal(0.45)
+
+	# Night factor spawns pooled OmniLight3D nodes and shutdown() frees them with 0 orphans
+	cs._last_lamp_xforms = [xf_a, xf_b]
+	cs.set_night_factor(1.0)
+	assert_int(cs._omni_pool.size()).is_equal(2)
+	cs.set_night_factor(0.0)
+	for l: OmniLight3D in cs._omni_pool:
+		assert_bool(l.visible).is_false()
+	cs.shutdown()
+	assert_int(cs._omni_pool.size()).is_equal(0)
+	cs.free()

@@ -42,8 +42,8 @@ func _setup_environment() -> void:
 	env.tonemap_exposure = 0.96
 	env.tonemap_white = 2.4
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.78
-	env.ambient_light_energy = 0.44
+	env.ambient_light_sky_contribution = 0.45
+	env.ambient_light_energy = 0.46
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
@@ -161,7 +161,7 @@ func update_from_sim(
 	var light_dir: Vector3 = sun_dir_enu.lerp(moon_dir_enu, night_factor).normalized()
 	if light_dir.length_squared() < 0.001:
 		light_dir = Vector3(0.4, 0.7, -0.5).normalized()
-	light_dir.y = maxf(light_dir.y, 0.14)
+	light_dir.y = maxf(light_dir.y, lerpf(0.14, 0.24, night_factor))
 	light_dir = light_dir.normalized()
 
 	if sun_light != null:
@@ -169,7 +169,7 @@ func update_from_sim(
 		sun_light.transform = Transform3D(Basis.looking_at(-light_dir, up_vec), Vector3.ZERO)
 
 		var day_energy: float = 1.36 * lerpf(1.0, 0.54, cloud_cover)
-		var night_energy: float = 0.46
+		var night_energy: float = 0.58
 		sun_light.light_energy = lerpf(day_energy, night_energy, night_factor)
 		sun_light.light_color = active_light_col
 
@@ -180,8 +180,8 @@ func update_from_sim(
 	var sky_top_col: Color = Color(0.18, 0.42, 0.74).lerp(Color(0.07, 0.11, 0.20), night_factor)
 	sky_top_col = Color(maxf(sky_top_col.r, 0.07), maxf(sky_top_col.g, 0.11), maxf(sky_top_col.b, 0.20))
 
-	var ground_bot_col: Color = Color(0.14, 0.16, 0.18).lerp(Color(0.09, 0.11, 0.15), night_factor)
-	ground_bot_col = Color(maxf(ground_bot_col.r, 0.09), maxf(ground_bot_col.g, 0.11), maxf(ground_bot_col.b, 0.15))
+	var ground_bot_col: Color = Color(0.14, 0.16, 0.18).lerp(Color(0.16, 0.20, 0.27), night_factor)
+	ground_bot_col = Color(maxf(ground_bot_col.r, 0.16), maxf(ground_bot_col.g, 0.20), maxf(ground_bot_col.b, 0.27))
 
 	if _sky_material != null:
 		_sky_material.set_shader_parameter("u_sky_top_col", sky_top_col)
@@ -194,7 +194,8 @@ func update_from_sim(
 
 	if world_environment != null and world_environment.environment != null:
 		var env: Environment = world_environment.environment
-		env.ambient_light_energy = lerpf(0.44, 0.28, night_factor)
+		env.ambient_light_sky_contribution = 0.45
+		env.ambient_light_energy = lerpf(0.46, 0.50, night_factor)
 		env.fog_light_color = horizon_col
 		env.fog_depth_end = minf(_base_fog_end, maxf(80.0, visibility_m * 0.25))
 

@@ -74,8 +74,24 @@ void fragment() {
 
 	vec2 cell = floor(UV * vec2(2.0, 1.0));
 	float cell_rand = hash31(vec3(cell, v_bldg_seed));
+	float temp_rand = hash31(vec3(cell + vec2(7.3, 19.1), v_bldg_seed));
 	float lit = step(cell_rand, v_open_ratio) * win_mask * u_night_factor * (1.0 - u_power_cut);
-	float interior_grad = mix(0.70, 1.25, clamp(1.0 - abs(VIEW.y) * 0.5, 0.0, 1.0));
-	vec3 warm_glow = mix(vec3(1.0, 0.74, 0.45), vec3(1.0, 0.86, 0.64), is_ground);
-	EMISSION = warm_glow * lit * 1.40 * interior_grad;
+
+	// Procedural Venetian-blind / ceiling-bounce vertical gradient & horizontal curtain variance
+	vec2 win_uv = fract(UV * vec2(2.0, 1.0));
+	float blind_stripes = mix(0.84, 1.0, sin(win_uv.y * 34.0) * 0.5 + 0.5);
+	float ceiling_bounce = mix(0.72, 1.08, smoothstep(0.10, 0.85, win_uv.y));
+	float curtain_side = mix(0.78, 1.0, smoothstep(0.05, 0.35, abs(win_uv.x - 0.5)));
+	float interior_grad = mix(0.76, 1.12, clamp(1.0 - abs(VIEW.y) * 0.5, 0.0, 1.0)) * blind_stripes * ceiling_bounce * curtain_side;
+
+	// Vary lit window color temperatures: 2700K warm amber, 3500K soft indoor, 4600K cool screen tint
+	vec3 col_2700k = vec3(1.0, 0.68, 0.36);
+	vec3 col_3500k = vec3(1.0, 0.82, 0.58);
+	vec3 col_4600k = vec3(0.74, 0.86, 1.0);
+	vec3 room_tint = mix(col_2700k, col_3500k, smoothstep(0.25, 0.65, temp_rand));
+	room_tint = mix(room_tint, col_4600k, smoothstep(0.76, 0.96, temp_rand) * (1.0 - is_ground));
+
+	// Keep tex.rgb visible behind emission so mullions/frames stay crisp; cap max emission <= 0.78
+	vec3 tex_detail = mix(vec3(0.18), tex.rgb * 1.35 + vec3(0.08), smoothstep(0.08, 0.35, dot(tex.rgb, vec3(0.333))));
+	EMISSION = tex_detail * room_tint * lit * min(0.76 * interior_grad, 0.78);
 }

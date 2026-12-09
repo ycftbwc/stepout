@@ -95,6 +95,8 @@ func _sync_environment() -> void:
 		offset_m,
 		0.0
 	)
+	if chunk_streamer != null and go_outside != null:
+		chunk_streamer.set_night_factor(float(go_outside.current_astro.get("night_factor", 0.0)))
 
 
 func _sync_hud_status() -> void:
@@ -262,6 +264,8 @@ func _build_scene_tree() -> void:
 	third_person_cam.name = "ThirdPersonCamera"
 	third_person_cam.target = player
 	add_child(third_person_cam)
+	if third_person_cam.get_spring_arm() != null:
+		third_person_cam.get_spring_arm().add_excluded_object(player.get_rid())
 
 	adaptive_quality = AdaptiveQuality.new()
 	adaptive_quality.name = "AdaptiveQuality"

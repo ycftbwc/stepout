@@ -88,3 +88,18 @@ func test_time_and_weather_override() -> void:
 	assert_float(float(ctrl.current_weather.get("wetness", 0.0))).is_equal_approx(0.85, 0.001)
 
 	ctrl.free()
+
+
+func test_non_paris_coordinate_never_returns_paris_names() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl.configure_location(37.0000, 35.3213, 1718452800, true, false)
+
+	var ctx: Dictionary = ctrl.get_live_location_context(ctrl.doorstep_local_pos)
+	var street: String = str(ctx.get("street", ""))
+	var place: String = str(ctx.get("place", ""))
+
+	assert_bool(street.contains("Rue de Rivoli")).is_false()
+	assert_bool(place.contains("Châtelet · Paris")).is_false()
+	assert_bool(street.is_empty()).is_false()
+
+	ctrl.free()

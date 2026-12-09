@@ -16,9 +16,9 @@ enum MoveState {
 
 const CC0_PLAYER_PATH: String = "res://assets/meshes/cc0/player/stepout_human.gltf"
 
-const WALK_SPEED: float = 2.2
-const RUN_SPEED: float = 4.6
-const SPRINT_SPEED: float = 7.0
+const WALK_SPEED: float = 2.6
+const RUN_SPEED: float = 6.2
+const SPRINT_SPEED: float = 9.4
 const CROUCH_SPEED: float = 2.0
 const SWIM_SPEED: float = 2.6
 const JUMP_VEL: float = 6.2
@@ -68,6 +68,7 @@ var _foot_r_pivot: Node3D
 var _anim_time: float = 0.0
 var _stride_phase: float = 0.0
 var _prev_stride_sin: float = 0.0
+var _footstep_cooldown: float = 0.0
 var _land_squash: float = 0.0
 var _prev_facing_yaw: float = 0.0
 var _turn_bank: float = 0.0
@@ -245,7 +246,7 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 		else:
 			target_speed = WALK_SPEED
 
-	var accel: float = (13.5 if target_speed > 0.05 else 17.5) if on_floor_now else 5.5
+	var accel: float = (26.0 if target_speed > 0.05 else 32.0) if on_floor_now else 5.5
 	velocity.x = move_toward(velocity.x, move_dir.x * target_speed, accel * delta)
 	velocity.z = move_toward(velocity.z, move_dir.z * target_speed, accel * delta)
 
@@ -354,7 +355,7 @@ func _update_facing(move_dir: Vector3, delta: float) -> void:
 	if _visual_root == null or move_dir.length_squared() < 0.001:
 		return
 	var target_yaw: float = atan2(-move_dir.x, -move_dir.z)
-	var rate: float = 9.5 if Vector2(velocity.x, velocity.z).length() > 1.0 else 13.5
+	var rate: float = 13.5
 	_visual_root.rotation.y = lerp_angle(_visual_root.rotation.y, target_yaw, clampf(rate * delta, 0.0, 1.0))
 
 
@@ -379,13 +380,16 @@ func _animate_rig(delta: float) -> void:
 		_blob_shadow.scale = _blob_shadow.scale.lerp(Vector3(shadow_s, shadow_s, shadow_s), blend)
 
 	# Footstep cadence synced across both skeletal and fallback rigs
+	_footstep_cooldown = maxf(0.0, _footstep_cooldown - delta)
 	if horiz_speed > 0.45 and (state == MoveState.WALK or state == MoveState.RUN or state == MoveState.SPRINT or state == MoveState.CROUCH):
 		var speed_norm: float = clampf(horiz_speed / SPRINT_SPEED, 0.15, 1.0)
-		var freq: float = lerpf(5.6, 11.4, speed_norm)
+		var freq: float = lerpf(4.8, 9.2, speed_norm)
 		_stride_phase += delta * freq
 		var s: float = sin(_stride_phase)
 		if (_prev_stride_sin <= 0.0 and s > 0.0) or (_prev_stride_sin >= 0.0 and s < 0.0):
-			_play_footstep()
+			if _footstep_cooldown <= 0.0:
+				_play_footstep()
+				_footstep_cooldown = 0.24
 		_prev_stride_sin = s
 
 	if _anim_player != null:
@@ -666,28 +670,48 @@ func _ensure_children() -> void:
 		_footstep_player = AudioStreamPlayer.new()
 		_footstep_player.name = "FootstepPlayer"
 		_footstep_player.max_polyphony = 2
-		_footstep_player.volume_db = -14.0
+		_footstep_player.volume_db = -26.0
 		_footstep_player.stream = create_footstep_wav()
 		add_child(_footstep_player)
 
 
 static func create_footstep_wav() -> AudioStreamWAV:
 	var sample_rate: int = 22050
-	var num_samples: int = int(sample_rate * 0.045)
-	var data: PackedByteArray = PackedByteArray()
-	data.resize(num_samples * 2)
-	var lp: float = 0.0
-	var prev_in: float = 0.0
-	var hp_out: float = 0.0
+	var num_samples: int = int(sample_rate * 0.085)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(num_samples)
+	# 2-pole low-pass at ~280 Hz (<=350 Hz) for a soft, warm rubber-sole thud
+	var dt: float = 1.0 / float(sample_rate)
+	var rc: float = 1.0 / (2.0 * PI * 280.0)
+	var alpha: float = dt / (rc + dt)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var sum_s: float = 0.0
 	for i: int in range(num_samples):
 		var t: float = float(i) / float(num_samples)
-		var env: float = exp(-t * 10.0) * sin(minf(t * 25.0, PI * 0.5))
+		var t_sec: float = float(i) / float(sample_rate)
+		var env: float = exp(-t * 7.5) * sin(minf(t * 14.0, PI * 0.5))
 		var noise: float = randf_range(-1.0, 1.0)
-		lp = lerpf(lp, noise, 0.28)
-		hp_out = 0.92 * (hp_out + lp - prev_in)
-		prev_in = lp
-		var s: float = clampf(hp_out * env * 0.55, -0.8, 0.8)
-		data.encode_s16(i * 2, int(roundf(s * 32767.0)))
+		lp1 = lerpf(lp1, noise, alpha)
+		lp2 = lerpf(lp2, lp1, alpha)
+		var body_thump: float = sin(2.0 * PI * 85.0 * t_sec) * exp(-t * 8.0) * 0.35
+		var s: float = (lp2 * 1.4 + body_thump) * env
+		samples[i] = s
+		sum_s += s
+
+	var mean_s: float = sum_s / float(num_samples)
+	var peak: float = 0.0
+	for i: int in range(num_samples):
+		samples[i] -= mean_s
+		peak = maxf(peak, absf(samples[i]))
+
+	var scale: float = 1.0 if peak <= 0.42 else (0.42 / peak)
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(num_samples * 2)
+	for i: int in range(num_samples):
+		var s_out: float = clampf(samples[i] * scale, -0.45, 0.45)
+		data.encode_s16(i * 2, int(roundf(s_out * 32767.0)))
+
 	var wav: AudioStreamWAV = AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = sample_rate

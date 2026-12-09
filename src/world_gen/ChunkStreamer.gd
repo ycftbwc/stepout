@@ -49,6 +49,12 @@ var _pool_mesh: ArrayMesh
 
 var _prop_mat: StandardMaterial3D
 var _car_mat: StandardMaterial3D
+var _lamp_glow_mat: StandardMaterial3D
+var _omni_pool: Array[OmniLight3D] = []
+var _night_factor: float = 0.0
+var _last_lamp_xforms: Array[Transform3D] = []
+
+const MAX_LAMP_LIGHTS: int = 6
 
 var _global_trees_mmi: MultiMeshInstance3D
 var _global_lamps_mmi: MultiMeshInstance3D
@@ -78,6 +84,7 @@ const CAR_PALETTE: Array[Color] = [
 ]
 
 var _using_cc0_tree_mesh: bool = false
+var _using_cc0_lamp_mesh: bool = false
 var _using_cc0_bench_mesh: bool = false
 var _last_prop_sort_cell: Vector2i = Vector2i(999999, 999999)
 
@@ -126,6 +133,11 @@ func shutdown() -> void:
 		_unload_chunk(k as Vector2i)
 	_chunks.clear()
 	_clear_global_multimeshes()
+	for l: OmniLight3D in _omni_pool:
+		if is_instance_valid(l):
+			l.free()
+	_omni_pool.clear()
+	_last_lamp_xforms.clear()
 	_global_props_dirty = false
 
 	if _mutex != null:
@@ -757,6 +769,7 @@ func _flush_global_multimeshes_if_dirty() -> void:
 	var all_lamps: Array[Transform3D] = []
 	var all_benches: Array[Transform3D] = []
 	var all_cars: Array[Transform3D] = []
+	var all_car_colors: Array[Color] = []
 	var all_pools: Array[Transform3D] = []
 
 	for k: Variant in _chunks.keys():
@@ -777,6 +790,7 @@ func _flush_global_multimeshes_if_dirty() -> void:
 		for xf: Variant in (d.get("car_transforms", []) as Array):
 			var t: Transform3D = xf as Transform3D
 			all_cars.append(Transform3D(t.basis, c_origin + t.origin))
+			all_car_colors.append(get_car_color_for_world_pos(c, t.origin))
 		for xf: Variant in (d.get("pool_transforms", []) as Array):
 			var t: Transform3D = xf as Transform3D
 			all_pools.append(Transform3D(t.basis, c_origin + t.origin))
@@ -784,14 +798,16 @@ func _flush_global_multimeshes_if_dirty() -> void:
 	all_trees = _cap_nearest_transforms(all_trees, _last_player_local_pos, MAX_GLOBAL_TREES)
 	all_lamps = _cap_nearest_transforms(all_lamps, _last_player_local_pos, MAX_GLOBAL_LAMPS)
 	all_benches = _cap_nearest_transforms(all_benches, _last_player_local_pos, MAX_GLOBAL_BENCHES)
-	all_cars = _cap_nearest_transforms(all_cars, _last_player_local_pos, MAX_GLOBAL_CARS)
+	var capped_cars: Dictionary = _cap_nearest_cars(all_cars, all_car_colors, _last_player_local_pos, MAX_GLOBAL_CARS)
 	all_pools = _cap_nearest_transforms(all_pools, _last_player_local_pos, MAX_GLOBAL_POOLS)
 
-	_populate_mmi(_global_trees_mmi, _tree_mesh, all_trees, false)
-	_populate_mmi(_global_lamps_mmi, _lamp_mesh, all_lamps, false)
-	_populate_mmi(_global_benches_mmi, _bench_mesh, all_benches, false)
-	_populate_mmi(_global_cars_mmi, _car_mesh, all_cars, true)
-	_populate_mmi(_global_pools_mmi, _pool_mesh, all_pools, false)
+	_last_lamp_xforms = all_lamps
+	_populate_mmi(_global_trees_mmi, _tree_mesh, all_trees)
+	_populate_mmi(_global_lamps_mmi, _lamp_mesh, all_lamps)
+	_populate_mmi(_global_benches_mmi, _bench_mesh, all_benches)
+	_populate_cars_mmi(_global_cars_mmi, _car_mesh, capped_cars["xforms"] as Array[Transform3D], capped_cars["colors"] as Array[Color])
+	_populate_mmi(_global_pools_mmi, _pool_mesh, all_pools)
+	_update_omni_pool(all_lamps)
 
 
 func _clear_global_multimeshes() -> void:
@@ -801,14 +817,14 @@ func _clear_global_multimeshes() -> void:
 			mmi.visible = false
 
 
-static func _populate_mmi(mmi: MultiMeshInstance3D, mesh_ref: ArrayMesh, xforms: Array[Transform3D], color_cars: bool) -> void:
+static func _populate_mmi(mmi: MultiMeshInstance3D, mesh_ref: ArrayMesh, xforms: Array[Transform3D]) -> void:
 	if mmi == null or mesh_ref == null:
 		return
 	var mm: MultiMesh = mmi.multimesh
 	if mm == null:
 		mm = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = color_cars
+		mm.use_colors = false
 		mm.mesh = mesh_ref
 		mmi.multimesh = mm
 	if xforms.is_empty():
@@ -819,8 +835,93 @@ static func _populate_mmi(mmi: MultiMeshInstance3D, mesh_ref: ArrayMesh, xforms:
 	mm.instance_count = xforms.size()
 	for idx: int in range(xforms.size()):
 		mm.set_instance_transform(idx, xforms[idx])
-		if color_cars:
-			mm.set_instance_color(idx, CAR_PALETTE[idx % CAR_PALETTE.size()])
+
+
+static func get_car_color_for_world_pos(world_chunk: Vector2i, local_pos: Vector3) -> Color:
+	var hx: int = world_chunk.x * 73856093
+	var hy: int = world_chunk.y * 19349663
+	var lx: int = int(roundf(local_pos.x * 2.0)) * 83492791
+	var lz: int = int(roundf(local_pos.z * 2.0)) * 2971215073
+	var h: int = absi(hx ^ hy ^ lx ^ lz)
+	return CAR_PALETTE[h % CAR_PALETTE.size()]
+
+
+static func _cap_nearest_cars(xforms: Array[Transform3D], colors: Array[Color], origin_pos: Vector3, max_count: int) -> Dictionary:
+	if xforms.size() <= max_count:
+		return {"xforms": xforms, "colors": colors}
+	var paired: Array[Dictionary] = []
+	paired.resize(xforms.size())
+	for i: int in range(xforms.size()):
+		var d_sq: float = xforms[i].origin.distance_squared_to(origin_pos)
+		paired[i] = {"d": d_sq, "xf": xforms[i], "col": colors[i]}
+	paired.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["d"]) < float(b["d"])
+	)
+	var out_xf: Array[Transform3D] = []
+	var out_col: Array[Color] = []
+	out_xf.resize(max_count)
+	out_col.resize(max_count)
+	for i: int in range(max_count):
+		out_xf[i] = paired[i]["xf"] as Transform3D
+		out_col[i] = paired[i]["col"] as Color
+	return {"xforms": out_xf, "colors": out_col}
+
+
+static func _populate_cars_mmi(mmi: MultiMeshInstance3D, mesh_ref: ArrayMesh, xforms: Array[Transform3D], colors: Array[Color]) -> void:
+	if mmi == null or mesh_ref == null:
+		return
+	var mm: MultiMesh = mmi.multimesh
+	if mm == null:
+		mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = mesh_ref
+		mmi.multimesh = mm
+	if xforms.is_empty():
+		mm.instance_count = 0
+		mmi.visible = false
+		return
+	mmi.visible = true
+	mm.instance_count = xforms.size()
+	for idx: int in range(xforms.size()):
+		mm.set_instance_transform(idx, xforms[idx])
+		mm.set_instance_color(idx, colors[idx])
+
+
+func set_night_factor(nf: float) -> void:
+	_night_factor = clampf(nf, 0.0, 1.0)
+	if _lamp_glow_mat != null:
+		_lamp_glow_mat.emission_energy_multiplier = lerpf(0.0, 2.4, _night_factor)
+	_update_omni_pool(_last_lamp_xforms)
+
+
+func _update_omni_pool(lamp_xforms: Array[Transform3D]) -> void:
+	if _night_factor <= 0.05:
+		for l: OmniLight3D in _omni_pool:
+			if is_instance_valid(l):
+				l.visible = false
+		return
+	var nearest: Array[Transform3D] = _cap_nearest_transforms(lamp_xforms, _last_player_local_pos, MAX_LAMP_LIGHTS)
+	var needed: int = nearest.size()
+	while _omni_pool.size() < needed:
+		var light: OmniLight3D = OmniLight3D.new()
+		light.name = "LampOmni_%d" % _omni_pool.size()
+		light.shadow_enabled = false
+		light.omni_range = 15.0
+		light.omni_attenuation = 1.4
+		light.light_color = Color(1.0, 0.81, 0.52)
+		add_child(light)
+		_omni_pool.append(light)
+	for i: int in range(_omni_pool.size()):
+		var l: OmniLight3D = _omni_pool[i]
+		if not is_instance_valid(l):
+			continue
+		if i < needed:
+			l.position = nearest[i].origin + Vector3(0.0, 4.1, 0.0)
+			l.light_energy = _night_factor * 2.8
+			l.visible = true
+		else:
+			l.visible = false
 
 
 func _update_collider_bubble() -> void:
@@ -929,6 +1030,14 @@ func _ensure_shared_prop_meshes() -> void:
 		_car_mat.roughness = 0.28
 		_car_mat.metallic = 0.32
 
+	if _lamp_glow_mat == null:
+		_lamp_glow_mat = StandardMaterial3D.new()
+		_lamp_glow_mat.vertex_color_use_as_albedo = true
+		_lamp_glow_mat.roughness = 0.24
+		_lamp_glow_mat.emission_enabled = true
+		_lamp_glow_mat.emission = Color(1.0, 0.84, 0.56)
+		_lamp_glow_mat.emission_energy_multiplier = lerpf(0.0, 2.5, _night_factor)
+
 	if _tree_mesh == null:
 		_tree_mesh = _bake_cc0_scene_to_mesh(CC0_TREE_PATH, 6.2, PackedStringArray(["collider"]), true, PackedStringArray(), null)
 		_using_cc0_tree_mesh = (_tree_mesh != null)
@@ -946,17 +1055,22 @@ func _ensure_shared_prop_meshes() -> void:
 			_tree_mesh = st_t.commit()
 
 	if _lamp_mesh == null:
-		_lamp_mesh = _bake_cc0_scene_to_mesh(CC0_LAMP_PATH, 4.6, PackedStringArray(["collider"]), false, PackedStringArray(), _prop_mat)
+		_lamp_mesh = _bake_cc0_lamp_mesh(CC0_LAMP_PATH, 4.6, _prop_mat, _lamp_glow_mat)
+		_using_cc0_lamp_mesh = (_lamp_mesh != null)
 		if _lamp_mesh == null:
 			var st_l: SurfaceTool = SurfaceTool.new()
 			st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
 			st_l.set_material(_prop_mat)
 			var pole_col: Color = Color(0.18, 0.20, 0.23, 1.0)
-			var bulb_col: Color = Color(1.0, 0.90, 0.65, 1.0)
 			_st_append_box(st_l, Vector3(0.0, 0.22, 0.0), Vector3(0.24, 0.44, 0.24), pole_col)
 			_st_append_box(st_l, Vector3(0.0, 2.35, 0.0), Vector3(0.11, 4.3, 0.11), pole_col)
-			_st_append_box(st_l, Vector3(0.0, 4.48, 0.0), Vector3(0.32, 0.26, 0.32), bulb_col)
 			_lamp_mesh = st_l.commit()
+
+			var st_b_lamp: SurfaceTool = SurfaceTool.new()
+			st_b_lamp.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st_b_lamp.set_material(_lamp_glow_mat)
+			_st_append_box(st_b_lamp, Vector3(0.0, 4.48, 0.0), Vector3(0.32, 0.26, 0.32), Color(1.0, 0.90, 0.65, 1.0))
+			_lamp_mesh = st_b_lamp.commit(_lamp_mesh)
 
 	if _bench_mesh == null:
 		_bench_mesh = _bake_cc0_scene_to_mesh(CC0_BENCH_PATH, 0.88, PackedStringArray(["collider"]), true, PackedStringArray(), null)
@@ -1013,7 +1127,7 @@ func _ensure_shared_prop_meshes() -> void:
 	if _global_trees_mmi == null:
 		_global_trees_mmi = _create_global_mmi("GlobalTrees", _tree_mesh, fallback_tree_mat, false, true)
 	if _global_lamps_mmi == null:
-		_global_lamps_mmi = _create_global_mmi("GlobalStreetLamps", _lamp_mesh, _prop_mat, false, true)
+		_global_lamps_mmi = _create_global_mmi("GlobalStreetLamps", _lamp_mesh, null, false, true)
 	if _global_benches_mmi == null:
 		_global_benches_mmi = _create_global_mmi("GlobalStreetFurniture", _bench_mesh, fallback_bench_mat, false, true)
 	if _global_cars_mmi == null:
@@ -1321,3 +1435,73 @@ static func _emit_transformed_vertex(
 	else:
 		st.set_color(Color.WHITE)
 	st.add_vertex(xf * verts[i])
+
+
+static func _bake_cc0_lamp_mesh(path: String, target_height_m: float, pole_mat: Material, glow_mat: Material) -> ArrayMesh:
+	if not ResourceLoader.exists(path):
+		return null
+	var packed: PackedScene = load(path) as PackedScene
+	if packed == null:
+		return null
+	var root_inst: Node = packed.instantiate()
+	if root_inst == null:
+		return null
+
+	var entries: Array[Dictionary] = []
+	_collect_scene_meshes(root_inst, Transform3D.IDENTITY, PackedStringArray(["collider"]), entries)
+	if entries.is_empty():
+		root_inst.free()
+		return null
+
+	var min_v: Vector3 = Vector3(1e9, 1e9, 1e9)
+	var max_v: Vector3 = Vector3(-1e9, -1e9, -1e9)
+	var has_verts: bool = false
+	for e: Dictionary in entries:
+		var m: Mesh = e["mesh"] as Mesh
+		var xf: Transform3D = e["xf"] as Transform3D
+		for s_i: int in range(m.get_surface_count()):
+			var arrs: Array = m.surface_get_arrays(s_i)
+			var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			for v: Vector3 in verts:
+				var tv: Vector3 = xf * v
+				min_v.x = minf(min_v.x, tv.x); min_v.y = minf(min_v.y, tv.y); min_v.z = minf(min_v.z, tv.z)
+				max_v.x = maxf(max_v.x, tv.x); max_v.y = maxf(max_v.y, tv.y); max_v.z = maxf(max_v.z, tv.z)
+				has_verts = true
+	if not has_verts:
+		root_inst.free()
+		return null
+
+	var cur_h: float = maxf(0.05, max_v.y - min_v.y)
+	var sc: float = target_height_m / cur_h
+	var cx: float = (min_v.x + max_v.x) * 0.5
+	var cz: float = (min_v.z + max_v.z) * 0.5
+	var norm_xf: Transform3D = Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc, sc)), Vector3(-cx * sc, -min_v.y * sc, -cz * sc))
+
+	var st_pole: SurfaceTool = SurfaceTool.new()
+	st_pole.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_pole.set_material(pole_mat)
+
+	var st_glow: SurfaceTool = SurfaceTool.new()
+	st_glow.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_glow.set_material(glow_mat)
+	var has_glow: bool = false
+
+	for e: Dictionary in entries:
+		var m: Mesh = e["mesh"] as Mesh
+		var total_xf: Transform3D = norm_xf * (e["xf"] as Transform3D)
+		var n_basis: Basis = total_xf.basis.inverse().transposed()
+		for s_i: int in range(m.get_surface_count()):
+			var mat: Material = m.surface_get_material(s_i)
+			var low: String = mat.resource_name.to_lower() if mat != null else ""
+			var col: Color = _resolve_baked_prop_color(mat, PackedStringArray())
+			if low.contains("light") or low.contains("glass"):
+				has_glow = true
+				_append_surface_to_st(st_glow, m, s_i, total_xf, n_basis, col, true)
+			else:
+				_append_surface_to_st(st_pole, m, s_i, total_xf, n_basis, col, true)
+
+	root_inst.free()
+	var out_mesh: ArrayMesh = st_pole.commit()
+	if has_glow:
+		st_glow.commit(out_mesh)
+	return out_mesh

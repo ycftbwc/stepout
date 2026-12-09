@@ -358,6 +358,8 @@ func _on_step_out_pressed() -> void:
 	var offline: bool = _offline_check.button_pressed if _offline_check != null else true
 	var preset_idx: int = _preset_option.selected if _preset_option != null else 0
 
+	if _street_label != null:
+		_street_label.text = "Locating district..."
 	set_status_full(unix_utc, _current_weather_label, _current_temp_c, "Loading...")
 	set_modal_visible(false)
 	step_out_requested.emit(lat, lon, unix_utc, offline, preset_idx)
@@ -437,7 +439,7 @@ func _build_ui() -> void:
 	_top_left_panel.add_child(tl_vbox)
 
 	_street_label = Label.new()
-	_street_label.text = "Rue de Rivoli"
+	_street_label.text = ""
 	_street_label.add_theme_font_size_override("font_size", 13)
 	_street_label.modulate = Color(0.95, 0.80, 0.48, 1.0)
 	tl_vbox.add_child(_street_label)

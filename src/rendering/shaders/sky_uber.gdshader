@@ -41,19 +41,30 @@ void sky() {
 	float sun_disc = smoothstep(0.9992, 0.9997, sun_dot);
 	float mie_halo = pow(sun_dot, 10.0) * 0.35 + pow(sun_dot, 72.0) * 0.55;
 	float day_vis = 1.0 - u_night_factor * 0.85;
+	// Subtle warm atmospheric Rayleigh horizon scatter toward u_sun_dir
+	float horizon_band = exp(-abs(y) * 5.5) * (1.0 - below_horizon * 0.7);
+	float sun_scatter = pow(sun_dot, 2.2) * horizon_band * (1.0 - u_night_factor * 0.80);
+	base_col += u_sun_col.rgb * sun_scatter * 0.28;
 	base_col += u_sun_col.rgb * (sun_disc * 2.2 + mie_halo) * day_vis * (1.0 - below_horizon * 0.85);
 
-	if (y > 0.02 && u_cloud_cover > 0.01) {
+	if (y > 0.015) {
+		float eff_cover = max(u_cloud_cover, 0.14);
 		vec2 cloud_uv = dir.xz / (y + 0.18) * 1.15 + vec2(TIME * 0.014, TIME * 0.005);
 		float n = noise2d(cloud_uv);
+		// Wispy cirrus layer (cheap 1-tap on low, 2-tap on high)
+		vec2 cirrus_uv = dir.xz / (y + 0.25) * 2.4 + vec2(TIME * 0.008, -TIME * 0.004);
+		float cirrus = noise2d(cirrus_uv);
 		if (u_detail_level > 0.5) {
-			n = n * 0.67 + noise2d(cloud_uv * 2.07 + vec2(13.1, 7.7)) * 0.33;
+			n = n * 0.65 + noise2d(cloud_uv * 2.13 + vec2(13.1, 7.7)) * 0.35;
+			cirrus = cirrus * 0.60 + noise2d(cirrus_uv * 2.31 + vec2(4.2, 9.5)) * 0.40;
 		}
-		float thresh = mix(0.56, 0.26, clamp(u_cloud_cover + 0.18, 0.0, 1.0));
-		float cloud_mask = smoothstep(thresh, thresh + 0.24, n) * smoothstep(0.02, 0.18, y);
+		float thresh = mix(0.50, 0.24, clamp(eff_cover + 0.20, 0.0, 1.0));
+		float cumulus_mask = smoothstep(thresh, thresh + 0.26, n) * smoothstep(0.015, 0.16, y);
+		float cirrus_mask = smoothstep(0.56, 0.82, cirrus) * smoothstep(0.04, 0.24, y) * 0.38;
+		float cloud_mask = clamp(cumulus_mask + cirrus_mask * (1.0 - cumulus_mask * 0.5), 0.0, 1.0);
 		vec3 cloud_lit = mix(vec3(0.94, 0.96, 0.98), u_sun_col.rgb * 1.10, pow(sun_dot, 3.0) * 0.55);
 		cloud_lit = mix(cloud_lit, u_sky_top_col.rgb * 0.65, u_night_factor * 0.78);
-		base_col = mix(base_col, cloud_lit, cloud_mask * 0.74);
+		base_col = mix(base_col, cloud_lit, cloud_mask * mix(0.58, 0.76, eff_cover));
 	}
 
 	if (u_night_factor > 0.35 && y > 0.05) {
