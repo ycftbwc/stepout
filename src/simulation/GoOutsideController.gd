@@ -1337,9 +1337,15 @@ func get_nearby_interactables(local_pos: Vector3, origin_offset: Vector2i = Vect
 		if dist_m > radius_m:
 			continue
 		var oh: String = str(pd.get("opening_hours", ""))
-		var eval_res: Dictionary = OpeningHoursParser.evaluate(oh, wd, min_of_day, false)
-		var open_state: String = str(eval_res.get("state", "unknown"))
-		var is_open: bool = open_state != "closed"
+		var eval_state: int = OpeningHoursParser.evaluate(oh, wd, min_of_day, false)
+		var open_state: String = "open"
+		if eval_state == OpeningHoursParser.OpenState.CLOSING_SOON:
+			open_state = "closing_soon"
+		elif eval_state == OpeningHoursParser.OpenState.CLOSED:
+			open_state = "closed"
+		elif eval_state == OpeningHoursParser.OpenState.UNKNOWN:
+			open_state = "unknown"
+		var is_open: bool = eval_state != OpeningHoursParser.OpenState.CLOSED
 		out.append({
 			"id": pd.get("id", 0),
 			"name": str(pd.get("name", "")),
@@ -1431,8 +1437,8 @@ func get_minimap_snapshot(local_pos: Vector3, origin_offset: Vector2i = Vector2i
 		var rel_p: Vector2 = Vector2(ppos.x, ppos.z) - player_abs_xz
 		if rel_p.length_squared() <= r_sq:
 			var oh: String = str(pd.get("opening_hours", ""))
-			var eval_res: Dictionary = OpeningHoursParser.evaluate(oh, wd, min_of_day, false)
-			var is_open: bool = str(eval_res.get("state", "unknown")) != "closed"
+			var eval_state: int = OpeningHoursParser.evaluate(oh, wd, min_of_day, false)
+			var is_open: bool = eval_state != OpeningHoursParser.OpenState.CLOSED
 			pois_out.append({
 				"pos": rel_p,
 				"is_open": is_open,
