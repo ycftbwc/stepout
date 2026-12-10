@@ -145,28 +145,35 @@ func test_concave_l_building_triangulation_and_hollow_courtyard_colliders() -> v
 		assert_float(v.x).is_between(39.9, 80.1)
 		assert_float(v.z).is_between(39.9, 80.1)
 
-	# Hollow courtyard building -> perimeter wall colliders (>= 4)
+	# Concave 8-vertex U-shaped courtyard building -> perimeter wall colliders (>= 4)
 	var cy_bldg: Dictionary = {
 		"footprint_enu": PackedVector2Array([
 			Vector2(100.0, 100.0),
 			Vector2(140.0, 100.0),
 			Vector2(140.0, 140.0),
+			Vector2(130.0, 140.0),
+			Vector2(130.0, 110.0),
+			Vector2(110.0, 110.0),
+			Vector2(110.0, 140.0),
 			Vector2(100.0, 140.0),
 		]),
-		"courtyard_holes": [
-			PackedVector2Array([
-				Vector2(112.0, 112.0),
-				Vector2(128.0, 112.0),
-				Vector2(128.0, 128.0),
-				Vector2(112.0, 128.0),
-			])
-		],
 		"height_m": 12.0,
 		"levels": 4,
 	}
 	var cy_res: Dictionary = BuildingMeshBuilder.build_chunk_buildings_buffers([cy_bldg], heights, Vector3.ZERO)
 	var cy_colliders: Array = cy_res.get("colliders", []) as Array
 	assert_int(cy_colliders.size()).is_greater_equal(4)
+	for col_v: Variant in cy_colliders:
+		var col: Dictionary = col_v as Dictionary
+		var center: Vector3 = col.get("center", Vector3.ZERO) as Vector3
+		var sz: Vector3 = col.get("size", Vector3.ZERO) as Vector3
+		var yaw: float = float(col.get("yaw", 0.0))
+		assert_float(sz.x).is_greater_equal(2.0)
+		assert_float(sz.y).is_greater(0.0)
+		assert_float(sz.z).is_greater(0.0)
+		assert_float(center.x).is_between(99.0, 141.0)
+		assert_float(center.z).is_between(99.0, 141.0)
+		assert_bool(is_finite(yaw)).is_true()
 
 
 func test_terrain_exact_polygon_water_not_sunken_at_aabb_corners() -> void:

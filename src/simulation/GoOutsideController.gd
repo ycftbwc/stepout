@@ -198,6 +198,8 @@ func configure_location(
 		current_pois.assign(init_pois)
 		_cache_mutex.unlock()
 		current_place_name = _resolve_adana_district_name(lat_deg, lon_deg)
+		if _fallback_street_name.is_empty():
+			_fallback_street_name = current_place_name
 		last_status_text = ADANA_LABEL
 		var origin_heights: PackedFloat32Array = _regional_pack.get_chunk_heights_relative(sp_chunk, base_elev)
 		var spawn_xz_adana: Vector2 = _find_safe_doorstep_xz()
@@ -344,6 +346,8 @@ func _worker_load_location(
 							new_pois.append(pd)
 		heights = _regional_pack.get_chunk_heights_relative(adana_sp_chunk, adana_base_elev)
 		resolved_place = _resolve_adana_district_name(lat_deg, lon_deg)
+		if resolved_street.is_empty():
+			resolved_street = resolved_place
 		status_msg = ADANA_LABEL
 		is_live = false
 		is_error = false
@@ -1198,10 +1202,44 @@ func get_live_location_context(local_pos: Vector3, origin_offset: Vector2i = Vec
 			if d < best_dist:
 				best_dist = d
 				best_street = rname
+	if best_street.is_empty():
+		best_dist = 140.0
+		for dz: int in [-1, 0, 1]:
+			for dx: int in [-1, 0, 1]:
+				var nc: Vector2i = c + Vector2i(dx, dz)
+				var nr_list: Array = _chunk_roads.get(nc, []) as Array
+				if nr_list.is_empty() and nc == Vector2i.ZERO:
+					nr_list = _fixture_roads
+				if nr_list.is_empty():
+					continue
+				var pt_nc: Vector2 = pt_chunk - Vector2(float(dx) * GeoProjection.CHUNK_SIZE_M, float(dz) * GeoProjection.CHUNK_SIZE_M)
+				for r_v: Variant in nr_list:
+					if not (r_v is Dictionary):
+						continue
+					var rd: Dictionary = r_v as Dictionary
+					var rname: String = str(rd.get("name", "")).strip_edges()
+					if rname.is_empty():
+						continue
+					var pts: PackedVector2Array = rd.get("points_enu", rd.get("points", PackedVector2Array())) as PackedVector2Array
+					for i: int in range(pts.size() - 1):
+						var a: Vector2 = pts[i]
+						var b: Vector2 = pts[i + 1]
+						var ab: Vector2 = b - a
+						var l2: float = ab.length_squared()
+						if l2 < 1e-4:
+							continue
+						var t: float = clampf((pt_nc - a).dot(ab) / l2, 0.0, 1.0)
+						var d: float = pt_nc.distance_to(a + ab * t)
+						if d < best_dist:
+							best_dist = d
+							best_street = rname
 	_cache_mutex.unlock()
 
-	if best_street.is_empty() and not _fallback_street_name.is_empty():
-		best_street = _fallback_street_name
+	if best_street.is_empty():
+		if not _fallback_street_name.is_empty():
+			best_street = _fallback_street_name
+		elif not current_place_name.is_empty():
+			best_street = current_place_name
 
 	var near_poi: String = ""
 	var best_poi_d: float = 48.0

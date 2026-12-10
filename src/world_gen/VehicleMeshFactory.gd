@@ -260,10 +260,16 @@ static func build_static_merged_vehicle(vtype: int, paint_color: Color = Color(0
 static func _append_mesh(dst: SurfaceTool, src: ArrayMesh, offset: Vector3) -> void:
 	for s_i: int in range(src.get_surface_count()):
 		var arrs: Array = src.surface_get_arrays(s_i)
-		var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
-		var norms: PackedVector3Array = arrs[Mesh.ARRAY_NORMAL] as PackedVector3Array
-		var cols: PackedColorArray = arrs[Mesh.ARRAY_COLOR] as PackedColorArray
-		var idxs: PackedInt32Array = arrs[Mesh.ARRAY_INDEX] as PackedInt32Array
+		var v_var: Variant = arrs[Mesh.ARRAY_VERTEX]
+		var n_var: Variant = arrs[Mesh.ARRAY_NORMAL]
+		var c_var: Variant = arrs[Mesh.ARRAY_COLOR]
+		var i_var: Variant = arrs[Mesh.ARRAY_INDEX]
+		if not (v_var is PackedVector3Array):
+			continue
+		var verts: PackedVector3Array = v_var as PackedVector3Array
+		var norms: PackedVector3Array = (n_var as PackedVector3Array) if n_var is PackedVector3Array else PackedVector3Array()
+		var cols: PackedColorArray = (c_var as PackedColorArray) if c_var is PackedColorArray else PackedColorArray()
+		var idxs: PackedInt32Array = (i_var as PackedInt32Array) if i_var is PackedInt32Array else PackedInt32Array()
 		var use_idx: bool = not idxs.is_empty()
 		var cnt: int = idxs.size() if use_idx else verts.size()
 		for k: int in range(cnt):
