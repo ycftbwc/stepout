@@ -940,23 +940,18 @@ func _capture_angle(
 func _exit_tree() -> void:
 	for v: VehicleController in _spawned_vehicles:
 		if is_instance_valid(v):
-			v.shutdown_fx()
-			if v.get_parent() != null:
-				v.get_parent().remove_child(v)
-			v.free()
+			v.set_driver_active(false)
 	_spawned_vehicles.clear()
 	_active_vehicle = null
 	if _sandbox_systems != null and is_instance_valid(_sandbox_systems):
 		_sandbox_systems.shutdown()
 	if traffic_sim != null and is_instance_valid(traffic_sim):
-		traffic_sim.clear()
+		traffic_sim.shutdown()
 	if _ambient_player != null and is_instance_valid(_ambient_player):
 		_ambient_player.stop()
-		_ambient_player.queue_free()
 		_ambient_player = null
 	if _chime_player != null and is_instance_valid(_chime_player):
 		_chime_player.stop()
-		_chime_player.queue_free()
 		_chime_player = null
 
 

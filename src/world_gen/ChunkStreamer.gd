@@ -75,13 +75,13 @@ const CC0_LAMP_PATH: String = "res://assets/meshes/cc0/lamp/streetlight.glb"
 const CC0_BENCH_PATH: String = "res://assets/meshes/cc0/bench/bench.gltf"
 const CC0_CAR_PATH: String = "res://assets/meshes/cc0/car/sedan.glb"
 
-const MAX_GLOBAL_TREES: int = 18
-const MAX_GLOBAL_PALMS: int = 14
-const MAX_GLOBAL_LAMPS: int = 14
-const MAX_GLOBAL_SIGNALS: int = 8
+const MAX_GLOBAL_TREES: int = 8
+const MAX_GLOBAL_PALMS: int = 12
+const MAX_GLOBAL_LAMPS: int = 10
+const MAX_GLOBAL_SIGNALS: int = 6
 const MAX_GLOBAL_BENCHES: int = 6
 const MAX_GLOBAL_CARS: int = 4
-const MAX_GLOBAL_POOLS: int = 10
+const MAX_GLOBAL_POOLS: int = 8
 
 const CAR_PALETTE: Array[Color] = [
 	Color(0.48, 0.55, 0.64, 1.0),
@@ -1213,22 +1213,23 @@ func _ensure_shared_prop_meshes() -> void:
 			_tree_mesh = st_t.commit()
 
 	if _lamp_mesh == null:
-		_lamp_mesh = _bake_cc0_lamp_mesh(CC0_LAMP_PATH, 4.6, _prop_mat, _lamp_glow_mat)
-		_using_cc0_lamp_mesh = (_lamp_mesh != null)
-		if _lamp_mesh == null:
-			var st_l: SurfaceTool = SurfaceTool.new()
-			st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
-			st_l.set_material(_prop_mat)
-			var pole_col: Color = Color(0.18, 0.20, 0.23, 1.0)
-			_st_append_box(st_l, Vector3(0.0, 0.22, 0.0), Vector3(0.24, 0.44, 0.24), pole_col)
-			_st_append_box(st_l, Vector3(0.0, 2.35, 0.0), Vector3(0.11, 4.3, 0.11), pole_col)
-			_lamp_mesh = st_l.commit()
+		_using_cc0_lamp_mesh = false
+		var st_l: SurfaceTool = SurfaceTool.new()
+		st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st_l.set_material(_prop_mat)
+		var pole_col: Color = Color(0.18, 0.20, 0.23, 1.0)
+		_st_append_box(st_l, Vector3(0.0, 0.22, 0.0), Vector3(0.24, 0.44, 0.24), pole_col)
+		_st_append_box(st_l, Vector3(0.0, 2.25, 0.0), Vector3(0.10, 4.10, 0.10), pole_col)
+		_st_append_box(st_l, Vector3(0.22, 4.35, 0.0), Vector3(0.52, 0.08, 0.09), pole_col)
+		_st_append_box(st_l, Vector3(0.56, 4.44, 0.0), Vector3(0.32, 0.07, 0.22), pole_col)
+		_st_append_box(st_l, Vector3(0.58, 4.52, 0.0), Vector3(0.36, 0.06, 0.26), Color(0.12, 0.14, 0.17, 1.0))
+		_lamp_mesh = st_l.commit()
 
-			var st_b_lamp: SurfaceTool = SurfaceTool.new()
-			st_b_lamp.begin(Mesh.PRIMITIVE_TRIANGLES)
-			st_b_lamp.set_material(_lamp_glow_mat)
-			_st_append_box(st_b_lamp, Vector3(0.0, 4.48, 0.0), Vector3(0.32, 0.26, 0.32), Color(1.0, 0.90, 0.65, 1.0))
-			_lamp_mesh = st_b_lamp.commit(_lamp_mesh)
+		var st_b_lamp: SurfaceTool = SurfaceTool.new()
+		st_b_lamp.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st_b_lamp.set_material(_lamp_glow_mat)
+		_st_append_box(st_b_lamp, Vector3(0.58, 4.36, 0.0), Vector3(0.26, 0.10, 0.18), Color(1.0, 0.90, 0.65, 1.0))
+		_lamp_mesh = st_b_lamp.commit(_lamp_mesh)
 
 	if _bench_mesh == null:
 		_bench_mesh = _bake_cc0_scene_to_mesh(CC0_BENCH_PATH, 0.88, PackedStringArray(["collider"]), true, PackedStringArray(), null)
@@ -1267,12 +1268,35 @@ func _ensure_shared_prop_meshes() -> void:
 		st_palm.begin(Mesh.PRIMITIVE_TRIANGLES)
 		st_palm.set_material(_prop_mat)
 		var palm_bark: Color = Color(0.42, 0.31, 0.21, 1.0)
-		var palm_leaf: Color = Color(0.23, 0.44, 0.20, 1.0)
-		_st_append_box(st_palm, Vector3(0.0, 2.1, 0.0), Vector3(0.28, 4.2, 0.28), palm_bark)
+		var palm_leaf: Color = Color(0.18, 0.38, 0.16, 1.0)
+		_st_append_box(st_palm, Vector3(0.0, 1.15, 0.0), Vector3(0.26, 2.30, 0.26), palm_bark)
+		_st_append_box(st_palm, Vector3(0.0, 3.30, 0.0), Vector3(0.18, 2.10, 0.18), palm_bark)
 		for i: int in range(6):
 			var ang: float = float(i) * (TAU / 6.0)
 			var dir: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
-			_st_append_box(st_palm, Vector3(dir.x * 1.05, 4.35, dir.z * 1.05), Vector3(1.85, 0.10, 0.55), palm_leaf)
+			var side: Vector3 = Vector3(-dir.z, 0.0, dir.x) * 0.26
+			var p0: Vector3 = Vector3(0.0, 4.35, 0.0)
+			var p1: Vector3 = dir * 1.05 + Vector3(0.0, 4.72, 0.0)
+			var p2: Vector3 = dir * 2.05 + Vector3(0.0, 4.18, 0.0)
+			var n0: Vector3 = (dir * 0.2 + Vector3.UP).normalized()
+			st_palm.set_color(palm_leaf)
+			st_palm.set_normal(n0)
+			st_palm.add_vertex(p0 - side * 0.5)
+			st_palm.add_vertex(p1 - side)
+			st_palm.add_vertex(p1 + side)
+			st_palm.add_vertex(p0 - side * 0.5)
+			st_palm.add_vertex(p1 + side)
+			st_palm.add_vertex(p0 + side * 0.5)
+			st_palm.add_vertex(p1 - side)
+			st_palm.add_vertex(p2)
+			st_palm.add_vertex(p1 + side)
+			st_palm.set_normal(-n0)
+			st_palm.add_vertex(p0 - side * 0.5)
+			st_palm.add_vertex(p1 + side)
+			st_palm.add_vertex(p1 - side)
+			st_palm.add_vertex(p1 - side)
+			st_palm.add_vertex(p1 + side)
+			st_palm.add_vertex(p2)
 		_palm_mesh = st_palm.commit()
 
 	if _signal_mesh == null:
@@ -1736,12 +1760,40 @@ func _ensure_hero_landmarks() -> void:
 		elif kind == 1:
 			var marble: Color = Color(0.88, 0.86, 0.82, 1.0)
 			var dome: Color = Color(0.62, 0.66, 0.70, 1.0)
+			var radial_segments: int = 10
 			_st_append_box(st, Vector3(0.0, 7.0, 0.0), Vector3(44.0, 14.0, 44.0), marble)
-			_st_append_octa(st, Vector3(0.0, 20.0, 0.0), Vector3(15.0, 10.0, 15.0), dome)
+			var dome_base_y: float = 14.0
+			var dome_r: float = 12.5
+			var dome_h: float = 11.0
+			var dome_top: Vector3 = Vector3(0.0, dome_base_y + dome_h, 0.0)
+			for s: int in range(radial_segments):
+				var a0: float = float(s) * TAU / float(radial_segments)
+				var a1: float = float(s + 1) * TAU / float(radial_segments)
+				var v0: Vector3 = Vector3(cos(a0) * dome_r, dome_base_y, sin(a0) * dome_r)
+				var v1: Vector3 = Vector3(cos(a1) * dome_r, dome_base_y, sin(a1) * dome_r)
+				var n_d: Vector3 = ((v0 + v1) * 0.5 - Vector3(0.0, dome_base_y, 0.0) + Vector3(0.0, dome_r * 0.6, 0.0)).normalized()
+				st.set_color(dome)
+				st.set_normal(n_d)
+				st.add_vertex(v0)
+				st.add_vertex(v1)
+				st.add_vertex(dome_top)
 			for mx: float in [-23.0, 23.0]:
 				for mz: float in [-23.0, 23.0]:
 					_st_append_box(st, Vector3(mx, 22.0, mz), Vector3(2.8, 44.0, 2.8), marble)
-					_st_append_octa(st, Vector3(mx, 46.5, mz), Vector3(1.8, 4.5, 1.8), dome)
+					var spire_base_y: float = 44.0
+					var spire_r: float = 1.65
+					var spire_top: Vector3 = Vector3(mx, 49.0, mz)
+					for s: int in range(radial_segments):
+						var a0: float = float(s) * TAU / float(radial_segments)
+						var a1: float = float(s + 1) * TAU / float(radial_segments)
+						var v0: Vector3 = Vector3(mx + cos(a0) * spire_r, spire_base_y, mz + sin(a0) * spire_r)
+						var v1: Vector3 = Vector3(mx + cos(a1) * spire_r, spire_base_y, mz + sin(a1) * spire_r)
+						var n_s: Vector3 = Vector3(cos((a0 + a1) * 0.5), 0.45, sin((a0 + a1) * 0.5)).normalized()
+						st.set_color(dome)
+						st.set_normal(n_s)
+						st.add_vertex(v0)
+						st.add_vertex(v1)
+						st.add_vertex(spire_top)
 		else:
 			var brick: Color = Color(0.66, 0.45, 0.34, 1.0)
 			var clock_c: Color = Color(0.92, 0.90, 0.82, 1.0)

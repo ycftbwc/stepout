@@ -210,15 +210,23 @@ func rebase_fx(shift: Vector3) -> void:
 func shutdown_fx() -> void:
 	for m: MultiMeshInstance3D in [_skid_mmi, _smoke_mmi]:
 		if m != null and is_instance_valid(m):
-			if m.get_parent() != null:
-				m.get_parent().remove_child(m)
+			if m.get_parent() == self:
+				remove_child(m)
 			m.free()
 	_skid_mmi = null
 	_smoke_mmi = null
+	_skid_mm = null
+	_smoke_mm = null
 
 
 func _exit_tree() -> void:
-	shutdown_fx()
+	for p: AudioStreamPlayer in [_engine_player, _screech_player, _impact_player, _horn_player, _siren_player]:
+		if p != null and is_instance_valid(p) and p.playing:
+			p.stop()
+	_skid_mmi = null
+	_smoke_mmi = null
+	_skid_mm = null
+	_smoke_mm = null
 
 
 func _physics_process(delta: float) -> void:
@@ -559,7 +567,6 @@ func _ensure_children() -> void:
 		add_child(_siren_player)
 
 	if is_inside_tree() and _skid_mmi == null:
-		var root_target: Node = get_parent() if get_parent() != null else self
 		_skid_mm = MultiMesh.new()
 		_skid_mm.transform_format = MultiMesh.TRANSFORM_3D
 		_skid_mm.instance_count = MAX_SKID_MARKS
@@ -575,8 +582,9 @@ func _ensure_children() -> void:
 			_skid_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(0.0, -9999.0, 0.0)))
 		_skid_mmi = MultiMeshInstance3D.new()
 		_skid_mmi.name = "SkidMarks"
+		_skid_mmi.top_level = true
 		_skid_mmi.multimesh = _skid_mm
-		root_target.add_child(_skid_mmi)
+		add_child(_skid_mmi)
 
 		_smoke_mm = MultiMesh.new()
 		_smoke_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -598,8 +606,9 @@ func _ensure_children() -> void:
 			_smoke_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(0.0, -9999.0, 0.0)))
 		_smoke_mmi = MultiMeshInstance3D.new()
 		_smoke_mmi.name = "TireSmoke"
+		_smoke_mmi.top_level = true
 		_smoke_mmi.multimesh = _smoke_mm
-		root_target.add_child(_smoke_mmi)
+		add_child(_smoke_mmi)
 
 
 func _rebuild_vehicle_visuals() -> void:

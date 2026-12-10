@@ -284,10 +284,11 @@ func set_player_gta_vitals(health: float, armor: float, cash: int, wanted_stars:
 		var w_clean: String = weapon_name.strip_edges()
 		_weapon_label.text = w_clean if not w_clean.is_empty() else "Fist"
 	if _stats_label != null:
-		var base_txt: String = "HP %d · ₺%d" % [int(roundf(hp_val)), cash]
-		if not gig_text.is_empty():
-			base_txt += " · " + gig_text
-		_stats_label.text = base_txt
+		if gig_text.is_empty():
+			_stats_label.visible = false
+		else:
+			_stats_label.visible = true
+			_stats_label.text = gig_text
 	if _wanted_label != null:
 		var stars: int = clampi(wanted_stars, 0, 5)
 		_wanted_evading = evading
@@ -536,7 +537,8 @@ func _build_ui() -> void:
 	tl_vbox.add_child(_explorer_label)
 
 	_stats_label = Label.new()
-	_stats_label.text = "HP 100 · ₺250"
+	_stats_label.text = ""
+	_stats_label.visible = false
 	_stats_label.add_theme_font_size_override("font_size", 11)
 	_stats_label.modulate = Color(0.92, 0.94, 0.96, 0.95)
 	tl_vbox.add_child(_stats_label)

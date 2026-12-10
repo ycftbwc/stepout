@@ -1,8 +1,8 @@
 class_name TrafficAndPedestrianSim
 extends Node3D
 
-const MAX_TRAFFIC_CARS: int = 14
-const MAX_PEDS: int = 20
+const MAX_TRAFFIC_CARS: int = 10
+const MAX_PEDS: int = 14
 const CAR_SPEED_MPS: float = 9.5
 const PED_SPEED_MPS: float = 1.45
 const HAZARD_DIST_M: float = 7.5

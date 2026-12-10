@@ -119,7 +119,7 @@ void fragment() {
 		float sign_rand = hash31(vec3(bay_idx, v_col_idx, v_bldg_seed));
 		vec3 neon_col = mix(vec3(1.0, 0.38, 0.32), vec3(1.0, 0.72, 0.22), step(0.34, sign_rand));
 		neon_col = mix(neon_col, vec3(0.22, 0.90, 1.0), step(0.68, sign_rand));
-		total_emission += neon_col * sign_band * night_power * 0.72;
+		total_emission += neon_col * sign_band * night_power * 0.72 * 1.45;
 	}
 	EMISSION = total_emission;
 }

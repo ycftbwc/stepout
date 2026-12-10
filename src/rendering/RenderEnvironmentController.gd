@@ -200,6 +200,9 @@ func update_from_sim(
 		var env: Environment = world_environment.environment
 		env.ambient_light_sky_contribution = 0.45
 		env.ambient_light_energy = lerpf(0.46, 0.50, night_factor)
+		if night_factor > 0.5:
+			env.ambient_light_energy = maxf(env.ambient_light_energy, 0.34)
+			env.ambient_light_color = Color(0.10, 0.16, 0.30)
 		env.fog_light_color = horizon_col
 		env.fog_depth_end = minf(_base_fog_end, maxf(80.0, visibility_m * 0.25))
 
