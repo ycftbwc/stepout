@@ -299,9 +299,10 @@ func _worker_load_location(
 	var psx: float = 0.0
 	var psz: float = 0.0
 	var heights: PackedFloat32Array = PackedFloat32Array()
+	var http: RateLimitedHttp = null
 
 	if not p_offline:
-		var http: RateLimitedHttp = RateLimitedHttp.new()
+		http = RateLimitedHttp.new()
 		http.max_retries = 1
 
 		# 1) Open-Meteo Weather
@@ -367,15 +368,16 @@ func _worker_load_location(
 			if FileAccess.file_exists(dem_cache_path):
 				dem_bytes = FileAccess.get_file_as_bytes(dem_cache_path)
 			else:
-				var dem_url: String = TerrariumDemClient.TILE_URL_TEMPLATE % [tx, ty]
-				var dem_resp: Dictionary = http.fetch_sync(dem_url, HTTPClient.METHOD_GET, "", PackedStringArray(), 5000)
-				if bool(dem_resp.get("ok", false)):
-					dem_bytes = dem_resp.get("body", PackedByteArray()) as PackedByteArray
-					if not dem_bytes.is_empty():
-						var f_dem: FileAccess = FileAccess.open(dem_cache_path, FileAccess.WRITE)
-						if f_dem != null:
-							f_dem.store_buffer(dem_bytes)
-							f_dem.close()
+				if http != null:
+					var dem_url: String = TerrariumDemClient.TILE_URL_TEMPLATE % [tx, ty]
+					var dem_resp: Dictionary = http.fetch_sync(dem_url, HTTPClient.METHOD_GET, "", PackedStringArray(), 5000)
+					if bool(dem_resp.get("ok", false)):
+						dem_bytes = dem_resp.get("body", PackedByteArray()) as PackedByteArray
+						if not dem_bytes.is_empty():
+							var f_dem: FileAccess = FileAccess.open(dem_cache_path, FileAccess.WRITE)
+							if f_dem != null:
+								f_dem.store_buffer(dem_bytes)
+								f_dem.close()
 			if not dem_bytes.is_empty():
 				var dem_img: Image = TerrariumDemClient.decode_png_buffer(dem_bytes)
 				if dem_img != null:
@@ -410,6 +412,9 @@ func _worker_load_location(
 				"https://overpass.openstreetmap.fr/api/interpreter",
 			])
 			for ep: String in endpoints:
+				if http == null:
+					osm_err_detail = "HTTP client unavailable"
+					break
 				var osm_resp: Dictionary = http.fetch_sync(ep, HTTPClient.METHOD_POST, osm_body, osm_headers, 16000)
 				if bool(osm_resp.get("ok", false)):
 					var candidate_text: String = (osm_resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
@@ -467,12 +472,13 @@ func _worker_load_location(
 				if parsed_rev is Dictionary:
 					rev_dict = parsed_rev as Dictionary
 		else:
-			rev_dict = NominatimClient.reverse(http, lat_deg, lon_deg)
-			if not rev_dict.is_empty():
-				var f_rev: FileAccess = FileAccess.open(rev_cache_path, FileAccess.WRITE)
-				if f_rev != null:
-					f_rev.store_string(JSON.stringify(rev_dict))
-					f_rev.close()
+			if http != null:
+				rev_dict = NominatimClient.reverse(http, lat_deg, lon_deg)
+				if not rev_dict.is_empty():
+					var f_rev: FileAccess = FileAccess.open(rev_cache_path, FileAccess.WRITE)
+					if f_rev != null:
+						f_rev.store_string(JSON.stringify(rev_dict))
+						f_rev.close()
 		if not rev_dict.is_empty():
 			var addr: Dictionary = rev_dict.get("address", {}) as Dictionary
 			resolved_street = str(addr.get("road", addr.get("pedestrian", addr.get("footway", ""))))

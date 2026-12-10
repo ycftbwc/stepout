@@ -16,14 +16,8 @@ static func build_reverse_url(lat: float, lon: float) -> String:
 	return "%s?lat=%.6f&lon=%.6f&format=jsonv2" % [REVERSE_URL, lat, lon]
 
 
-static func search(http: RateLimitedHttp, query: String, limit: int = 5) -> Array[Dictionary]:
-	if http == null or http.offline_mode:
-		return []
-	http.configure_host_interval(HOST, MIN_INTERVAL_MS)
-	var resp: Dictionary = http.fetch_sync(build_search_url(query, limit))
-	if not bool(resp.get("ok", false)):
-		return []
-	var text: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8().strip_edges()
+static func parse_search_json(raw_text: String) -> Array[Dictionary]:
+	var text: String = raw_text.strip_edges()
 	if not text.begins_with("["):
 		return []
 	var parsed: Variant = JSON.parse_string(text)
@@ -36,6 +30,27 @@ static func search(http: RateLimitedHttp, query: String, limit: int = 5) -> Arra
 	return results
 
 
+static func parse_reverse_json(raw_text: String) -> Dictionary:
+	var text: String = raw_text.strip_edges()
+	if not text.begins_with("{"):
+		return {}
+	var parsed: Variant = JSON.parse_string(text)
+	if typeof(parsed) == TYPE_DICTIONARY:
+		return parsed as Dictionary
+	return {}
+
+
+static func search(http: RateLimitedHttp, query: String, limit: int = 5) -> Array[Dictionary]:
+	if http == null or http.offline_mode:
+		return []
+	http.configure_host_interval(HOST, MIN_INTERVAL_MS)
+	var resp: Dictionary = http.fetch_sync(build_search_url(query, limit))
+	if not bool(resp.get("ok", false)):
+		return []
+	var raw_text: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
+	return parse_search_json(raw_text)
+
+
 static func reverse(http: RateLimitedHttp, lat: float, lon: float) -> Dictionary:
 	if http == null or http.offline_mode:
 		return {}
@@ -43,13 +58,8 @@ static func reverse(http: RateLimitedHttp, lat: float, lon: float) -> Dictionary
 	var resp: Dictionary = http.fetch_sync(build_reverse_url(lat, lon))
 	if not bool(resp.get("ok", false)):
 		return {}
-	var text: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8().strip_edges()
-	if not text.begins_with("{"):
-		return {}
-	var parsed: Variant = JSON.parse_string(text)
-	if typeof(parsed) == TYPE_DICTIONARY:
-		return parsed as Dictionary
-	return {}
+	var raw_text: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
+	return parse_reverse_json(raw_text)
 
 
 static func save_home_location(config_dir: String, lat: float, lon: float, label: String) -> Error:
