@@ -212,7 +212,7 @@ static func build_chunk_buildings_buffers(
 			_append_gabled_roof(obb, wall_base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
 		else:
 			_append_flat_roof(fp, wall_base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
-			# Rooftop Mechanical HVAC Box on flat roofs >= 8.0m
+			# Rooftop Mechanical HVAC Box & Water Tank on flat roofs
 			if height_m >= 8.0 and half_ext.x >= 2.0 and half_ext.y >= 2.0 and Geometry2D.is_point_in_polygon(center_xz, fp):
 				var hvac_col: Color = Color(0.55, 0.57, 0.60, 0.85)
 				var ux: Vector2 = Vector2(cos(yaw), sin(yaw))
@@ -226,6 +226,49 @@ static func build_chunk_buildings_buffers(
 					hvac_uv2,
 					verts, normals, uvs, uv2s, colors, indices
 				)
+				if abs(osm_id) % 2 == 0:
+					var tank_col: Color = Color(0.68, 0.70, 0.72, 0.90)
+					var tank_offset: Vector2 = -ux * (half_ext.x * 0.24) - uy * (half_ext.y * 0.20)
+					_append_oriented_box(
+						Vector3(center_xz.x + tank_offset.x, wall_base_y + height_m + 0.50, center_xz.y + tank_offset.y),
+						Vector3(1.1, 1.0, 1.1),
+						yaw,
+						tank_col,
+						hvac_uv2,
+						verts, normals, uvs, uv2s, colors, indices
+					)
+
+		# Upper-floor balcony slabs (>= 2 levels) along longest straight exterior wall
+		var levels: int = int(floor(height_m / FLOOR_HEIGHT_M))
+		if levels >= 2 and height_m >= 6.0:
+			var b_best_len: float = 0.0
+			var b_best_mid: Vector2 = center_xz
+			var b_best_yaw: float = yaw
+			var b_best_n: Vector2 = Vector2.ZERO
+			for ei: int in range(fp.size()):
+				var ep0: Vector2 = fp[ei]
+				var ep1: Vector2 = fp[(ei + 1) % fp.size()]
+				var ed: Vector2 = ep1 - ep0
+				var elen: float = ed.length()
+				if elen > b_best_len:
+					b_best_len = elen
+					b_best_mid = (ep0 + ep1) * 0.5
+					b_best_n = Vector2(ed.y, -ed.x).normalized()
+					b_best_yaw = atan2(ed.y, ed.x)
+			if b_best_len >= 4.0:
+				var balc_col: Color = Color(base_rgb.r * 0.86, base_rgb.g * 0.86, base_rgb.b * 0.86, 0.92)
+				var balc_pos: Vector2 = b_best_mid + b_best_n * 0.52
+				var balc_w: float = clampf(b_best_len * 0.38, 2.0, 4.5)
+				var max_balc: int = mini(levels - 1, 2)
+				for lvl: int in range(1, max_balc + 1):
+					_append_oriented_box(
+						Vector3(balc_pos.x, wall_base_y + float(lvl) * FLOOR_HEIGHT_M, balc_pos.y),
+						Vector3(balc_w, 0.22, 1.05),
+						b_best_yaw,
+						balc_col,
+						roof_uv2,
+						verts, normals, uvs, uv2s, colors, indices
+					)
 
 		# Shopfront Awning attached directly flush along the longest straight exterior wall
 		var is_shopfront: bool = open_ratio >= 0.9 or tags_dict.has("shop") or tags_dict.has("amenity")

@@ -5,10 +5,25 @@ signal wanted_changed(stars: int, flashing: bool)
 signal radio_changed(station_name: String)
 signal gig_started(title: String, reward: int)
 signal gig_completed(title: String, reward: int)
+signal player_wasted(fine: int, hospital_pos: Vector3)
+signal player_busted(fine: int, police_pos: Vector3)
 
 const MAX_POLICE_UNITS: int = 2
 const HEAT_PER_STAR: float = 100.0
 const MAX_HEAT: float = 500.0
+const HOSPITAL_ENU_POS: Vector3 = Vector3(185.0, 2.0, -140.0)
+const POLICE_ENU_POS: Vector3 = Vector3(-160.0, 2.0, 115.0)
+const SERVICE_LOCATIONS: Array[Dictionary] = [
+	{"kind": "kebap", "name": "Kebapçı Mesut", "enu": Vector3(62.0, 0.0, -48.0), "cost": 25},
+	{"kind": "kebap", "name": "Şalgamcı Ali", "enu": Vector3(-88.0, 0.0, 54.0), "cost": 25},
+	{"kind": "kebap", "name": "Taşköprü Kebap", "enu": Vector3(145.0, 0.0, 72.0), "cost": 25},
+	{"kind": "kebap", "name": "Seyhan Ocakbaşı", "enu": Vector3(-130.0, 0.0, -92.0), "cost": 25},
+	{"kind": "kebap", "name": "Ziyapaşa Kebap", "enu": Vector3(38.0, 0.0, 136.0), "cost": 25},
+	{"kind": "kebap", "name": "Baraj Yolu Şalgam", "enu": Vector3(210.0, 0.0, -12.0), "cost": 25},
+	{"kind": "tamirhane", "name": "Sanayi Tamirhane", "enu": Vector3(-115.0, 0.0, -34.0), "cost": 100},
+	{"kind": "tamirhane", "name": "Seyhan Pay 'n' Spray", "enu": Vector3(112.0, 0.0, 118.0), "cost": 100},
+	{"kind": "tamirhane", "name": "Yüreğir Oto Tamir", "enu": Vector3(198.0, 0.0, -108.0), "cost": 100},
+]
 const RADIO_STATIONS: Array[String] = [
 	"Radio Off",
 	"Adana FM 101.2",
@@ -20,11 +35,14 @@ var wanted_stars: int = 0
 var wanted_heat: float = 0.0
 var evading_police: bool = false
 var current_station_idx: int = 0
+var is_wasted_or_busted: bool = false
+var state_banner_timer: float = 0.0
 
 var active_gig: Dictionary = {}
 
 var _crime_cooldown_s: float = 0.0
 var _police_spawn_cd_s: float = 0.0
+var _bust_timer: float = 0.0
 var _police_units: Array[VehicleController] = []
 
 var _radio_player: AudioStreamPlayer
@@ -200,9 +218,102 @@ func take_nearest_police_for_hijack(player_pos: Vector3, max_dist_m: float = 5.5
 	return picked
 
 
-func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStreamer) -> void:
+func trigger_wasted(player: Node, _active_veh: Node) -> void:
+	if is_wasted_or_busted:
+		return
+	is_wasted_or_busted = true
+	state_banner_timer = 2.8
+	_bust_timer = 0.0
+	clear_wanted()
+	if player != null and is_instance_valid(player):
+		if player is Node3D:
+			(player as Node3D).global_position = HOSPITAL_ENU_POS
+		if player.has_method("heal"):
+			player.call("heal", 100.0)
+	player_wasted.emit(100, HOSPITAL_ENU_POS)
+
+
+func trigger_busted(player: Node, _active_veh: Node) -> void:
+	if is_wasted_or_busted:
+		return
+	is_wasted_or_busted = true
+	state_banner_timer = 2.8
+	_bust_timer = 0.0
+	clear_wanted()
+	if player != null and is_instance_valid(player):
+		if player is Node3D:
+			(player as Node3D).global_position = POLICE_ENU_POS
+	player_busted.emit(120, POLICE_ENU_POS)
+
+
+func get_nearest_service_prompt(
+	player_pos: Vector3,
+	in_car: bool,
+	origin_chunk_offset: Vector2i,
+	_geo_proj: GeoProjection
+) -> Dictionary:
+	var origin_shift: Vector3 = Vector3(float(origin_chunk_offset.x), 0.0, float(origin_chunk_offset.y)) * GeoProjection.CHUNK_SIZE_M
+	var best_dict: Dictionary = {}
+	var best_dist: float = 1e9
+	for loc: Dictionary in SERVICE_LOCATIONS:
+		var kind: String = str(loc.get("kind", ""))
+		if kind == "tamirhane" and not in_car:
+			continue
+		var max_r: float = 12.0 if kind == "tamirhane" else 9.0
+		var world_pos: Vector3 = (loc.get("enu", Vector3.ZERO) as Vector3) - origin_shift
+		var d: float = Vector2(world_pos.x - player_pos.x, world_pos.z - player_pos.z).length()
+		if d <= max_r and d < best_dist:
+			best_dist = d
+			best_dict = {
+				"kind": kind,
+				"name": str(loc.get("name", "")),
+				"cost": int(loc.get("cost", 0)),
+				"pos": world_pos,
+				"dist": d,
+			}
+	return best_dict
+
+
+func activate_service(service_dict: Dictionary, player: Node, active_veh: Node) -> String:
+	if service_dict.is_empty():
+		return ""
+	var kind: String = str(service_dict.get("kind", ""))
+	if kind == "kebap":
+		if player != null and is_instance_valid(player) and player.has_method("heal"):
+			player.call("heal", 55.0)
+		return "Adana Kebap & Şalgam: +55 HP (-₺25)"
+	if kind == "tamirhane":
+		if active_veh != null and is_instance_valid(active_veh) and active_veh.has_method("repair_and_repaint"):
+			active_veh.call("repair_and_repaint", Color(0.92, 0.24, 0.18))
+		clear_wanted()
+		return "Tamirhane: Repaired & Repainted (-₺100)"
+	return ""
+
+
+func get_service_blips(
+	player_pos: Vector3,
+	origin_chunk_offset: Vector2i,
+	_geo_proj: GeoProjection
+) -> Array[Dictionary]:
+	var origin_shift: Vector3 = Vector3(float(origin_chunk_offset.x), 0.0, float(origin_chunk_offset.y)) * GeoProjection.CHUNK_SIZE_M
+	var out: Array[Dictionary] = []
+	for loc: Dictionary in SERVICE_LOCATIONS:
+		var world_pos: Vector3 = (loc.get("enu", Vector3.ZERO) as Vector3) - origin_shift
+		out.append({
+			"rel": Vector2(world_pos.x - player_pos.x, world_pos.z - player_pos.z),
+			"kind": str(loc.get("kind", "")),
+		})
+	return out
+
+
+func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStreamer, player: Node = null, active_veh: Node = null) -> void:
 	if delta <= 0.0:
 		return
+
+	if state_banner_timer > 0.0:
+		state_banner_timer = maxf(0.0, state_banner_timer - delta)
+		if state_banner_timer <= 0.0:
+			is_wasted_or_busted = false
 
 	# 1. Active Gig completion check
 	if not active_gig.is_empty():
@@ -225,6 +336,7 @@ func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStre
 			_police_spawn_cd_s = 5.5
 
 	var any_close_cop: bool = false
+	var any_bust_cop: bool = false
 	for p: VehicleController in _police_units:
 		if not is_instance_valid(p) or not p.is_inside_tree():
 			continue
@@ -232,6 +344,8 @@ func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStre
 		var dist: float = Vector2(rel.x, rel.z).length()
 		if dist < 95.0:
 			any_close_cop = true
+		if dist <= 7.5:
+			any_bust_cop = true
 		if wanted_stars <= 0:
 			p.ai_active = false
 			p.ai_throttle = 0.0
@@ -267,6 +381,14 @@ func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStre
 				p.ai_throttle = 0.85 if dist > 35.0 else 0.58
 				p.ai_handbrake = false
 			p.set_siren_active(true)
+
+	var stopped_or_on_foot: bool = (active_veh == null) or (not is_instance_valid(active_veh)) or (float(active_veh.get("speed_kmh")) < 4.0)
+	if wanted_stars >= 1 and any_bust_cop and stopped_or_on_foot and not is_wasted_or_busted:
+		_bust_timer += delta
+		if _bust_timer >= 2.8:
+			trigger_busted(player, active_veh)
+	else:
+		_bust_timer = 0.0
 
 	evading_police = (wanted_stars > 0) and not any_close_cop
 	if wanted_stars > 0 and _crime_cooldown_s <= 0.0 and not any_close_cop:

@@ -31,9 +31,9 @@ var target_unix_utc: int = DEFAULT_FIXTURE_UNIX_UTC
 var current_astro: Dictionary = {}
 var current_weather: Dictionary = {}
 var current_pois: Array[Dictionary] = []
-var current_lat_deg: float = DEFAULT_LAT
-var current_lon_deg: float = DEFAULT_LON
-var current_place_name: String = "Châtelet · Paris, FR"
+var current_lat_deg: float = ADANA_LAT
+var current_lon_deg: float = ADANA_LON
+var current_place_name: String = "Merkez · Adana, TR"
 var _fallback_street_name: String = ""
 var _gps_ref_proj: GeoProjection
 var doorstep_local_pos: Vector3 = Vector3(96.3, 0.15, 106.0)
@@ -248,6 +248,52 @@ func configure_location(
 	if heights.size() == 1089:
 		ground_y = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, spawn_xz.x, spawn_xz.y, Vector3.ZERO)
 	doorstep_local_pos = Vector3(spawn_xz.x, ground_y + TerrainMeshBuilder.ROAD_Y_OFFSET_M + 0.05, spawn_xz.y)
+
+
+func load_adana_offline(
+	lat_deg: float,
+	lon_deg: float,
+	unix_utc: int,
+	fetch_optional_weather: bool = true
+) -> void:
+	configure_location(lat_deg, lon_deg, unix_utc, true, false)
+	is_loading = false
+	location_ready.emit(last_status_text, false)
+	if fetch_optional_weather:
+		var gen: int = _load_generation
+		_worker_thread = Thread.new()
+		_worker_thread.start(_worker_fetch_optional_weather.bind(lat_deg, lon_deg, unix_utc, gen))
+
+
+func _worker_fetch_optional_weather(
+	lat_deg: float,
+	lon_deg: float,
+	unix_utc: int,
+	gen: int
+) -> void:
+	var http: RateLimitedHttp = RateLimitedHttp.new()
+	http.max_retries = 1
+	var dt: Dictionary = Time.get_datetime_dict_from_unix_time(unix_utc)
+	var hour_idx: int = clampi(int(dt.get("hour", 12)), 0, 23)
+	var date_str: String = "%04d-%02d-%02d" % [
+		int(dt.get("year", 2026)),
+		int(dt.get("month", 4)),
+		int(dt.get("day", 12))
+	]
+	var is_hist: bool = unix_utc < (int(Time.get_unix_time_from_system()) - 86400)
+	var w_url: String = OpenMeteoClient.build_url(lat_deg, lon_deg, date_str, date_str, is_hist)
+	var w_resp: Dictionary = http.fetch_sync(w_url, HTTPClient.METHOD_GET, "", PackedStringArray(), 6000)
+	if bool(w_resp.get("ok", false)):
+		var w_text: String = (w_resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
+		if w_text.strip_edges().begins_with("{"):
+			var parsed_w: Dictionary = OpenMeteoClient.parse_hourly_json(w_text, hour_idx)
+			_apply_optional_weather.call_deferred(parsed_w, gen)
+
+
+func _apply_optional_weather(weather: Dictionary, gen: int) -> void:
+	if gen != _load_generation or weather.is_empty():
+		return
+	current_weather = weather
 
 
 func load_location_async(

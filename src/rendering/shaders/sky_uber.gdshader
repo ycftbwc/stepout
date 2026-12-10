@@ -43,14 +43,15 @@ void sky() {
 	float s4 = s2 * s2;
 	float s8 = s4 * s4;
 	float s16 = s8 * s8;
-	float mie_halo = s16 * 0.45 + s4 * 0.16;
+	float mie_halo = s16 * 0.58 + s4 * 0.22;
 	float day_vis = 1.0 - u_night_factor * 0.85;
-	// Subtle warm atmospheric Rayleigh horizon scatter toward u_sun_dir (golden-orange when low)
-	float horizon_band = exp(-abs(y) * 5.5) * (1.0 - below_horizon * 0.7);
-	float low_sun = clamp((0.35 - sun_d.y) / 0.35, 0.0, 1.0);
-	vec3 scatter_col = mix(u_sun_col.rgb, vec3(1.0, 0.56, 0.22), low_sun * 0.65);
-	float sun_scatter = pow(max(sun_dot, 1e-4), 2.2) * horizon_band * (1.0 - u_night_factor * 0.80);
-	base_col += scatter_col * sun_scatter * (0.28 + low_sun * 0.24);
+	// Warm Adana atmospheric Rayleigh horizon scatter toward u_sun_dir (golden-magenta dusk when low)
+	float horizon_band = exp(-abs(y) * 5.2) * (1.0 - below_horizon * 0.7);
+	float low_sun = clamp((0.38 - sun_d.y) / 0.38, 0.0, 1.0);
+	vec3 scatter_col = mix(u_sun_col.rgb, vec3(1.0, 0.44, 0.28), low_sun * 0.72);
+	float sun_scatter = pow(max(sun_dot, 1e-4), 2.0) * horizon_band * (1.0 - u_night_factor * 0.80);
+	vec3 dusk_magenta = vec3(0.86, 0.36, 0.52) * low_sun * exp(-abs(y - 0.08) * 7.0) * (1.0 - u_night_factor * 0.85) * 0.16;
+	base_col += scatter_col * sun_scatter * (0.36 + low_sun * 0.34) + dusk_magenta;
 	base_col += u_sun_col.rgb * (sun_disc * 2.4 + mie_halo) * day_vis * (1.0 - below_horizon * 0.85);
 
 	float cloud_mask = 0.0;

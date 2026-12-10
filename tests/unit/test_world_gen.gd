@@ -215,3 +215,27 @@ func test_vehicle_mesh_factory_all_5_types_and_wheel() -> void:
 		assert_int(chassis.get_surface_count()).is_greater(0)
 		var merged: ArrayMesh = VehicleMeshFactory.build_static_merged_vehicle(vt)
 		assert_int(merged.get_surface_count()).is_greater(0)
+
+
+func test_chunk_streamer_palms_signals_landmarks_and_car_mesh_zero_orphans() -> void:
+	var mat_lib: MaterialLibrary = MaterialLibrary.new()
+	var streamer: ChunkStreamer = ChunkStreamer.new()
+	streamer.use_threads = false
+	streamer.material_library = mat_lib
+	streamer.commit_budget_usec = 1000000
+
+	streamer.update_player_position(Vector3(10.0, 0.0, 10.0))
+	var counts: Dictionary = streamer.get_pooled_prop_counts()
+	assert_bool(counts.has("palms")).is_true()
+	assert_bool(counts.has("signals")).is_true()
+	assert_bool(counts.has("landmarks")).is_true()
+	assert_int(int(counts.get("palms", -1))).is_greater_equal(0)
+	assert_int(int(counts.get("signals", -1))).is_greater_equal(0)
+	assert_int(int(counts.get("landmarks", -1))).is_greater_equal(0)
+
+	var car_res: Dictionary = streamer.get_car_mesh_and_mat()
+	assert_object(car_res.get("mesh", null)).is_not_null()
+	assert_object(car_res.get("mat", null)).is_not_null()
+
+	streamer.shutdown()
+	streamer.free()

@@ -58,19 +58,27 @@ var _last_lamp_xforms: Array[Transform3D] = []
 const MAX_LAMP_LIGHTS: int = 6
 
 var _global_trees_mmi: MultiMeshInstance3D
+var _global_palms_mmi: MultiMeshInstance3D
 var _global_lamps_mmi: MultiMeshInstance3D
+var _global_signals_mmi: MultiMeshInstance3D
 var _global_benches_mmi: MultiMeshInstance3D
 var _global_cars_mmi: MultiMeshInstance3D
 var _global_pools_mmi: MultiMeshInstance3D
 var _global_props_dirty: bool = false
+var _palm_mesh: ArrayMesh
+var _signal_mesh: ArrayMesh
+var _hero_landmarks: Array[MeshInstance3D] = []
+var _hero_landmark_anchors: Array[Vector2] = []
 
 const CC0_TREE_PATH: String = "res://assets/meshes/cc0/tree/tree_park.gltf"
 const CC0_LAMP_PATH: String = "res://assets/meshes/cc0/lamp/streetlight.glb"
 const CC0_BENCH_PATH: String = "res://assets/meshes/cc0/bench/bench.gltf"
 const CC0_CAR_PATH: String = "res://assets/meshes/cc0/car/sedan.glb"
 
-const MAX_GLOBAL_TREES: int = 12
-const MAX_GLOBAL_LAMPS: int = 10
+const MAX_GLOBAL_TREES: int = 18
+const MAX_GLOBAL_PALMS: int = 14
+const MAX_GLOBAL_LAMPS: int = 14
+const MAX_GLOBAL_SIGNALS: int = 8
 const MAX_GLOBAL_BENCHES: int = 6
 const MAX_GLOBAL_CARS: int = 4
 const MAX_GLOBAL_POOLS: int = 10
@@ -104,6 +112,25 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	shutdown()
+	for mmi: MultiMeshInstance3D in [_global_trees_mmi, _global_palms_mmi, _global_lamps_mmi, _global_signals_mmi, _global_benches_mmi, _global_cars_mmi, _global_pools_mmi]:
+		if mmi != null and is_instance_valid(mmi):
+			if mmi.get_parent() != null:
+				mmi.get_parent().remove_child(mmi)
+			mmi.free()
+	_global_trees_mmi = null
+	_global_palms_mmi = null
+	_global_lamps_mmi = null
+	_global_signals_mmi = null
+	_global_benches_mmi = null
+	_global_cars_mmi = null
+	_global_pools_mmi = null
+	for lm: MeshInstance3D in _hero_landmarks:
+		if lm != null and is_instance_valid(lm):
+			if lm.get_parent() != null:
+				lm.get_parent().remove_child(lm)
+			lm.free()
+	_hero_landmarks.clear()
+	_hero_landmark_anchors.clear()
 
 
 func _start_workers() -> void:
@@ -852,7 +879,9 @@ func _flush_global_multimeshes_if_dirty() -> void:
 	_ensure_shared_prop_meshes()
 
 	var all_trees: Array[Transform3D] = []
+	var all_palms: Array[Transform3D] = []
 	var all_lamps: Array[Transform3D] = []
+	var all_signals: Array[Transform3D] = []
 	var all_benches: Array[Transform3D] = []
 	var all_cars: Array[Transform3D] = []
 	var all_car_colors: Array[Color] = []
@@ -866,10 +895,17 @@ func _flush_global_multimeshes_if_dirty() -> void:
 		var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
 		for xf: Variant in (d.get("tree_transforms", []) as Array):
 			var t: Transform3D = xf as Transform3D
-			all_trees.append(Transform3D(t.basis, c_origin + t.origin))
+			var world_t: Transform3D = Transform3D(t.basis, c_origin + t.origin)
+			if (int(round(t.origin.x + t.origin.z)) & 1) == 0:
+				all_palms.append(world_t)
+			else:
+				all_trees.append(world_t)
 		for xf: Variant in (d.get("lamp_transforms", []) as Array):
 			var t: Transform3D = xf as Transform3D
 			all_lamps.append(Transform3D(t.basis, c_origin + t.origin))
+		for xf: Variant in (d.get("signal_transforms", []) as Array):
+			var t: Transform3D = xf as Transform3D
+			all_signals.append(Transform3D(t.basis, c_origin + t.origin))
 		for xf: Variant in (d.get("bench_transforms", []) as Array):
 			var t: Transform3D = xf as Transform3D
 			all_benches.append(Transform3D(t.basis, c_origin + t.origin))
@@ -882,22 +918,27 @@ func _flush_global_multimeshes_if_dirty() -> void:
 			all_pools.append(Transform3D(t.basis, c_origin + t.origin))
 
 	all_trees = _cap_nearest_transforms(all_trees, _last_player_local_pos, MAX_GLOBAL_TREES)
+	all_palms = _cap_nearest_transforms(all_palms, _last_player_local_pos, MAX_GLOBAL_PALMS)
 	all_lamps = _cap_nearest_transforms(all_lamps, _last_player_local_pos, MAX_GLOBAL_LAMPS)
+	all_signals = _cap_nearest_transforms(all_signals, _last_player_local_pos, MAX_GLOBAL_SIGNALS)
 	all_benches = _cap_nearest_transforms(all_benches, _last_player_local_pos, MAX_GLOBAL_BENCHES)
 	var capped_cars: Dictionary = _cap_nearest_cars(all_cars, all_car_colors, _last_player_local_pos, MAX_GLOBAL_CARS)
 	all_pools = _cap_nearest_transforms(all_pools, _last_player_local_pos, MAX_GLOBAL_POOLS)
 
 	_last_lamp_xforms = all_lamps
 	_populate_mmi(_global_trees_mmi, _tree_mesh, all_trees)
+	_populate_mmi(_global_palms_mmi, _palm_mesh, all_palms)
 	_populate_mmi(_global_lamps_mmi, _lamp_mesh, all_lamps)
+	_populate_mmi(_global_signals_mmi, _signal_mesh, all_signals)
 	_populate_mmi(_global_benches_mmi, _bench_mesh, all_benches)
 	_populate_cars_mmi(_global_cars_mmi, _car_mesh, capped_cars["xforms"] as Array[Transform3D], capped_cars["colors"] as Array[Color])
 	_populate_mmi(_global_pools_mmi, _pool_mesh, all_pools)
 	_update_omni_pool(all_lamps)
+	_update_hero_landmarks()
 
 
 func _clear_global_multimeshes() -> void:
-	for mmi: MultiMeshInstance3D in [_global_trees_mmi, _global_lamps_mmi, _global_benches_mmi, _global_cars_mmi, _global_pools_mmi]:
+	for mmi: MultiMeshInstance3D in [_global_trees_mmi, _global_palms_mmi, _global_lamps_mmi, _global_signals_mmi, _global_benches_mmi, _global_cars_mmi, _global_pools_mmi]:
 		if mmi != null and mmi.multimesh != null:
 			mmi.multimesh.visible_instance_count = 0
 			mmi.visible = false
@@ -1202,7 +1243,7 @@ func _ensure_shared_prop_meshes() -> void:
 			_bench_mesh = st_b.commit()
 
 	if _car_mesh == null:
-		_car_mesh = _bake_cc0_scene_to_mesh(CC0_CAR_PATH, 1.44, PackedStringArray(["sombra", "interior", "banco", "forro"]), false, PackedStringArray(["carroceria", "pintura"]), _car_mat)
+		_car_mesh = VehicleMeshFactory.build_static_merged_vehicle(VehicleMeshFactory.VehicleType.SEDAN, Color.WHITE)
 		if _car_mesh == null:
 			var st_c: SurfaceTool = SurfaceTool.new()
 			st_c.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1217,6 +1258,32 @@ func _ensure_shared_prop_meshes() -> void:
 				for wz: float in [-1.25, 1.25]:
 					_st_append_box(st_c, Vector3(wx, 0.28, wz), Vector3(0.22, 0.56, 0.56), tire_col)
 			_car_mesh = st_c.commit()
+
+	if _palm_mesh == null:
+		var st_palm: SurfaceTool = SurfaceTool.new()
+		st_palm.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st_palm.set_material(_prop_mat)
+		var palm_bark: Color = Color(0.42, 0.31, 0.21, 1.0)
+		var palm_leaf: Color = Color(0.23, 0.44, 0.20, 1.0)
+		_st_append_box(st_palm, Vector3(0.0, 2.1, 0.0), Vector3(0.28, 4.2, 0.28), palm_bark)
+		for i: int in range(6):
+			var ang: float = float(i) * (TAU / 6.0)
+			var dir: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
+			_st_append_box(st_palm, Vector3(dir.x * 1.05, 4.35, dir.z * 1.05), Vector3(1.85, 0.10, 0.55), palm_leaf)
+		_palm_mesh = st_palm.commit()
+
+	if _signal_mesh == null:
+		var st_sig: SurfaceTool = SurfaceTool.new()
+		st_sig.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st_sig.set_material(_prop_mat)
+		var pole_c: Color = Color(0.20, 0.22, 0.25, 1.0)
+		_st_append_box(st_sig, Vector3(0.0, 1.9, 0.0), Vector3(0.14, 3.8, 0.14), pole_c)
+		_st_append_box(st_sig, Vector3(0.55, 3.6, 0.0), Vector3(1.1, 0.12, 0.12), pole_c)
+		_st_append_box(st_sig, Vector3(0.95, 3.3, 0.0), Vector3(0.28, 0.68, 0.22), Color(0.12, 0.12, 0.14, 1.0))
+		_st_append_box(st_sig, Vector3(0.95, 3.50, 0.12), Vector3(0.14, 0.14, 0.04), Color(0.95, 0.22, 0.18, 1.0))
+		_st_append_box(st_sig, Vector3(0.95, 3.30, 0.12), Vector3(0.14, 0.14, 0.04), Color(0.95, 0.78, 0.18, 1.0))
+		_st_append_box(st_sig, Vector3(0.95, 3.10, 0.12), Vector3(0.14, 0.14, 0.04), Color(0.20, 0.88, 0.36, 1.0))
+		_signal_mesh = st_sig.commit()
 
 	if _pool_mesh == null:
 		var st_p: SurfaceTool = SurfaceTool.new()
@@ -1240,14 +1307,19 @@ func _ensure_shared_prop_meshes() -> void:
 
 	if _global_trees_mmi == null:
 		_global_trees_mmi = _create_global_mmi("GlobalTrees", _tree_mesh, fallback_tree_mat, false, true, MAX_GLOBAL_TREES)
+	if _global_palms_mmi == null:
+		_global_palms_mmi = _create_global_mmi("GlobalPalmTrees", _palm_mesh, _prop_mat, false, true, MAX_GLOBAL_PALMS)
 	if _global_lamps_mmi == null:
 		_global_lamps_mmi = _create_global_mmi("GlobalStreetLamps", _lamp_mesh, null, false, true, MAX_GLOBAL_LAMPS)
+	if _global_signals_mmi == null:
+		_global_signals_mmi = _create_global_mmi("GlobalStreetSignals", _signal_mesh, _prop_mat, false, true, MAX_GLOBAL_SIGNALS)
 	if _global_benches_mmi == null:
 		_global_benches_mmi = _create_global_mmi("GlobalStreetFurniture", _bench_mesh, fallback_bench_mat, false, true, MAX_GLOBAL_BENCHES)
 	if _global_cars_mmi == null:
 		_global_cars_mmi = _create_global_mmi("GlobalParkedCars", _car_mesh, _car_mat, true, true, MAX_GLOBAL_CARS)
 	if _global_pools_mmi == null:
 		_global_pools_mmi = _create_global_mmi("GlobalLampPools", _pool_mesh, material_library.lamp_pool_mat if material_library != null else null, false, false, MAX_GLOBAL_POOLS)
+	_ensure_hero_landmarks()
 
 
 func _create_global_mmi(node_name: String, mesh_ref: ArrayMesh, mat_ref: Material, use_colors: bool, casts_shadow: bool, max_instances: int = 0) -> MultiMeshInstance3D:
@@ -1638,6 +1710,72 @@ func invalidate_chunks(chunks: Array) -> void:
 
 func get_player_chunk() -> Vector2i:
 	return _player_chunk
+
+
+func _ensure_hero_landmarks() -> void:
+	if not _hero_landmarks.is_empty():
+		return
+	var specs: Array[Dictionary] = [
+		{"name": "HeroLandmark_Taskopru", "lat": 36.9862, "lon": 35.3350, "kind": 0},
+		{"name": "HeroLandmark_SabanciCamii", "lat": 36.9914, "lon": 35.3340, "kind": 1},
+		{"name": "HeroLandmark_BuyukSaat", "lat": 36.9852, "lon": 35.3249, "kind": 2},
+	]
+	for spec: Dictionary in specs:
+		var st: SurfaceTool = SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_material(_prop_mat)
+		var kind: int = int(spec["kind"])
+		if kind == 0:
+			var stone: Color = Color(0.76, 0.69, 0.56, 1.0)
+			_st_append_box(st, Vector3(0.0, 2.8, 0.0), Vector3(110.0, 1.8, 9.0), stone)
+			for px: float in [-44.0, -22.0, 0.0, 22.0, 44.0]:
+				_st_append_box(st, Vector3(px, 1.0, 0.0), Vector3(5.0, 4.0, 9.4), stone)
+		elif kind == 1:
+			var marble: Color = Color(0.88, 0.86, 0.82, 1.0)
+			var dome: Color = Color(0.62, 0.66, 0.70, 1.0)
+			_st_append_box(st, Vector3(0.0, 7.0, 0.0), Vector3(44.0, 14.0, 44.0), marble)
+			_st_append_octa(st, Vector3(0.0, 20.0, 0.0), Vector3(15.0, 10.0, 15.0), dome)
+			for mx: float in [-23.0, 23.0]:
+				for mz: float in [-23.0, 23.0]:
+					_st_append_box(st, Vector3(mx, 22.0, mz), Vector3(2.8, 44.0, 2.8), marble)
+					_st_append_octa(st, Vector3(mx, 46.5, mz), Vector3(1.8, 4.5, 1.8), dome)
+		else:
+			var brick: Color = Color(0.66, 0.45, 0.34, 1.0)
+			var clock_c: Color = Color(0.92, 0.90, 0.82, 1.0)
+			_st_append_box(st, Vector3(0.0, 16.0, 0.0), Vector3(4.8, 32.0, 4.8), brick)
+			_st_append_box(st, Vector3(0.0, 28.0, 2.45), Vector3(2.4, 2.4, 0.2), clock_c)
+			_st_append_box(st, Vector3(0.0, 28.0, -2.45), Vector3(2.4, 2.4, 0.2), clock_c)
+			_st_append_octa(st, Vector3(0.0, 34.5, 0.0), Vector3(3.0, 4.0, 3.0), Color(0.28, 0.30, 0.34, 1.0))
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.name = str(spec["name"])
+		mi.mesh = st.commit()
+		mi.visible = false
+		add_child(mi)
+		_hero_landmarks.append(mi)
+		_hero_landmark_anchors.append(Vector2(float(spec["lat"]), float(spec["lon"])))
+
+
+func _update_hero_landmarks() -> void:
+	if _hero_landmarks.is_empty():
+		return
+	var anchor_lat: float = 36.9914
+	var anchor_lon: float = 35.3308
+	var m_per_lat: float = 111132.92
+	var m_per_lon: float = 111319.49 * cos(deg_to_rad(anchor_lat))
+	var off_x: float = float(origin_chunk_offset.x) * GeoProjection.CHUNK_SIZE_M
+	var off_z: float = float(origin_chunk_offset.y) * GeoProjection.CHUNK_SIZE_M
+	var max_dist_sq: float = 750.0 * 750.0
+	for i: int in range(_hero_landmarks.size()):
+		var mi: MeshInstance3D = _hero_landmarks[i]
+		if mi == null or not is_instance_valid(mi):
+			continue
+		var ll: Vector2 = _hero_landmark_anchors[i]
+		var wx: float = (ll.y - anchor_lon) * m_per_lon - off_x
+		var wz: float = -(ll.x - anchor_lat) * m_per_lat - off_z
+		mi.position = Vector3(wx, 0.0, wz)
+		var dx: float = wx - _last_player_local_pos.x
+		var dz: float = wz - _last_player_local_pos.z
+		mi.visible = (dx * dx + dz * dz) <= max_dist_sq
 
 
 func get_car_mesh_and_mat() -> Dictionary:

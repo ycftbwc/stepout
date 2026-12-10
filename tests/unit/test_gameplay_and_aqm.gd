@@ -302,3 +302,87 @@ func test_sandbox_systems_wanted_stars_and_radio_wav() -> void:
 
 	sb.shutdown()
 	sb.free()
+
+
+func test_player_controller_weapons_armor_wasted_and_respawn() -> void:
+	var player: PlayerController = PlayerController.new()
+	player._ready()
+
+	var w0: String = player.get_weapon_name()
+	assert_bool(w0.is_empty()).is_false()
+	player.cycle_weapon()
+	var w1: String = player.get_weapon_name()
+	assert_bool(w1 != w0).is_true()
+
+	var atk: Dictionary = player.trigger_attack()
+	assert_bool(atk.has("damage")).is_true()
+	assert_bool(atk.has("range")).is_true()
+
+	player.apply_damage(50.0)
+	assert_bool(player.is_wasted()).is_false()
+	player.apply_damage(200.0)
+	assert_bool(player.is_wasted()).is_true()
+
+	player.respawn_clean(Vector3(10.0, 0.0, 10.0))
+	assert_bool(player.is_wasted()).is_false()
+	assert_bool(player.position.is_equal_approx(Vector3(10.0, 0.0, 10.0))).is_true()
+
+	player.free()
+
+
+func test_sandbox_systems_kebap_tamirhane_and_wasted_busted_signals() -> void:
+	var sb: SandboxSystems = SandboxSystems.new()
+	sb._ready()
+	var player: PlayerController = PlayerController.new()
+	player._ready()
+	var veh: VehicleController = VehicleController.new()
+	veh._ready()
+
+	var kebap: Dictionary = sb.get_nearest_service_prompt(Vector3(62.0, 0.0, -48.0), false, Vector2i.ZERO, null)
+	assert_str(str(kebap.get("kind", ""))).is_equal("kebap")
+	var kebap_msg: String = sb.activate_service(kebap, player, null)
+	assert_bool(kebap_msg.is_empty()).is_false()
+
+	sb.report_crime(2, Vector3.ZERO, null)
+	assert_int(sb.wanted_stars).is_greater_equal(1)
+	var tamir: Dictionary = sb.get_nearest_service_prompt(Vector3(-115.0, 0.0, -34.0), true, Vector2i.ZERO, null)
+	assert_str(str(tamir.get("kind", ""))).is_equal("tamirhane")
+	var tamir_msg: String = sb.activate_service(tamir, player, veh)
+	assert_bool(tamir_msg.is_empty()).is_false()
+	assert_int(sb.wanted_stars).is_equal(0)
+
+	var wasted_count: int = 0
+	var busted_count: int = 0
+	sb.player_wasted.connect(func(_fine: int, _pos: Vector3) -> void:
+		wasted_count += 1
+	)
+	sb.player_busted.connect(func(_fine: int, _pos: Vector3) -> void:
+		busted_count += 1
+	)
+
+	sb.trigger_wasted(player, null)
+	assert_int(wasted_count).is_equal(1)
+	sb.is_wasted_or_busted = false
+	sb.trigger_busted(player, null)
+	assert_int(busted_count).is_equal(1)
+
+	veh.shutdown_fx()
+	veh.free()
+	player.free()
+	sb.shutdown()
+	sb.free()
+
+
+func test_traffic_step_and_interact_with_world_zero_orphans() -> void:
+	var sim: TrafficAndPedestrianSim = TrafficAndPedestrianSim.new()
+	var segs: Array[Dictionary] = [
+		{"p0": Vector3(0.0, 0.0, 10.0), "p1": Vector3(60.0, 0.0, 10.0), "half_w": 3.5},
+	]
+	var flat_h: Callable = func(_x: float, _z: float, fallback: float) -> float:
+		return fallback
+	sim.rebuild_paths(segs, flat_h)
+	sim.step(0.1, Vector3(10.0, 0.0, 10.0))
+	var res: Dictionary = sim.interact_with_world(null, Vector3(10.0, 0.0, 10.0), Vector3(10.0, 0.0, 10.0), Vector3(1.0, 0.0, 0.0), 3.0, 25.0)
+	assert_bool(res is Dictionary).is_true()
+	sim.shutdown()
+	sim.free()

@@ -155,3 +155,19 @@ func test_live_failure_does_not_generate_fake_grid() -> void:
 	assert_bool(ctrl.current_place_name.contains("Procedural District")).is_false()
 
 	ctrl.free()
+
+
+func test_load_adana_offline_populates_state_cleanly() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl.load_adana_offline()
+
+	assert_object(ctrl.geo_proj).is_not_null()
+	assert_object(ctrl.feature_registry).is_not_null()
+	assert_bool(ctrl.is_live_osm).is_false()
+	assert_bool(ctrl.current_place_name.contains("Adana")).is_true()
+
+	var data: Dictionary = ctrl.provide_chunk_data(Vector2i.ZERO)
+	assert_int((data.get("buildings", []) as Array).size()).is_greater(0)
+	assert_int((data.get("roads", []) as Array).size()).is_greater(0)
+
+	ctrl.free()

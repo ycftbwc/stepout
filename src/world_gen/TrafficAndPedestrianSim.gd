@@ -1,8 +1,8 @@
 class_name TrafficAndPedestrianSim
 extends Node3D
 
-const MAX_TRAFFIC_CARS: int = 8
-const MAX_PEDS: int = 12
+const MAX_TRAFFIC_CARS: int = 14
+const MAX_PEDS: int = 20
 const CAR_SPEED_MPS: float = 9.5
 const PED_SPEED_MPS: float = 1.45
 const HAZARD_DIST_M: float = 7.5
@@ -19,12 +19,16 @@ const CAR_PALETTE: Array[Color] = [
 ]
 
 const PED_PALETTE: Array[Color] = [
-	Color(0.22, 0.36, 0.58, 1.0),
-	Color(0.64, 0.26, 0.24, 1.0),
-	Color(0.28, 0.48, 0.34, 1.0),
-	Color(0.74, 0.60, 0.32, 1.0),
-	Color(0.40, 0.36, 0.48, 1.0),
-	Color(0.78, 0.78, 0.80, 1.0),
+	Color(0.16, 0.30, 0.58, 1.0), # Adana Demirspor blue
+	Color(0.72, 0.26, 0.22, 1.0), # Terracotta red
+	Color(0.26, 0.46, 0.32, 1.0), # Olive green
+	Color(0.82, 0.62, 0.24, 1.0), # Adana citrus mustard
+	Color(0.42, 0.34, 0.52, 1.0), # Plum
+	Color(0.84, 0.82, 0.76, 1.0), # Linen cream
+	Color(0.18, 0.48, 0.52, 1.0), # Mediterranean teal
+	Color(0.56, 0.22, 0.28, 1.0), # Burgundy
+	Color(0.24, 0.25, 0.28, 1.0), # Charcoal
+	Color(0.76, 0.42, 0.20, 1.0), # Burnt orange
 ]
 
 var _car_mmi: MultiMeshInstance3D
@@ -38,6 +42,7 @@ var _valid_segs: Array[Dictionary] = []
 var _car_agents: Array[Dictionary] = []
 var _ped_agents: Array[Dictionary] = []
 var _heights_lookup: Callable = Callable()
+var _traffic_light_t: float = 0.0
 
 
 func _ready() -> void:
@@ -157,6 +162,8 @@ func rebuild_paths(road_segments: Array[Dictionary], heights_lookup: Callable) -
 			"dir": 1.0 if (i % 2 == 0) else -1.0,
 			"speed": CAR_SPEED_MPS * (0.85 + float(i % 3) * 0.14),
 			"in_hazard": false,
+			"nudge_t": 0.0,
+			"nudge_yaw": 0.0,
 			"vtype": vt,
 			"color": col,
 			"pos": p0.lerp(p1, t),
@@ -179,6 +186,7 @@ func rebuild_paths(road_segments: Array[Dictionary], heights_lookup: Callable) -
 			"side": 1.0 if (i % 3 != 0) else -1.0,
 			"speed": PED_SPEED_MPS * (0.88 + float(i % 4) * 0.08),
 			"panic_t": 0.0,
+			"knockdown_t": 0.0,
 			"pos": p0.lerp(p1, t),
 		})
 		_ped_mm.set_instance_color(i, PED_PALETTE[i % PED_PALETTE.size()])
@@ -207,6 +215,70 @@ func trigger_panic_near(world_pos: Vector3, radius_m: float = 24.0) -> void:
 		var dz: float = p.z - world_pos.z
 		if dx * dx + dz * dz <= r2:
 			a["panic_t"] = 4.5
+
+
+func interact_with_world(driver_veh: VehicleController, player_pos: Vector3, melee_origin: Vector3, melee_dir: Vector3, melee_range: float, melee_dmg: float) -> Dictionary:
+	var ped_hits: int = 0
+	var car_bump: float = 0.0
+	var cash_drop: int = 0
+	var crime_severity: int = 0
+	var hit_pos: Vector3 = player_pos
+
+	if driver_veh != null and is_instance_valid(driver_veh) and not driver_veh.is_wrecked:
+		var veh_pos: Vector3 = driver_veh.global_position if driver_veh.is_inside_tree() else driver_veh.position
+		var veh_speed: float = driver_veh.speed_kmh
+		if veh_speed > 12.0:
+			for a: Dictionary in _car_agents:
+				var cp: Vector3 = a.get("pos", Vector3.ZERO) as Vector3
+				var d2: float = Vector2(cp.x - veh_pos.x, cp.z - veh_pos.z).length()
+				if d2 < 3.4:
+					var bump: float = clampf(veh_speed / 60.0, 0.2, 1.0)
+					car_bump = maxf(car_bump, bump)
+					a["nudge_t"] = 1.2
+					a["nudge_yaw"] = 0.45 if (int(cp.x) % 2 == 0) else -0.45
+					hit_pos = cp
+			for a: Dictionary in _ped_agents:
+				if float(a.get("knockdown_t", 0.0)) > 0.0:
+					continue
+				var pp: Vector3 = a.get("pos", Vector3.ZERO) as Vector3
+				var d2: float = Vector2(pp.x - veh_pos.x, pp.z - veh_pos.z).length()
+				if d2 < 2.3:
+					a["knockdown_t"] = 4.5
+					ped_hits += 1
+					cash_drop += 35
+					crime_severity = maxi(crime_severity, 2)
+					hit_pos = pp
+					trigger_panic_near(pp, 24.0)
+
+	if melee_range > 0.0 and melee_dmg > 0.0:
+		var mdir2: Vector2 = Vector2(melee_dir.x, melee_dir.z)
+		if mdir2.length_squared() > 0.0001:
+			mdir2 = mdir2.normalized()
+		for a: Dictionary in _ped_agents:
+			if float(a.get("knockdown_t", 0.0)) > 0.0:
+				continue
+			var pp: Vector3 = a.get("pos", Vector3.ZERO) as Vector3
+			var to_ped: Vector2 = Vector2(pp.x - melee_origin.x, pp.z - melee_origin.z)
+			var dist: float = to_ped.length()
+			if dist <= melee_range:
+				var in_cone: bool = true
+				if dist > 0.25 and mdir2.length_squared() > 0.0001:
+					in_cone = (to_ped / dist).dot(mdir2) >= 0.25
+				if in_cone:
+					a["knockdown_t"] = 3.5
+					ped_hits += 1
+					cash_drop += 15
+					crime_severity = maxi(crime_severity, 1)
+					hit_pos = pp
+					trigger_panic_near(pp, 18.0)
+
+	return {
+		"ped_hits": ped_hits,
+		"car_bump": car_bump,
+		"cash_drop": cash_drop,
+		"crime_severity": crime_severity,
+		"hit_pos": hit_pos,
+	}
 
 
 func take_nearest_car_for_hijack(world_pos: Vector3, max_dist_m: float = 5.5) -> Dictionary:
@@ -281,6 +353,9 @@ func step(delta: float, player_pos: Vector3) -> bool:
 	if _type_mmis.is_empty() or _ped_mm == null:
 		return false
 
+	_traffic_light_t += delta
+	var ns_green: bool = fmod(_traffic_light_t, 18.0) < 9.0
+
 	var new_hazard_triggered: bool = false
 	var per_type_xforms: Dictionary = {}
 	var per_type_cols: Dictionary = {}
@@ -320,6 +395,19 @@ func step(delta: float, player_pos: Vector3) -> bool:
 			if od < 8.5 and to_other.dot(fwd2) > 0.55 * od:
 				speed_scale = minf(speed_scale, clampf((od - 5.2) / 3.3, 0.0, 1.0))
 
+		var is_ns: bool = absf(fwd2.y) >= absf(fwd2.x)
+		var near_end: bool = (dir_sign > 0.0 and t > 0.86) or (dir_sign < 0.0 and t < 0.14)
+		if near_end and is_ns != ns_green:
+			speed_scale = 0.0
+
+		var nudge_t: float = float(a.get("nudge_t", 0.0))
+		var nudge_yaw: float = 0.0
+		if nudge_t > 0.0:
+			nudge_t = maxf(0.0, nudge_t - delta)
+			a["nudge_t"] = nudge_t
+			speed_scale = minf(speed_scale, 0.25)
+			nudge_yaw = float(a.get("nudge_yaw", 0.0)) * (nudge_t / 1.2)
+
 		var was_hazard: bool = bool(a.get("in_hazard", false))
 		if in_front and not was_hazard:
 			new_hazard_triggered = true
@@ -337,7 +425,7 @@ func step(delta: float, player_pos: Vector3) -> bool:
 		else:
 			a["t"] = t
 
-		var yaw: float = atan2(-fwd2.x, -fwd2.y)
+		var yaw: float = atan2(-fwd2.x, -fwd2.y) + nudge_yaw
 		var world_p: Vector3 = Vector3(pos2.x, y_base + 0.02, pos2.y)
 		a["pos"] = world_p
 		a["yaw"] = yaw
@@ -368,9 +456,14 @@ func step(delta: float, player_pos: Vector3) -> bool:
 		var fwd2: Vector2 = (seg_vec / seg_len) * dir_sign
 		var perp2: Vector2 = Vector2(-fwd2.y, fwd2.x)
 
+		var knockdown_t: float = float(a.get("knockdown_t", 0.0))
 		var panic_t: float = float(a.get("panic_t", 0.0))
 		var spd_mult: float = 1.0
-		if panic_t > 0.0:
+		if knockdown_t > 0.0:
+			knockdown_t = maxf(0.0, knockdown_t - delta)
+			a["knockdown_t"] = knockdown_t
+			spd_mult = 0.0
+		elif panic_t > 0.0:
 			panic_t = maxf(0.0, panic_t - delta)
 			a["panic_t"] = panic_t
 			spd_mult = 2.4
@@ -393,7 +486,15 @@ func step(delta: float, player_pos: Vector3) -> bool:
 		var world_p: Vector3 = Vector3(pos2.x, y_base + 0.20, pos2.y)
 		a["pos"] = world_p
 		var yaw: float = atan2(fwd2.x, fwd2.y)
-		var xform := Transform3D(Basis(Vector3.UP, yaw), world_p)
+		var ped_basis: Basis = Basis(Vector3.UP, yaw)
+		var base_col: Color = PED_PALETTE[i % PED_PALETTE.size()]
+		if knockdown_t > 0.0:
+			ped_basis = ped_basis * Basis(Vector3.RIGHT, PI * 0.48)
+			var fade: float = clampf(knockdown_t / 1.5, 0.25, 1.0)
+			_ped_mm.set_instance_color(i, Color(base_col.r * fade, base_col.g * fade, base_col.b * fade, fade))
+		else:
+			_ped_mm.set_instance_color(i, base_col)
+		var xform := Transform3D(ped_basis, world_p)
 		_ped_mm.set_instance_transform(i, xform)
 
 	return new_hazard_triggered

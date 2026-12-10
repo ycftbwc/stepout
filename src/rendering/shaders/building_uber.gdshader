@@ -65,17 +65,18 @@ void fragment() {
 	vec2 uv_dy = dFdy(UV) * 0.242;
 	vec4 tex = textureGrad(tex_albedo, tile_uv, uv_dx, uv_dy);
 	vec4 orm = textureGrad(tex_orm, tile_uv, uv_dx, uv_dy);
-	if (u_detail_level > 0.5) {
-		NORMAL_MAP = textureGrad(tex_normal, tile_uv, uv_dx, uv_dy).rgb;
-		NORMAL_MAP_DEPTH = 0.75;
-	}
+	NORMAL_MAP = textureGrad(tex_normal, tile_uv, uv_dx, uv_dy).rgb;
+	NORMAL_MAP_DEPTH = mix(0.42, 0.78, u_detail_level);
 
 	float win_mask = orm.b * (1.0 - is_roof);
 
 	float height_ao = mix(0.84, 1.0, COLOR.a);
 	float eave_ao = 1.0 - smoothstep(0.93, 1.0, COLOR.a) * 0.18 * (1.0 - is_roof);
 	float base_plinth = is_ground * (1.0 - is_door_bay) * (1.0 - is_roof) * (1.0 - win_mask) * (1.0 - smoothstep(0.08, 0.18, UV.y));
-	vec3 base_albedo = tex.rgb * mix(vec3(1.0), COLOR.rgb, 0.55) * mix(1.0, 0.92, v_wear) * height_ao * eave_ao;
+	vec3 warm_tint = mix(vec3(1.05, 0.99, 0.90), vec3(0.96, 0.92, 0.86), v_bldg_seed);
+	float micro_contrast = 0.97 + 0.06 * fract(sin(dot(floor(UV * 10.0), vec2(12.9898, 78.233))) * 43758.5453);
+	vec3 base_albedo = tex.rgb * mix(vec3(1.0), COLOR.rgb, 0.55) * mix(1.0, 0.92, v_wear) * height_ao * eave_ao * micro_contrast;
+	base_albedo *= mix(vec3(1.0), warm_tint, (1.0 - is_roof) * (1.0 - win_mask) * 0.65);
 	base_albedo = mix(base_albedo, vec3(0.30, 0.29, 0.28), base_plinth * 0.65);
 	vec3 sky_tinted = mix(base_albedo, base_albedo * vec3(0.88, 0.95, 1.05), win_mask * 0.28);
 
@@ -85,6 +86,7 @@ void fragment() {
 	METALLIC = 0.0;
 
 	float night_power = u_night_factor * (1.0 - u_power_cut);
+	vec3 total_emission = vec3(0.0);
 	if (night_power > 0.01 && win_mask > 0.01) {
 		vec2 cell = mix(floor(UV * vec2(2.0, 1.0)), floor(UV), is_door_bay);
 		float cell_rand = hash31(vec3(cell, v_bldg_seed));
@@ -110,6 +112,14 @@ void fragment() {
 
 		// Keep tex.rgb visible behind emission so mullions/frames stay crisp; cap max emission <= 0.78
 		vec3 tex_detail = mix(vec3(0.18), tex.rgb * 1.35 + vec3(0.08), smoothstep(0.08, 0.35, dot(tex.rgb, vec3(0.333))));
-		EMISSION = tex_detail * room_tint * lit * min(0.76 * interior_grad, 0.78);
+		total_emission += tex_detail * room_tint * lit * min(0.76 * interior_grad, 0.78);
 	}
+	if (night_power > 0.01 && is_ground > 0.5 && is_roof < 0.5 && v_open_ratio > 0.55) {
+		float sign_band = smoothstep(0.12, 0.14, v_frac) * (1.0 - smoothstep(0.20, 0.22, v_frac)) * step(0.10, fract(UV.x)) * (1.0 - step(0.90, fract(UV.x)));
+		float sign_rand = hash31(vec3(bay_idx, v_col_idx, v_bldg_seed));
+		vec3 neon_col = mix(vec3(1.0, 0.38, 0.32), vec3(1.0, 0.72, 0.22), step(0.34, sign_rand));
+		neon_col = mix(neon_col, vec3(0.22, 0.90, 1.0), step(0.68, sign_rand));
+		total_emission += neon_col * sign_band * night_power * 0.72;
+	}
+	EMISSION = total_emission;
 }

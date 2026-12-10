@@ -124,9 +124,21 @@ var _stand_return_pos: Vector3 = Vector3.ZERO
 var total_distance_m: float = 0.0
 var health: float = 100.0
 var max_health: float = 100.0
+var armor: float = 0.0
+var weapon_slot: int = 0
 var cash: int = 250
 var in_vehicle: bool = false
 var landed_impact_speed: float = 0.0
+
+var _attack_cooldown: float = 0.0
+var _attack_anim_timer: float = 0.0
+var _attack_player: AudioStreamPlayer
+var _punch_wav: AudioStreamWAV
+var _pipe_wav: AudioStreamWAV
+var _pistol_wav: AudioStreamWAV
+var _weapon_pivot: Node3D
+var _pipe_mesh: MeshInstance3D
+var _pistol_mesh: MeshInstance3D
 
 
 func enter_vehicle_seat() -> void:
@@ -169,6 +181,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_attack_cooldown = maxf(0.0, _attack_cooldown - delta)
+	_attack_anim_timer = maxf(0.0, _attack_anim_timer - delta)
 	_animate_rig(delta)
 
 
@@ -855,6 +869,8 @@ func _ensure_children() -> void:
 		_flashlight.shadow_enabled = false
 		_visual_root.add_child(_flashlight)
 
+	_ensure_weapon_and_combat_nodes()
+
 	if _blob_shadow == null:
 		_blob_shadow = get_node_or_null("BlobShadow") as MeshInstance3D
 	if _blob_shadow == null:
@@ -1029,6 +1045,7 @@ func _configure_cc0_rig(node: Node) -> void:
 				var base_m: Material = mi.mesh.surface_get_material(s_i)
 				var smat: StandardMaterial3D = (base_m.duplicate() as StandardMaterial3D) if (base_m is StandardMaterial3D) else StandardMaterial3D.new()
 				smat.vertex_color_use_as_albedo = true
+				smat.albedo_color = Color(1.04, 0.98, 0.90)
 				smat.metallic = 0.0
 				smat.roughness = 0.84
 				smat.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
@@ -1039,10 +1056,10 @@ func _configure_cc0_rig(node: Node) -> void:
 
 
 func _build_fallback_articulated_rig() -> void:
-	var jacket_mat: StandardMaterial3D = _make_mat("#243952", 0.78)
-	var shirt_mat: StandardMaterial3D = _make_mat("#d4dadf", 0.85)
-	var trouser_mat: StandardMaterial3D = _make_mat("#262b36", 0.85)
-	var skin_mat: StandardMaterial3D = _make_mat("#c99878", 0.72)
+	var jacket_mat: StandardMaterial3D = _make_mat("#9e472a", 0.78)
+	var shirt_mat: StandardMaterial3D = _make_mat("#efe2cf", 0.85)
+	var trouser_mat: StandardMaterial3D = _make_mat("#2d3138", 0.85)
+	var skin_mat: StandardMaterial3D = _make_mat("#d19b72", 0.72)
 	var hair_mat: StandardMaterial3D = _make_mat("#231c18", 0.88)
 	var sneaker_mat: StandardMaterial3D = _make_mat("#d9dee5", 0.75)
 	var sole_mat: StandardMaterial3D = _make_mat("#1e2126", 0.90)
@@ -1256,3 +1273,210 @@ static func create_chime_wav(freq_hz: float = 660.0) -> AudioStreamWAV:
 	wav.stereo = false
 	wav.data = pcm
 	return wav
+
+
+func _ensure_weapon_and_combat_nodes() -> void:
+	if _weapon_pivot == null and _visual_root != null:
+		var hand_parent: Node3D = _forearm_r_pivot if _forearm_r_pivot != null else _visual_root
+		_weapon_pivot = Node3D.new()
+		_weapon_pivot.name = "WeaponPivot"
+		if _forearm_r_pivot != null:
+			_weapon_pivot.position = Vector3(0.0, -0.24, -0.04)
+		else:
+			_weapon_pivot.position = Vector3(0.32, 0.98, -0.22)
+		hand_parent.add_child(_weapon_pivot)
+
+		var pipe_cyl: CylinderMesh = CylinderMesh.new()
+		pipe_cyl.top_radius = 0.022
+		pipe_cyl.bottom_radius = 0.024
+		pipe_cyl.height = 0.52
+		pipe_cyl.radial_segments = 8
+		_pipe_mesh = MeshInstance3D.new()
+		_pipe_mesh.name = "IronPipeMesh"
+		_pipe_mesh.mesh = pipe_cyl
+		_pipe_mesh.rotation_degrees.x = 78.0
+		_pipe_mesh.position = Vector3(0.0, -0.02, -0.20)
+		_pipe_mesh.material_override = _make_mat("#5a626b", 0.42)
+		_weapon_pivot.add_child(_pipe_mesh)
+
+		var pistol_box: BoxMesh = BoxMesh.new()
+		pistol_box.size = Vector3(0.036, 0.095, 0.19)
+		_pistol_mesh = MeshInstance3D.new()
+		_pistol_mesh.name = "PistolMesh"
+		_pistol_mesh.mesh = pistol_box
+		_pistol_mesh.position = Vector3(0.0, 0.02, -0.10)
+		_pistol_mesh.material_override = _make_mat("#1e2024", 0.35)
+		_weapon_pivot.add_child(_pistol_mesh)
+		_update_weapon_visuals()
+
+	if _attack_player == null:
+		_attack_player = AudioStreamPlayer.new()
+		_attack_player.name = "AttackPlayer"
+		_attack_player.volume_db = -4.0
+		add_child(_attack_player)
+	if _punch_wav == null:
+		_punch_wav = _create_attack_wav(0)
+	if _pipe_wav == null:
+		_pipe_wav = _create_attack_wav(1)
+	if _pistol_wav == null:
+		_pistol_wav = _create_attack_wav(2)
+
+
+func _update_weapon_visuals() -> void:
+	if _pipe_mesh != null:
+		_pipe_mesh.visible = (weapon_slot == 1)
+	if _pistol_mesh != null:
+		_pistol_mesh.visible = (weapon_slot == 2)
+
+
+func cycle_weapon() -> int:
+	_ensure_children()
+	weapon_slot = (weapon_slot + 1) % 3
+	_update_weapon_visuals()
+	return weapon_slot
+
+
+func get_weapon_name() -> String:
+	match weapon_slot:
+		1:
+			return "Iron Pipe"
+		2:
+			return "9mm Pistol"
+		_:
+			return "Fists"
+
+
+func trigger_attack() -> Dictionary:
+	_ensure_children()
+	if _attack_cooldown > 0.0:
+		return {
+			"fired": false,
+			"slot": weapon_slot,
+			"origin": Vector3.ZERO,
+			"dir": Vector3.ZERO,
+			"range": 0.0,
+			"damage": 0.0,
+		}
+	var atk_range: float = 1.9
+	var atk_dmg: float = 18.0
+	var wav: AudioStreamWAV = _punch_wav
+	match weapon_slot:
+		1:
+			_attack_cooldown = 0.52
+			atk_range = 2.4
+			atk_dmg = 34.0
+			wav = _pipe_wav
+		2:
+			_attack_cooldown = 0.28
+			atk_range = 42.0
+			atk_dmg = 38.0
+			wav = _pistol_wav
+		_:
+			_attack_cooldown = 0.38
+			atk_range = 1.9
+			atk_dmg = 18.0
+			wav = _punch_wav
+	_attack_anim_timer = 0.22
+	if _attack_player != null and wav != null and is_inside_tree():
+		_attack_player.stream = wav
+		_attack_player.play()
+	var origin: Vector3 = _get_pos() + Vector3(0.0, 1.35, 0.0)
+	var dir: Vector3 = (-_visual_root.global_transform.basis.z if (_visual_root != null and is_inside_tree()) else Vector3(0.0, 0.0, -1.0)).normalized()
+	return {
+		"fired": true,
+		"slot": weapon_slot,
+		"origin": origin,
+		"dir": dir,
+		"range": atk_range,
+		"damage": atk_dmg,
+	}
+
+
+func apply_damage(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	var absorbed: float = minf(armor, amount)
+	armor = maxf(0.0, armor - absorbed)
+	var rem: float = amount - absorbed
+	health = maxf(0.0, health - rem)
+
+
+func is_wasted() -> bool:
+	return health <= 0.0
+
+
+func respawn_clean(pos: Vector3) -> void:
+	health = max_health
+	armor = 0.0
+	stamina = max_stamina
+	exhausted = false
+	velocity = Vector3.ZERO
+	state = MoveState.IDLE
+	physics_frozen = false
+	in_vehicle = false
+	visible = true
+	_set_pos(pos)
+	floor_safety_y = pos.y - 0.5
+
+
+static func _create_attack_wav(slot: int) -> AudioStreamWAV:
+	var sample_rate: int = 22050
+	var duration_s: float = 0.14 if slot != 2 else 0.18
+	var num_samples: int = int(sample_rate * duration_s)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(num_samples)
+	var mean_acc: float = 0.0
+	var rng_state: int = 1337 + slot * 97
+	for i: int in range(num_samples):
+		var t: float = float(i) / float(sample_rate)
+		rng_state = (rng_state * 1664525 + 1013904223) & 0x7FFFFFFF
+		var noise: float = (float(rng_state) / 1073741823.5) - 1.0
+		var s: float = 0.0
+		if slot == 0:
+			var env: float = exp(-t * 24.0)
+			s = (sin(TAU * 115.0 * t) * 0.55 + noise * 0.45) * env * 0.36
+		elif slot == 1:
+			var env: float = exp(-t * 18.0)
+			s = (sin(TAU * 420.0 * t) * 0.45 + sin(TAU * 890.0 * t) * 0.30 + noise * 0.25) * env * 0.38
+		else:
+			var env: float = exp(-t * 28.0)
+			s = (noise * 0.72 + sin(TAU * 180.0 * t) * 0.28) * env * 0.40
+		samples[i] = s
+		mean_acc += s
+	var dc: float = mean_acc / float(maxi(1, num_samples))
+	var peak: float = 0.0001
+	for i: int in range(num_samples):
+		samples[i] -= dc
+		peak = maxf(peak, absf(samples[i]))
+	var scale_f: float = minf(1.0, 0.40 / peak)
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(num_samples * 2)
+	for i: int in range(num_samples):
+		var v: int = clampi(int(roundf(samples[i] * scale_f * 32767.0)), -32768, 32767)
+		pcm[i * 2] = v & 0xFF
+		pcm[i * 2 + 1] = (v >> 8) & 0xFF
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = false
+	wav.data = pcm
+	return wav
+
+
+func _exit_tree() -> void:
+	var nodes_to_free: Array[Node] = [
+		_pipe_mesh,
+		_pistol_mesh,
+		_weapon_pivot,
+		_attack_player,
+		_footstep_player,
+		_land_player,
+		_flashlight,
+		_blob_shadow,
+		_char_rig,
+		_visual_root,
+		_collision_shape,
+	]
+	for n: Node in nodes_to_free:
+		if n != null and is_instance_valid(n) and not n.is_queued_for_deletion():
+			n.queue_free()

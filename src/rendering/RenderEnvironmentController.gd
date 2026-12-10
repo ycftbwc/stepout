@@ -3,7 +3,7 @@ extends Node
 
 @export var world_environment: WorldEnvironment
 @export var sun_light: DirectionalLight3D
-@export var lut_path: String = "res://assets/luts/stepout_neutral_v1.png"
+@export var lut_path: String = "res://assets/luts/adana_warm_v1.png"
 
 var material_library: MaterialLibrary
 var _sky_material: ShaderMaterial
@@ -49,13 +49,13 @@ func _setup_environment() -> void:
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 140.0
 	env.fog_depth_end = 260.0
-	env.fog_sky_affect = 0.55
+	env.fog_sky_affect = 0.62
 
 	var lut_tex: ImageTexture3D = _load_lut_3d(lut_path)
 	if lut_tex != null:
 		env.adjustment_enabled = true
 		env.adjustment_color_correction = lut_tex
-		env.adjustment_saturation = 1.08
+		env.adjustment_saturation = 1.16
 
 
 func _setup_rain_cylinder() -> void:
@@ -111,7 +111,7 @@ func apply_preset(preset_index: int) -> void:
 
 	if world_environment != null and world_environment.environment != null:
 		var env: Environment = world_environment.environment
-		env.adjustment_enabled = (preset_index >= 1)
+		env.adjustment_enabled = true
 		if preset_index <= 0:
 			env.fog_depth_begin = 140.0
 			_base_fog_end = 260.0
@@ -153,11 +153,12 @@ func update_from_sim(
 	var night_factor: float = clampf(1.0 - smoothstep(-6.0, 6.0, sun_elev_deg), 0.0, 1.0)
 	var day_factor: float = 1.0 - night_factor
 
-	var sun_col: Color = Color(0.98, 0.94, 0.88).lerp(
-		Color(0.88, 0.56, 0.40),
-		clampf(1.0 - absf(sun_elev_deg) / 15.0, 0.0, 1.0) * day_factor
+	var dusk_factor: float = clampf(1.0 - absf(sun_elev_deg) / 16.0, 0.0, 1.0) * day_factor
+	var sun_col: Color = Color(1.0, 0.94, 0.84).lerp(
+		Color(0.96, 0.52, 0.34),
+		dusk_factor
 	)
-	var night_col: Color = Color(0.68, 0.78, 0.96)
+	var night_col: Color = Color(0.60, 0.72, 0.94)
 	var active_light_col: Color = sun_col.lerp(night_col, night_factor)
 
 	var light_dir: Vector3 = sun_dir_enu.lerp(moon_dir_enu, night_factor).normalized()
@@ -175,12 +176,13 @@ func update_from_sim(
 		sun_light.light_energy = lerpf(day_energy, night_energy, night_factor)
 		sun_light.light_color = active_light_col
 
-	var horizon_col: Color = Color(0.62, 0.74, 0.86).lerp(Color(0.15, 0.20, 0.31), night_factor)
-	horizon_col = horizon_col.lerp(Color(0.55, 0.58, 0.62), cloud_cover * 0.45 * day_factor)
-	horizon_col = Color(maxf(horizon_col.r, 0.15), maxf(horizon_col.g, 0.20), maxf(horizon_col.b, 0.31))
+	var day_horizon: Color = Color(0.76, 0.72, 0.64).lerp(Color(0.84, 0.52, 0.38), dusk_factor * 0.75)
+	var horizon_col: Color = day_horizon.lerp(Color(0.11, 0.16, 0.28), night_factor)
+	horizon_col = horizon_col.lerp(Color(0.58, 0.56, 0.54), cloud_cover * 0.45 * day_factor)
+	horizon_col = Color(maxf(horizon_col.r, 0.11), maxf(horizon_col.g, 0.16), maxf(horizon_col.b, 0.28))
 
-	var sky_top_col: Color = Color(0.18, 0.42, 0.74).lerp(Color(0.07, 0.11, 0.20), night_factor)
-	sky_top_col = Color(maxf(sky_top_col.r, 0.07), maxf(sky_top_col.g, 0.11), maxf(sky_top_col.b, 0.20))
+	var sky_top_col: Color = Color(0.16, 0.42, 0.78).lerp(Color(0.05, 0.09, 0.18), night_factor)
+	sky_top_col = Color(maxf(sky_top_col.r, 0.05), maxf(sky_top_col.g, 0.09), maxf(sky_top_col.b, 0.18))
 
 	var ground_bot_col: Color = Color(0.14, 0.16, 0.18).lerp(Color(0.16, 0.20, 0.27), night_factor)
 	ground_bot_col = Color(maxf(ground_bot_col.r, 0.16), maxf(ground_bot_col.g, 0.20), maxf(ground_bot_col.b, 0.27))

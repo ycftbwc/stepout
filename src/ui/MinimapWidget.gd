@@ -15,8 +15,11 @@ const CAR_BLIP_COLOR: Color = Color(0.76, 0.80, 0.86, 0.88)
 const POLICE_RED_COLOR: Color = Color(0.98, 0.20, 0.20, 0.98)
 const POLICE_BLUE_COLOR: Color = Color(0.22, 0.56, 1.0, 0.98)
 const OBJECTIVE_COLOR: Color = Color(0.98, 0.78, 0.22, 0.98)
+const SERVICE_KEBAP_COLOR: Color = Color(0.96, 0.44, 0.22, 0.96)
+const SERVICE_TAMIRHANE_COLOR: Color = Color(0.28, 0.78, 0.96, 0.96)
 const PLAYER_COLOR: Color = Color(0.96, 0.97, 0.99, 1.0)
-const BORDER_COLOR: Color = Color(1.0, 1.0, 1.0, 0.20)
+const BEZEL_COLOR: Color = Color(0.04, 0.05, 0.07, 0.94)
+const NORTH_COLOR: Color = Color(0.95, 0.72, 0.36, 0.98)
 
 var _snapshot: Dictionary = {}
 var _camera_yaw_rad: float = 0.0
@@ -192,6 +195,59 @@ static func _append_segment(
 	idxs.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
 
 
+static func _append_ring(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	center: Vector2,
+	r_inner: float,
+	r_outer: float,
+	col: Color,
+	segs: int
+) -> void:
+	var base: int = pts.size()
+	for i: int in range(segs):
+		var ang: float = TAU * float(i) / float(segs)
+		var dir: Vector2 = Vector2(cos(ang), sin(ang))
+		pts.append(center + dir * r_inner)
+		pts.append(center + dir * r_outer)
+		cols.append(col)
+		cols.append(col)
+	for i: int in range(segs):
+		var ni: int = (i + 1) % segs
+		var i0: int = base + i * 2
+		var i1: int = base + i * 2 + 1
+		var j0: int = base + ni * 2
+		var j1: int = base + ni * 2 + 1
+		idxs.append_array(PackedInt32Array([i0, i1, j1, i0, j1, j0]))
+
+
+static func _append_north_marker(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	pos: Vector2,
+	col: Color
+) -> void:
+	var hw: float = 2.8
+	var hh: float = 3.8
+	var strokes: Array[Array] = [
+		[pos + Vector2(-hw, hh), pos + Vector2(-hw, -hh)],
+		[pos + Vector2(-hw, -hh), pos + Vector2(hw, hh)],
+		[pos + Vector2(hw, hh), pos + Vector2(hw, -hh)],
+	]
+	for st: Array in strokes:
+		var p0: Vector2 = st[0] as Vector2
+		var p1: Vector2 = st[1] as Vector2
+		var dir: Vector2 = (p1 - p0).normalized()
+		var n: Vector2 = Vector2(-dir.y, dir.x) * 0.85
+		var base: int = pts.size()
+		pts.append_array(PackedVector2Array([p0 - n, p0 + n, p1 + n, p1 - n]))
+		for _k: int in range(4):
+			cols.append(col)
+		idxs.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+
+
 func build_batched_canvas_data() -> Dictionary:
 	var center: Vector2 = size * 0.5
 	var radius: float = minf(size.x, size.y) * 0.5 - 2.0
@@ -275,6 +331,20 @@ func build_batched_canvas_data() -> Dictionary:
 			sp_obj = center + obj_off.normalized() * (clip_r - 5.0)
 		_append_circle(pts, cols, idxs, sp_obj, 4.2, OBJECTIVE_COLOR, 8)
 
+	var services: Array = _snapshot.get("services", []) as Array
+	for svc_var: Variant in services:
+		if svc_var is Dictionary:
+			var svc_dict: Dictionary = svc_var as Dictionary
+			var rel_v: Variant = svc_dict.get("rel", null)
+			if rel_v is Vector2:
+				var sp_svc: Vector2 = _world_to_minimap(rel_v as Vector2, center, cos_y, sin_y)
+				var svc_off: Vector2 = sp_svc - center
+				if svc_off.length() > clip_r - 4.0:
+					sp_svc = center + svc_off.normalized() * (clip_r - 4.0)
+				var kind: String = str(svc_dict.get("kind", ""))
+				var svc_col: Color = SERVICE_KEBAP_COLOR if kind == "kebap" else SERVICE_TAMIRHANE_COLOR
+				_append_circle(pts, cols, idxs, sp_svc, 3.2, svc_col, 6)
+
 	# Player directional triangle at center (pointing up)
 	var base_p: int = pts.size()
 	pts.append_array(PackedVector2Array([
@@ -287,6 +357,12 @@ func build_batched_canvas_data() -> Dictionary:
 		cols.append(PLAYER_COLOR)
 	idxs.append_array(PackedInt32Array([base_p, base_p + 1, base_p + 2, base_p, base_p + 2, base_p + 3]))
 
+	# Thick GTA dark outer circular bezel + [N] rim marker in single batch
+	_append_ring(pts, cols, idxs, center, maxf(8.0, radius - 5.0), radius + 1.5, BEZEL_COLOR, 48)
+	var north_dir: Vector2 = Vector2(-sin_y, -cos_y).normalized()
+	var north_pos: Vector2 = center + north_dir * (radius - 2.0)
+	_append_north_marker(pts, cols, idxs, north_pos, NORTH_COLOR)
+
 	return {"points": pts, "colors": cols, "indices": idxs, "center": center, "radius": radius, "cos_y": cos_y, "sin_y": sin_y}
 
 
@@ -297,18 +373,3 @@ func _draw() -> void:
 	var idxs: PackedInt32Array = data["indices"]
 	if not idxs.is_empty():
 		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), idxs, pts, cols)
-
-	var center: Vector2 = data["center"]
-	var radius: float = float(data["radius"])
-	var sin_y: float = float(data["sin_y"])
-	var cos_y: float = float(data["cos_y"])
-
-	# [N] compass tick on rim
-	var north_dir: Vector2 = Vector2(-sin_y, -cos_y).normalized()
-	var north_pos: Vector2 = center + north_dir * (radius - 9.0)
-	var font: Font = ThemeDB.fallback_font
-	if font != null:
-		draw_string(font, north_pos + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0.95, 0.72, 0.36, 0.95))
-
-	# Subtle circular border
-	draw_arc(center, radius, 0.0, TAU, 48, BORDER_COLOR, 1.5, true)

@@ -2,6 +2,7 @@ class_name VehicleController
 extends RigidBody3D
 
 signal collision_impact(speed_mps: float, hit_pos: Vector3)
+signal vehicle_exploded(pos: Vector3)
 
 const MASS_KG: float = 1350.0
 const SPRING_K: float = 26000.0
@@ -24,11 +25,13 @@ var ai_steer: float = 0.0
 var ai_handbrake: bool = false
 var siren_active: bool = false
 var health: float = 100.0
+var is_wrecked: bool = false
 var speed_kmh: float = 0.0
 var is_drifting: bool = false
 var last_impact_intensity: float = 0.0
 
 var _dims: Dictionary = {}
+var _stats: Dictionary = {}
 var _visual_root: Node3D
 var _chassis_pivot: Node3D
 var _chassis_mi: MeshInstance3D
@@ -72,12 +75,62 @@ func _ready() -> void:
 	configure_vehicle(vehicle_type, paint_color)
 
 
+static func stats_for_type(vtype: int) -> Dictionary:
+	match vtype:
+		VehicleMeshFactory.VehicleType.HATCHBACK:
+			return {
+				"mass": 1050.0,
+				"engine_max": 10800.0,
+				"reverse_max": 6400.0,
+				"top_speed": 35.0,
+				"drift_grip": 0.34,
+				"susp_stiffness": 24500.0,
+			}
+		VehicleMeshFactory.VehicleType.DOLMUS_VAN:
+			return {
+				"mass": 2250.0,
+				"engine_max": 13800.0,
+				"reverse_max": 7200.0,
+				"top_speed": 27.5,
+				"drift_grip": 0.42,
+				"susp_stiffness": 34000.0,
+			}
+		VehicleMeshFactory.VehicleType.PICKUP:
+			return {
+				"mass": 1680.0,
+				"engine_max": 13200.0,
+				"reverse_max": 7600.0,
+				"top_speed": 31.5,
+				"drift_grip": 0.28,
+				"susp_stiffness": 22000.0,
+			}
+		VehicleMeshFactory.VehicleType.POLICE:
+			return {
+				"mass": 1420.0,
+				"engine_max": 14800.0,
+				"reverse_max": 8200.0,
+				"top_speed": 42.0,
+				"drift_grip": 0.32,
+				"susp_stiffness": 29500.0,
+			}
+		_:
+			return {
+				"mass": MASS_KG,
+				"engine_max": ENGINE_FORCE_MAX,
+				"reverse_max": REVERSE_FORCE_MAX,
+				"top_speed": TOP_SPEED_MPS,
+				"drift_grip": 0.30,
+				"susp_stiffness": SPRING_K,
+			}
+
+
 func configure_vehicle(vtype: int, p_col: Color) -> void:
 	vehicle_type = vtype
 	paint_color = p_col
 	_dims = VehicleMeshFactory.dimensions_for_type(vtype)
+	_stats = stats_for_type(vtype)
 
-	mass = MASS_KG
+	mass = float(_stats.get("mass", MASS_KG))
 	gravity_scale = 1.0
 	linear_damp = 0.08
 	angular_damp = 1.45
@@ -119,22 +172,26 @@ func set_siren_active(active: bool) -> void:
 			_siren_player.stop()
 
 
+func toggle_police_siren() -> bool:
+	set_siren_active(not siren_active)
+	return siren_active
+
+
 func trigger_horn(active: bool) -> void:
-	if vehicle_type == VehicleMeshFactory.VehicleType.POLICE:
-		siren_active = active if active else siren_active
-		if active and _siren_player != null:
-			if _siren_player.playing:
-				siren_active = false
-				_siren_player.stop()
-			else:
-				siren_active = true
-				_siren_player.play()
-		return
+	_ensure_children()
 	if _horn_player != null:
 		if active and not _horn_player.playing:
 			_horn_player.play()
 		elif not active and _horn_player.playing:
 			_horn_player.stop()
+
+
+func repair_and_repaint(new_color: Color) -> void:
+	health = 100.0
+	is_wrecked = false
+	paint_color = new_color
+	if _body_mat != null:
+		_body_mat.albedo_color = new_color
 
 
 func rebase_fx(shift: Vector3) -> void:
@@ -190,6 +247,19 @@ func _physics_process(delta: float) -> void:
 func step_physics(delta: float, throttle: float, steer_in: float, handbrake: bool) -> void:
 	if delta <= 0.0:
 		return
+	if _stats.is_empty():
+		_stats = stats_for_type(vehicle_type)
+	if is_wrecked:
+		throttle = 0.0
+		handbrake = true
+
+	var stat_mass: float = float(_stats.get("mass", MASS_KG))
+	var stat_engine: float = float(_stats.get("engine_max", ENGINE_FORCE_MAX))
+	var stat_reverse: float = float(_stats.get("reverse_max", REVERSE_FORCE_MAX))
+	var stat_top_spd: float = float(_stats.get("top_speed", TOP_SPEED_MPS))
+	var stat_drift_grip: float = float(_stats.get("drift_grip", 0.30))
+	var stat_susp_k: float = float(_stats.get("susp_stiffness", SPRING_K))
+
 	var basis_car: Basis = global_transform.basis if is_inside_tree() else transform.basis
 	var fwd: Vector3 = -basis_car.z
 	var right: Vector3 = basis_car.x
@@ -199,7 +269,7 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 	var lat_speed: float = linear_velocity.dot(right)
 	speed_kmh = absf(fwd_speed) * 3.6
 
-	var spd_norm: float = clampf(absf(fwd_speed) / TOP_SPEED_MPS, 0.0, 1.0)
+	var spd_norm: float = clampf(absf(fwd_speed) / maxf(1.0, stat_top_spd), 0.0, 1.0)
 	var max_steer: float = lerpf(0.52, 0.22, spd_norm)
 	_cur_steer_rad = move_toward(_cur_steer_rad, steer_in * max_steer, 2.8 * delta)
 
@@ -255,7 +325,7 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 				var vel_comp: float = (comp - prev_comp) / maxf(delta, 0.001)
 				_prev_susp_comp[wi] = comp
 
-				var susp_f: float = clampf(comp * SPRING_K + vel_comp * DAMPER_C, 0.0, MASS_KG * 16.0)
+				var susp_f: float = clampf(comp * stat_susp_k + vel_comp * DAMPER_C, 0.0, stat_mass * 16.0)
 				apply_force(up * susp_f, world_anchor - global_position)
 
 				var is_front: bool = wi < 2
@@ -269,25 +339,25 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 
 				# Drive / brake torque
 				var long_f: float = 0.0
-				if driver_active or ai_active:
+				if (driver_active or ai_active) and not is_wrecked:
 					if handbrake and not is_front:
 						long_f = -clampf(w_fwd_spd * 3200.0, -BRAKE_FORCE_MAX, BRAKE_FORCE_MAX)
 					elif throttle > 0.05:
-						if w_fwd_spd < TOP_SPEED_MPS:
-							long_f = throttle * (ENGINE_FORCE_MAX * 0.25) * (1.0 - spd_norm * 0.45)
+						if w_fwd_spd < stat_top_spd:
+							long_f = throttle * (stat_engine * 0.25) * (1.0 - spd_norm * 0.45)
 					elif throttle < -0.05:
 						if w_fwd_spd > 1.2:
 							long_f = -BRAKE_FORCE_MAX * 0.25
 						elif w_fwd_spd > -12.0:
-							long_f = throttle * (REVERSE_FORCE_MAX * 0.25)
+							long_f = throttle * (stat_reverse * 0.25)
 					else:
 						long_f = -w_fwd_spd * 120.0
 				else:
-					# Parked car rolling resistance
+					# Parked or wrecked car rolling resistance
 					long_f = -w_fwd_spd * 1400.0
 
 				# Lateral tire cornering force (handbrake drops rear lateral grip to induce slide)
-				var grip_mult: float = 1.0 if (is_front or not handbrake) else 0.30
+				var grip_mult: float = 1.0 if (is_front or not handbrake) else stat_drift_grip
 				var lat_stiff: float = 3400.0 * grip_mult
 				var max_lat: float = 7500.0 * grip_mult
 				var lat_f: float = clampf(-w_lat_spd * lat_stiff, -max_lat, max_lat)
@@ -307,9 +377,9 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 				wn.rotation.x = _wheel_spin_rad
 	else:
 		# Headless/out-of-tree fallback kinematic step for unit testing
-		var sim_accel: float = throttle * 14.0
-		var v_f: float = clampf(fwd_speed + sim_accel * delta, -12.0, TOP_SPEED_MPS)
-		if absf(throttle) < 0.05:
+		var sim_accel: float = throttle * 14.0 if not is_wrecked else 0.0
+		var v_f: float = clampf(fwd_speed + sim_accel * delta, -12.0, stat_top_spd)
+		if absf(throttle) < 0.05 or is_wrecked:
 			v_f = move_toward(v_f, 0.0, 6.0 * delta)
 		linear_velocity = fwd * v_f
 		position += linear_velocity * delta
@@ -337,11 +407,22 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 		_siren_l_mat.emission_energy_multiplier = 0.2
 		_siren_r_mat.emission_energy_multiplier = 0.2
 
-	if health < 35.0 and is_inside_tree():
+	if health <= 0.0 and not is_wrecked:
+		is_wrecked = true
+		set_driver_active(false)
+		set_siren_active(false)
+		if _body_mat != null:
+			_body_mat.albedo_color = Color(0.14, 0.13, 0.13, 1.0)
+		var exp_pos: Vector3 = global_position if is_inside_tree() else position
+		for _b: int in range(5):
+			_spawn_smoke(exp_pos + Vector3(randf_range(-0.9, 0.9), randf_range(0.5, 1.4), randf_range(-1.1, 1.1)), 0.95)
+		vehicle_exploded.emit(exp_pos)
+
+	if health < 40.0 and is_inside_tree():
 		_smoke_accum += delta
 		if _smoke_accum >= 0.14:
 			_smoke_accum = 0.0
-			_spawn_smoke(global_position + fwd * float(_dims.get("half_l", 2.0)) * 0.72 + Vector3.UP * 0.9, 0.45)
+			_spawn_smoke(global_position + fwd * float(_dims.get("half_l", 2.0)) * 0.72 + Vector3.UP * 0.9, 0.55 if is_wrecked else 0.45)
 
 	_update_audio(absf(fwd_speed), throttle, drift_intensity)
 	_update_smoke_particles(delta)

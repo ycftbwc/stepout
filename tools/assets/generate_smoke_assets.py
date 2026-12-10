@@ -70,11 +70,47 @@ def generate_identity_lut(out_path: pathlib.Path) -> None:
     write_png(out_path, w, h, rows, rgba=False)
 
 
+def _clamp01(v: float) -> float:
+    return 0.0 if v < 0.0 else (1.0 if v > 1.0 else v)
+
+
+def generate_adana_warm_lut(out_path: pathlib.Path) -> None:
+    """Generate a 256x16 RGB 3D LUT with warm golden highlights, richer shadow contrast, and Mediterranean teal-sunset warmth."""
+    w, h = 256, 16
+    rows: list[bytes] = []
+    for y in range(h):
+        g_in = y / 15.0
+        row = bytearray()
+        for b_slice in range(16):
+            b_in = b_slice / 15.0
+            for x in range(16):
+                r_in = x / 15.0
+                r_s = r_in * r_in * (3.0 - 2.0 * r_in)
+                g_s = g_in * g_in * (3.0 - 2.0 * g_in)
+                b_s = b_in * b_in * (3.0 - 2.0 * b_in)
+                r = r_in * 0.80 + r_s * 0.20
+                g = g_in * 0.80 + g_s * 0.20
+                b = b_in * 0.80 + b_s * 0.20
+
+                lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                shadow_w = _clamp01((0.40 - lum) / 0.40)
+                high_w = _clamp01((lum - 0.35) / 0.65)
+
+                r = _clamp01(r - 0.018 * shadow_w + 0.065 * high_w)
+                g = _clamp01(g + 0.008 * shadow_w + 0.025 * high_w)
+                b = _clamp01(b + 0.024 * shadow_w - 0.055 * high_w)
+
+                row.extend((round(r * 255.0), round(g * 255.0), round(b * 255.0)))
+        rows.append(bytes(row))
+    write_png(out_path, w, h, rows, rgba=False)
+
+
 def main() -> None:
     root = pathlib.Path(__file__).resolve().parents[2]
     generate_icon(root / "assets" / "icons" / "stepout.png")
     generate_identity_lut(root / "assets" / "luts" / "stepout_neutral_v1.png")
-    print("Generated assets/icons/stepout.png and assets/luts/stepout_neutral_v1.png")
+    generate_adana_warm_lut(root / "assets" / "luts" / "adana_warm_v1.png")
+    print("Generated assets/icons/stepout.png, assets/luts/stepout_neutral_v1.png, and assets/luts/adana_warm_v1.png")
 
 
 if __name__ == "__main__":

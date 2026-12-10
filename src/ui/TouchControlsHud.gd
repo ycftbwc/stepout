@@ -10,6 +10,7 @@ signal interact_pressed()
 signal vehicle_pressed()
 signal flashlight_pressed()
 signal location_pressed()
+signal attack_pressed()
 
 const STICK_RADIUS: float = 62.0
 const KNOB_RADIUS: float = 24.0
@@ -35,6 +36,7 @@ var _crouch_btn: Button
 var _light_btn: Button
 var _interact_btn: Button
 var _vehicle_btn: Button
+var _attack_btn: Button
 
 
 func _ready() -> void:
@@ -141,9 +143,14 @@ func _build_buttons() -> void:
 	_vehicle_btn.pressed.connect(func() -> void: vehicle_pressed.emit())
 	_btn_container.add_child(_vehicle_btn)
 
+	_attack_btn = _make_btn("Atk", Vector2(56.0, 48.0))
+	_attack_btn.position = Vector2(base_x - 18.0, base_y + 52.0)
+	_attack_btn.pressed.connect(func() -> void: attack_pressed.emit())
+	_btn_container.add_child(_attack_btn)
+
 
 func _is_over_button(pos: Vector2) -> bool:
-	for b: Button in [_jump_btn, _sprint_btn, _crouch_btn, _light_btn, _interact_btn, _vehicle_btn]:
+	for b: Button in [_jump_btn, _sprint_btn, _crouch_btn, _light_btn, _interact_btn, _vehicle_btn, _attack_btn]:
 		if b != null and b.visible and b.get_global_rect().has_point(pos):
 			return true
 	return false

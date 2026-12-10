@@ -56,6 +56,7 @@
 | P4.0 | Phase 4 / Tier 2B & 3 (Crowd model, Trip Report, Scenarios, Jobs/Economy) | **IMPLEMENTED** | — | — | `SandboxSystems` economy/jobs/crowd/trip systems |
 | P5.0 | Phase 5 / Tier 4 (Crime Sandbox toggle, Wanted/Police, Heists, Combat) | **IMPLEMENTED** | — | — | `SandboxSystems` wanted stars, police pursuit & evasion |
 | P6.0 | Phase 6 / Tier 5 & 6 (Missions, Minimap, Audio/Radio, Replays, Mods) | **IMPLEMENTED** | — | — | `MinimapWidget`, `SandboxSystems.create_station_wav()`, radio stations |
+| P6.1 | **Adana GTA SA/VC Overhaul** (Palms/Signals/Landmarks, Weapons/Wasted/Busted, Kebap/Tamirhane, Traffic `interact_with_world`) | **IMPLEMENTED** | — | — | Pooled Adana props, `PlayerController` weapons/armor/respawn, `SandboxSystems` Kebap & Pay'n'Spray, unit tests added |
 
 ## Resume Instructions (Next Atomic Step)
 1. Start **Phase 2 / Tier 1B (`P2.0`)** upon user go-ahead:

@@ -24,11 +24,12 @@ var _prev_landing_dip: float = 0.0
 
 var _loc_hud_accum: float = 0.0
 var _env_sync_accum: float = 0.0
-var _stream_check_accum: float = 0.0
 var _interact_hud_accum: float = 0.0
 var _traffic_dirty: bool = false
 var _last_origin_offset: Vector2i = Vector2i.ZERO
 var _discovered_places: Dictionary = {}
+var _optional_weather_enabled: bool = false
+var _last_district_name: String = ""
 var _ci_phase1: bool = false
 var _ci_smoke: bool = false
 var _ci_switch_test: bool = false
@@ -43,24 +44,22 @@ func _ready() -> void:
 	var is_ci: bool = _ci_phase1 or _ci_smoke or _ci_switch_test
 	chunk_streamer.chunk_data_provider = Callable(go_outside, &"provide_chunk_data")
 	if is_ci:
-		go_outside.configure_location(
-			GoOutsideController.DEFAULT_LAT,
-			GoOutsideController.DEFAULT_LON,
+		go_outside.load_adana_offline(
+			GoOutsideController.ADANA_LAT,
+			GoOutsideController.ADANA_LON,
 			GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
-			true,
-			true
+			false
 		)
 		chunk_streamer.use_threads = false
 		chunk_streamer.commit_budget_usec = 1000000
 	else:
-		go_outside.ensure_regional_pack_loaded()
-		var home: Dictionary = NominatimClient.load_home_location(XdgPaths.get_config_dir())
-		var has_custom_home: bool = not home.is_empty() and home.has("lat") and home.has("lon")
-		var start_lat: float = float(home["lat"]) if has_custom_home else GoOutsideController.ADANA_LAT
-		var start_lon: float = float(home["lon"]) if has_custom_home else GoOutsideController.ADANA_LON
 		var now_unix: int = int(Time.get_unix_time_from_system())
-		var is_default_paris: bool = absf(start_lat - GoOutsideController.DEFAULT_LAT) < 0.001 and absf(start_lon - GoOutsideController.DEFAULT_LON) < 0.001
-		go_outside.configure_location(start_lat, start_lon, now_unix, true, is_default_paris)
+		go_outside.load_adana_offline(
+			GoOutsideController.ADANA_LAT,
+			GoOutsideController.ADANA_LON,
+			now_unix,
+			_optional_weather_enabled
+		)
 
 	player.position = go_outside.doorstep_local_pos
 	player.floor_safety_y = go_outside.doorstep_local_pos.y - 0.5
@@ -74,17 +73,17 @@ func _ready() -> void:
 	if _ci_switch_test:
 		_run_ci_switch_test.call_deferred()
 	elif _ci_phase1 or _ci_smoke:
+		if _ci_phase1:
+			_spawn_starter_vehicle_if_needed()
 		_run_ci_capture.call_deferred()
 	else:
 		_spawn_starter_vehicle_if_needed()
 		_start_ambient_audio()
 		_set_mouse_capture(true)
 		if hud_node != null:
-			hud_node.set_offline_default(false)
+			hud_node.set_offline_default(true)
 			hud_node.play_reveal_fade()
-			var now_unix: int = int(Time.get_unix_time_from_system())
-			hud_node.set_status_full(now_unix, "Clear", 18.0, "Loading Live OSM...")
-			go_outside.load_location_async(go_outside.current_lat_deg, go_outside.current_lon_deg, now_unix, false)
+			hud_node.show_location_toast("Adana · Offline Sandbox")
 
 
 func _process(delta: float) -> void:
@@ -102,6 +101,8 @@ func _process(delta: float) -> void:
 	if player != null and chunk_streamer != null:
 		if _active_vehicle != null and is_instance_valid(_active_vehicle):
 			player.global_position = _active_vehicle.global_position
+			if Input.is_action_just_pressed(&"horn"):
+				_active_vehicle.toggle_police_siren()
 			_active_vehicle.trigger_horn(Input.is_action_pressed(&"horn"))
 		else:
 			player.surface_type = chunk_streamer.get_surface_type_at(player.position)
@@ -111,7 +112,7 @@ func _process(delta: float) -> void:
 		player.floor_safety_y = chunk_streamer.get_chunk_height_at(player.position)
 		chunk_streamer.update_player_position(player.position)
 	if _sandbox_systems != null and player != null:
-		_sandbox_systems.update_sandbox(delta, player.position, chunk_streamer)
+		_sandbox_systems.update_sandbox(delta, player.position, chunk_streamer, player, _active_vehicle)
 		if hud_node != null:
 			var gig_text: String = ""
 			if not _sandbox_systems.active_gig.is_empty():
@@ -119,6 +120,8 @@ func _process(delta: float) -> void:
 				var d_m: int = int(roundf(player.position.distance_to(dest_p)))
 				gig_text = "%s (%dm)" % [str(_sandbox_systems.active_gig.get("title", "Gig")), d_m]
 			hud_node.set_player_sandbox_stats(player.health, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, gig_text)
+			if hud_node.has_method(&"set_player_gta_vitals"):
+				hud_node.set_player_gta_vitals(player.health, player.armor, player.weapon_name, player.ammo)
 			if _active_vehicle != null and is_instance_valid(_active_vehicle):
 				hud_node.set_vehicle_hud(true, VehicleMeshFactory.type_name(_active_vehicle.vehicle_type), _active_vehicle.speed_kmh, _sandbox_systems.get_radio_station_name())
 			else:
@@ -130,11 +133,6 @@ func _process(delta: float) -> void:
 			_traffic_dirty = false
 			_rebuild_traffic_from_active_chunks()
 		traffic_sim.step(delta, player.position)
-	_stream_check_accum += maxf(0.0, delta)
-	if _stream_check_accum >= 1.5:
-		_stream_check_accum = 0.0
-		if go_outside != null and chunk_streamer != null:
-			go_outside.request_stream_around_chunk(chunk_streamer.get_player_chunk())
 	_interact_hud_accum += maxf(0.0, delta)
 	if _interact_hud_accum >= 0.16:
 		_interact_hud_accum = 0.0
@@ -297,6 +295,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			if player != null:
 				player.toggle_flashlight()
 			return
+	if event.is_action_pressed(&"cycle_weapon"):
+		if hud_node == null or not hud_node.is_modal_open():
+			if player != null and _active_vehicle == null:
+				player.cycle_weapon()
+			return
+	if event.is_action_pressed(&"attack"):
+		if hud_node == null or not hud_node.is_modal_open():
+			_handle_attack()
+			return
 	if event is InputEventKey:
 		var ke: InputEventKey = event as InputEventKey
 		if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE:
@@ -341,6 +348,8 @@ func _sync_interactive_hud() -> void:
 		snap["cars"] = traffic_sim.get_car_blips_relative(player.position)
 	if _sandbox_systems != null:
 		snap["police"] = _sandbox_systems.get_police_blips_relative(player.position)
+		if _sandbox_systems.has_method(&"get_service_blips"):
+			snap["services"] = _sandbox_systems.get_service_blips(player.position, chunk_streamer.origin_chunk_offset, go_outside.geo_proj)
 		var obj: Variant = _sandbox_systems.get_objective_blip_relative(player.position)
 		if obj != null:
 			snap["objective"] = obj
@@ -349,6 +358,11 @@ func _sync_interactive_hud() -> void:
 
 	if not (_ci_phase1 or _ci_smoke or _ci_switch_test):
 		var ctx: Dictionary = go_outside.get_live_location_context(player.position, chunk_streamer.origin_chunk_offset)
+		var district_name: String = str(ctx.get("district", "")).strip_edges()
+		if not district_name.is_empty() and district_name != _last_district_name:
+			_last_district_name = district_name
+			if hud_node.has_method(&"show_district_banner"):
+				hud_node.show_district_banner(district_name)
 		var street_name: String = str(ctx.get("street", "")).strip_edges()
 		if not street_name.is_empty() and street_name != "Unnamed Street" and not _discovered_places.has(street_name):
 			_discovered_places[street_name] = true
@@ -365,6 +379,16 @@ func _update_interact_prompt() -> void:
 		if touch_hud != null:
 			touch_hud.set_interact_visible(true, "Stand")
 		return
+	if _sandbox_systems != null and _sandbox_systems.has_method(&"get_nearest_service_prompt"):
+		var svc: Dictionary = _sandbox_systems.get_nearest_service_prompt(player.position, _active_vehicle != null, chunk_streamer.origin_chunk_offset, go_outside.geo_proj)
+		if not svc.is_empty():
+			var svc_name: String = str(svc.get("name", "Service"))
+			var svc_cost: int = int(svc.get("cost", 0))
+			var svc_prompt: String = "%s (-₺%d)" % [svc_name, svc_cost]
+			hud_node.set_interact_prompt(svc_prompt)
+			if touch_hud != null:
+				touch_hud.set_interact_visible(true, "Service")
+			return
 	var nearby: Array[Dictionary] = go_outside.get_nearby_interactables(player.position, chunk_streamer.origin_chunk_offset, 8.0)
 	if not nearby.is_empty():
 		var poi: Dictionary = nearby[0]
@@ -390,6 +414,15 @@ func _handle_interact() -> void:
 	if player.is_sitting:
 		player.toggle_sit(Vector3.ZERO, 0.0)
 		return
+	if _sandbox_systems != null and _sandbox_systems.has_method(&"activate_service"):
+		var svc: Dictionary = _sandbox_systems.get_nearest_service_prompt(player.position, _active_vehicle != null, chunk_streamer.origin_chunk_offset, go_outside.geo_proj)
+		if not svc.is_empty():
+			var svc_msg: String = _sandbox_systems.activate_service(svc, player, _active_vehicle)
+			if not svc_msg.is_empty():
+				_play_discovery_chime()
+				if hud_node != null:
+					hud_node.show_location_toast(svc_msg)
+				return
 	var nearby: Array[Dictionary] = go_outside.get_nearby_interactables(player.position, chunk_streamer.origin_chunk_offset, 8.0)
 	if not nearby.is_empty():
 		var poi: Dictionary = nearby[0]
@@ -550,6 +583,8 @@ func _build_scene_tree() -> void:
 	hud_node.retry_live_osm_requested.connect(_on_retry_live_osm_requested)
 	hud_node.fallback_offline_requested.connect(_on_fallback_offline_requested)
 	hud_node.interact_pressed.connect(_handle_interact)
+	if hud_node.has_signal(&"optional_weather_toggled"):
+		hud_node.optional_weather_toggled.connect(_on_optional_weather_toggled)
 	hud_node.touch_mode_toggled.connect(func(enabled: bool) -> void:
 		if touch_hud != null:
 			touch_hud.force_visible = enabled
@@ -580,6 +615,10 @@ func _build_scene_tree() -> void:
 	_sandbox_systems.gig_completed.connect(_on_gig_completed)
 	_sandbox_systems.wanted_changed.connect(_on_wanted_changed)
 	_sandbox_systems.radio_changed.connect(_on_radio_changed)
+	if _sandbox_systems.has_signal(&"player_wasted"):
+		_sandbox_systems.player_wasted.connect(_on_player_wasted)
+	if _sandbox_systems.has_signal(&"player_busted"):
+		_sandbox_systems.player_busted.connect(_on_player_busted)
 
 	_chime_player = AudioStreamPlayer.new()
 	_chime_player.name = "DiscoveryChimePlayer"
@@ -637,6 +676,8 @@ func _setup_input_map() -> void:
 	_ensure_key_action(&"horn", KEY_G)
 	_ensure_key_action(&"radio_next", KEY_R)
 	_ensure_key_action(&"look_back", KEY_B)
+	_ensure_key_action(&"cycle_weapon", KEY_Q)
+	_ensure_mouse_action(&"attack", MOUSE_BUTTON_LEFT)
 
 
 static func _ensure_key_action(action_name: StringName, keycode: Key) -> void:
@@ -650,13 +691,25 @@ static func _ensure_key_action(action_name: StringName, keycode: Key) -> void:
 	InputMap.action_add_event(action_name, key_ev)
 
 
+static func _ensure_mouse_action(action_name: StringName, button_index: MouseButton) -> void:
+	if not InputMap.has_action(action_name):
+		InputMap.add_action(action_name)
+	for ev: InputEvent in InputMap.action_get_events(action_name):
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).button_index == button_index:
+			return
+	var mb_ev: InputEventMouseButton = InputEventMouseButton.new()
+	mb_ev.button_index = button_index
+	InputMap.action_add_event(action_name, mb_ev)
+
+
 func _run_ci_switch_test() -> void:
-	go_outside.configure_location(35.6762, 139.6503, 1718452800, true, false)
+	go_outside.load_adana_offline(36.9866, 35.3347, GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC, false)
 	player.position = go_outside.doorstep_local_pos
 	chunk_streamer.reset_for_new_location(player.position)
 	third_person_cam.snap_to_target()
 	_sync_environment()
 	_sync_hud_status()
+	_rebuild_traffic_from_active_chunks()
 
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -713,6 +766,8 @@ func _run_ci_capture() -> void:
 	for _i: int in range(25):
 		await get_tree().process_frame
 		chunk_streamer.update_player_position(player.position)
+		if traffic_sim != null:
+			traffic_sim.step(0.05, player.position)
 		_sync_environment()
 		var dc: int = int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 		var tris: int = int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
@@ -856,7 +911,11 @@ func _capture_angle(
 	cam.look_at_from_position(cam_pos, look_target, Vector3.UP)
 	if render_env_ctrl != null and go_outside != null:
 		render_env_ctrl.update_rain_camera(cam, float(go_outside.current_weather.get("rain_intensity", 0.0)))
+	if traffic_sim != null and player != null:
+		traffic_sim.step(0.05, player.position)
 	await get_tree().process_frame
+	if traffic_sim != null and player != null:
+		traffic_sim.step(0.05, player.position)
 	await get_tree().process_frame
 	var img: Image = get_viewport().get_texture().get_image()
 	if img != null:
@@ -869,11 +928,23 @@ func _exit_tree() -> void:
 	for v: VehicleController in _spawned_vehicles:
 		if is_instance_valid(v):
 			v.shutdown_fx()
-			v.queue_free()
+			if v.get_parent() != null:
+				v.get_parent().remove_child(v)
+			v.free()
 	_spawned_vehicles.clear()
 	_active_vehicle = null
 	if _sandbox_systems != null and is_instance_valid(_sandbox_systems):
 		_sandbox_systems.shutdown()
+	if traffic_sim != null and is_instance_valid(traffic_sim):
+		traffic_sim.clear()
+	if _ambient_player != null and is_instance_valid(_ambient_player):
+		_ambient_player.stop()
+		_ambient_player.queue_free()
+		_ambient_player = null
+	if _chime_player != null and is_instance_valid(_chime_player):
+		_chime_player.stop()
+		_chime_player.queue_free()
+		_chime_player = null
 
 
 func _on_adana_district_selected(idx: int) -> void:
@@ -923,8 +994,47 @@ func _on_radio_changed(station_name: String) -> void:
 		hud_node.show_location_toast("Radio: " + station_name)
 
 
+func _on_optional_weather_toggled(enabled: bool) -> void:
+	_optional_weather_enabled = enabled
+	if go_outside != null:
+		var now_unix: int = int(Time.get_unix_time_from_system())
+		go_outside.load_adana_offline(go_outside.current_lat_deg, go_outside.current_lon_deg, now_unix, _optional_weather_enabled)
+
+
+func _on_player_wasted() -> void:
+	if hud_node != null and hud_node.has_method(&"show_state_banner"):
+		hud_node.show_state_banner("WASTED", Color(0.9, 0.2, 0.2, 1.0))
+
+
+func _on_player_busted() -> void:
+	if hud_node != null and hud_node.has_method(&"show_state_banner"):
+		hud_node.show_state_banner("BUSTED", Color(0.25, 0.55, 0.95, 1.0))
+
+
+func _handle_attack() -> void:
+	if player == null or _active_vehicle != null:
+		return
+	var atk: Dictionary = player.trigger_attack()
+	if not bool(atk.get("fired", false)):
+		return
+	if traffic_sim != null:
+		var fwd: Vector3 = -player.global_transform.basis.z
+		var hit: Dictionary = traffic_sim.interact_with_world(
+			player.position,
+			fwd,
+			float(atk.get("range", 2.5)),
+			float(atk.get("damage", 25.0))
+		)
+		var cash_drop: int = int(hit.get("cash_drop", 0))
+		if cash_drop > 0:
+			player.cash += cash_drop
+		if bool(hit.get("hit_ped", false)) or bool(hit.get("hit_car", false)):
+			if _sandbox_systems != null:
+				_sandbox_systems.report_crime(1, player.position, chunk_streamer)
+
+
 func _spawn_starter_vehicle_if_needed() -> void:
-	if _starter_vehicle_spawned or _ci_phase1 or _ci_smoke or _ci_switch_test:
+	if _starter_vehicle_spawned or (_ci_smoke and not _ci_phase1) or _ci_switch_test:
 		return
 	if player == null or chunk_streamer == null:
 		return

@@ -56,8 +56,8 @@ void fragment() {
 		float darken = mix(1.0, 0.62, u_wetness * (0.65 + 0.35 * puddle));
 
 		albedo = tex.rgb * COLOR.rgb * mix(1.0, 0.92, v_wear) * mix(1.0, 0.90, tire_track) * v_patch_var * COLOR.a * darken;
-		rough = mix(orm.g, 0.08, puddle);
-		spec = mix(0.32, 0.78, u_wetness);
+		rough = mix(orm.g, 0.04, puddle);
+		spec = mix(0.32, 0.92, clamp(u_wetness * 0.7 + puddle * 0.6, 0.0, 1.0));
 	} else if (UV.y > 0.50) {
 		float urban_blend = smoothstep(0.36, 0.64, UV.x);
 		vec2 gr_uv = vec2(0.02, 0.52) + fract(v_wpos_xz * 0.14) * 0.46;
@@ -105,7 +105,7 @@ void fragment() {
 		float puddle = smoothstep(0.55, 0.90, orm.b) * u_wetness;
 		float darken = mix(1.0, 0.76, u_wetness * 0.5);
 
-		albedo = tex.rgb * COLOR.rgb * mix(1.0, 0.93, v_wear) * COLOR.a * darken;
+		albedo = tex.rgb * COLOR.rgb * vec3(1.04, 1.01, 0.93) * mix(1.0, 0.93, v_wear) * COLOR.a * darken;
 		rough = mix(orm.g, 0.16, puddle);
 		spec = mix(0.28, 0.62, u_wetness);
 	}
