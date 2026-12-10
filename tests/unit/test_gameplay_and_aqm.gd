@@ -221,12 +221,12 @@ func test_traffic_touch_minimap_boost_and_zero_orphans() -> void:
 	sim.free()
 
 	var minimap: MinimapWidget = MinimapWidget.new()
-	minimap._ready()
 	minimap.update_snapshot({
 		"roads": [],
 		"buildings": [],
+		"parks": [],
+		"water": [],
 		"pois": [],
-		"player_pos": Vector3.ZERO,
 	}, 0.0)
 	minimap.free()
 
