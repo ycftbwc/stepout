@@ -4,15 +4,15 @@ extends Control
 const MAP_SIZE_PX: float = 150.0
 const MAP_SCALE: float = 0.68
 const BG_COLOR: Color = Color(0.063, 0.082, 0.110, 0.722) # #10151CB8
-const PARK_COLOR: Color = Color(0.24, 0.48, 0.28, 0.7)
-const WATER_COLOR: Color = Color(0.18, 0.46, 0.68, 0.8)
-const BUILDING_COLOR: Color = Color(0.32, 0.36, 0.44, 0.8)
-const ROAD_MAJOR_COLOR: Color = Color(0.86, 0.68, 0.38, 0.88)
-const ROAD_MINOR_COLOR: Color = Color(0.62, 0.66, 0.72, 0.78)
-const POI_OPEN_COLOR: Color = Color(0.95, 0.72, 0.32, 0.95)
-const POI_CLOSED_COLOR: Color = Color(0.45, 0.48, 0.54, 0.65)
+const PARK_COLOR: Color = Color(0.24, 0.48, 0.28, 0.72)
+const WATER_COLOR: Color = Color(0.18, 0.46, 0.68, 0.82)
+const BUILDING_COLOR: Color = Color(0.32, 0.36, 0.44, 0.82)
+const ROAD_MAJOR_COLOR: Color = Color(0.86, 0.68, 0.38, 0.90)
+const ROAD_MINOR_COLOR: Color = Color(0.62, 0.66, 0.72, 0.80)
+const POI_OPEN_COLOR: Color = Color(0.95, 0.72, 0.32, 0.96)
+const POI_CLOSED_COLOR: Color = Color(0.45, 0.48, 0.54, 0.68)
 const PLAYER_COLOR: Color = Color(0.96, 0.97, 0.99, 1.0)
-const BORDER_COLOR: Color = Color(1.0, 1.0, 1.0, 0.18)
+const BORDER_COLOR: Color = Color(1.0, 1.0, 1.0, 0.20)
 
 var _snapshot: Dictionary = {}
 var _camera_yaw_rad: float = 0.0
@@ -52,40 +52,176 @@ func _to_screen_poly(pts: Variant, center: Vector2, cos_y: float, sin_y: float) 
 	return out
 
 
-func _draw() -> void:
+static func _clip_segment_to_circle(a: Vector2, b: Vector2, center: Vector2, radius: float) -> Array[Vector2]:
+	var d: Vector2 = b - a
+	var f: Vector2 = a - center
+	var a_coeff: float = d.dot(d)
+	if a_coeff < 1e-6:
+		return []
+	var b_coeff: float = 2.0 * f.dot(d)
+	var c_coeff: float = f.dot(f) - radius * radius
+	var disc: float = b_coeff * b_coeff - 4.0 * a_coeff * c_coeff
+	if disc < 0.0:
+		return []
+	var sqrt_disc: float = sqrt(disc)
+	var t0: float = (-b_coeff - sqrt_disc) / (2.0 * a_coeff)
+	var t1: float = (-b_coeff + sqrt_disc) / (2.0 * a_coeff)
+	if t1 < 0.0 or t0 > 1.0:
+		return []
+	var ct0: float = maxf(0.0, t0)
+	var ct1: float = minf(1.0, t1)
+	if ct1 <= ct0 + 1e-4:
+		return []
+	return [a + d * ct0, a + d * ct1]
+
+
+static func _clip_poly_halfplane(poly: PackedVector2Array, origin: Vector2, inward_n: Vector2) -> PackedVector2Array:
+	var n: int = poly.size()
+	if n < 3:
+		return PackedVector2Array()
+	var out: PackedVector2Array = PackedVector2Array()
+	var prev: Vector2 = poly[n - 1]
+	var prev_d: float = (prev - origin).dot(inward_n)
+	for i: int in range(n):
+		var cur: Vector2 = poly[i]
+		var cur_d: float = (cur - origin).dot(inward_n)
+		if cur_d >= 0.0:
+			if prev_d < 0.0:
+				var t: float = prev_d / (prev_d - cur_d)
+				out.append(prev.lerp(cur, clampf(t, 0.0, 1.0)))
+			out.append(cur)
+		elif prev_d >= 0.0:
+			var t2: float = prev_d / (prev_d - cur_d)
+			out.append(prev.lerp(cur, clampf(t2, 0.0, 1.0)))
+		prev = cur
+		prev_d = cur_d
+	return out
+
+
+static func _clip_poly_to_octagon(poly: PackedVector2Array, center: Vector2, radius: float) -> PackedVector2Array:
+	var clipped: PackedVector2Array = poly
+	var inv_s2: float = 0.70710678
+	var dirs: Array[Vector2] = [
+		Vector2(1.0, 0.0), Vector2(-1.0, 0.0), Vector2(0.0, 1.0), Vector2(0.0, -1.0),
+		Vector2(inv_s2, inv_s2), Vector2(-inv_s2, inv_s2), Vector2(inv_s2, -inv_s2), Vector2(-inv_s2, -inv_s2),
+	]
+	for d: Vector2 in dirs:
+		clipped = _clip_poly_halfplane(clipped, center + d * radius, -d)
+		if clipped.size() < 3:
+			return PackedVector2Array()
+	return clipped
+
+
+static func _append_circle(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	center: Vector2,
+	r: float,
+	col: Color,
+	segs: int
+) -> void:
+	var base: int = pts.size()
+	pts.append(center)
+	cols.append(col)
+	for i: int in range(segs):
+		var ang: float = TAU * float(i) / float(segs)
+		pts.append(center + Vector2(cos(ang), sin(ang)) * r)
+		cols.append(col)
+	for i: int in range(segs):
+		idxs.append(base)
+		idxs.append(base + 1 + i)
+		idxs.append(base + 1 + ((i + 1) % segs))
+
+
+static func _append_poly(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	poly: PackedVector2Array,
+	col: Color,
+	center: Vector2,
+	clip_r: float
+) -> void:
+	var clipped: PackedVector2Array = _clip_poly_to_octagon(poly, center, clip_r)
+	if clipped.size() < 3:
+		return
+	var tri: PackedInt32Array = Geometry2D.triangulate_polygon(clipped)
+	if tri.is_empty():
+		return
+	var base: int = pts.size()
+	pts.append_array(clipped)
+	for _i: int in range(clipped.size()):
+		cols.append(col)
+	for tidx: int in tri:
+		idxs.append(base + tidx)
+
+
+static func _append_segment(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	a: Vector2,
+	b: Vector2,
+	half_w: float,
+	col: Color,
+	center: Vector2,
+	clip_r: float
+) -> void:
+	var seg: Array[Vector2] = _clip_segment_to_circle(a, b, center, clip_r)
+	if seg.size() != 2:
+		return
+	var p0: Vector2 = seg[0]
+	var p1: Vector2 = seg[1]
+	var dv: Vector2 = p1 - p0
+	if dv.length_squared() < 1e-6:
+		return
+	var dir: Vector2 = dv.normalized()
+	var n: Vector2 = Vector2(-dir.y, dir.x) * half_w
+	var base: int = pts.size()
+	pts.append(p0 - n)
+	pts.append(p0 + n)
+	pts.append(p1 + n)
+	pts.append(p1 - n)
+	for _k: int in range(4):
+		cols.append(col)
+	idxs.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+
+
+func build_batched_canvas_data() -> Dictionary:
 	var center: Vector2 = size * 0.5
 	var radius: float = minf(size.x, size.y) * 0.5 - 2.0
+	var clip_r: float = maxf(8.0, radius - 2.0)
 	var cos_y: float = cos(-_camera_yaw_rad)
 	var sin_y: float = sin(-_camera_yaw_rad)
 
-	# Dark slate circular background
-	draw_circle(center, radius, BG_COLOR)
+	var pts: PackedVector2Array = PackedVector2Array()
+	var cols: PackedColorArray = PackedColorArray()
+	var idxs: PackedInt32Array = PackedInt32Array()
 
-	# Parks
+	_append_circle(pts, cols, idxs, center, radius, BG_COLOR, 28)
+
 	var parks: Array = _snapshot.get("parks", []) as Array
 	for p_var: Variant in parks:
 		if p_var is Dictionary:
 			var poly: PackedVector2Array = _to_screen_poly((p_var as Dictionary).get("pts", []), center, cos_y, sin_y)
 			if poly.size() >= 3:
-				draw_colored_polygon(poly, PARK_COLOR)
+				_append_poly(pts, cols, idxs, poly, PARK_COLOR, center, clip_r)
 
-	# Water
 	var water: Array = _snapshot.get("water", []) as Array
 	for w_var: Variant in water:
 		if w_var is Dictionary:
 			var poly: PackedVector2Array = _to_screen_poly((w_var as Dictionary).get("pts", []), center, cos_y, sin_y)
 			if poly.size() >= 3:
-				draw_colored_polygon(poly, WATER_COLOR)
+				_append_poly(pts, cols, idxs, poly, WATER_COLOR, center, clip_r)
 
-	# Buildings
 	var buildings: Array = _snapshot.get("buildings", []) as Array
 	for b_var: Variant in buildings:
 		if b_var is Dictionary:
 			var poly: PackedVector2Array = _to_screen_poly((b_var as Dictionary).get("pts", []), center, cos_y, sin_y)
 			if poly.size() >= 3:
-				draw_colored_polygon(poly, BUILDING_COLOR)
+				_append_poly(pts, cols, idxs, poly, BUILDING_COLOR, center, clip_r)
 
-	# Roads
 	var roads: Array = _snapshot.get("roads", []) as Array
 	for r_var: Variant in roads:
 		if r_var is Dictionary:
@@ -94,10 +230,10 @@ func _draw() -> void:
 			if line_pts.size() >= 2:
 				var w_m: float = float(r_dict.get("width", 4.0))
 				var col: Color = ROAD_MAJOR_COLOR if w_m >= 8.0 else ROAD_MINOR_COLOR
-				var px_w: float = clampf(w_m * 0.25, 1.5, 4.0)
-				draw_polyline(line_pts, col, px_w, true)
+				var half_w: float = clampf(w_m * 0.25, 1.5, 4.0) * 0.5
+				for i: int in range(line_pts.size() - 1):
+					_append_segment(pts, cols, idxs, line_pts[i], line_pts[i + 1], half_w, col, center, clip_r)
 
-	# POIs
 	var pois: Array = _snapshot.get("pois", []) as Array
 	for poi_var: Variant in pois:
 		if poi_var is Dictionary:
@@ -105,9 +241,37 @@ func _draw() -> void:
 			var pos_v: Variant = poi_dict.get("pos", Vector2.ZERO)
 			if pos_v is Vector2:
 				var sp: Vector2 = _world_to_minimap(pos_v as Vector2, center, cos_y, sin_y)
-				if sp.distance_to(center) <= radius - 4.0:
+				if sp.distance_to(center) <= clip_r - 3.0:
 					var is_open: bool = bool(poi_dict.get("is_open", true))
-					draw_circle(sp, 3.0, POI_OPEN_COLOR if is_open else POI_CLOSED_COLOR)
+					_append_circle(pts, cols, idxs, sp, 3.0, POI_OPEN_COLOR if is_open else POI_CLOSED_COLOR, 8)
+
+	# Player directional triangle at center (pointing up)
+	var base_p: int = pts.size()
+	pts.append_array(PackedVector2Array([
+		center + Vector2(0.0, -6.5),
+		center + Vector2(4.5, 5.0),
+		center + Vector2(0.0, 2.5),
+		center + Vector2(-4.5, 5.0),
+	]))
+	for _k: int in range(4):
+		cols.append(PLAYER_COLOR)
+	idxs.append_array(PackedInt32Array([base_p, base_p + 1, base_p + 2, base_p, base_p + 2, base_p + 3]))
+
+	return {"points": pts, "colors": cols, "indices": idxs, "center": center, "radius": radius, "cos_y": cos_y, "sin_y": sin_y}
+
+
+func _draw() -> void:
+	var data: Dictionary = build_batched_canvas_data()
+	var pts: PackedVector2Array = data["points"]
+	var cols: PackedColorArray = data["colors"]
+	var idxs: PackedInt32Array = data["indices"]
+	if not idxs.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), idxs, pts, cols)
+
+	var center: Vector2 = data["center"]
+	var radius: float = float(data["radius"])
+	var sin_y: float = float(data["sin_y"])
+	var cos_y: float = float(data["cos_y"])
 
 	# [N] compass tick on rim
 	var north_dir: Vector2 = Vector2(-sin_y, -cos_y).normalized()
@@ -115,15 +279,6 @@ func _draw() -> void:
 	var font: Font = ThemeDB.fallback_font
 	if font != null:
 		draw_string(font, north_pos + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0.95, 0.72, 0.36, 0.95))
-
-	# Player directional triangle at center (pointing up)
-	var tri: PackedVector2Array = PackedVector2Array([
-		center + Vector2(0.0, -6.5),
-		center + Vector2(4.5, 5.0),
-		center + Vector2(0.0, 2.5),
-		center + Vector2(-4.5, 5.0),
-	])
-	draw_colored_polygon(tri, PLAYER_COLOR)
 
 	# Subtle circular border
 	draw_arc(center, radius, 0.0, TAU, 48, BORDER_COLOR, 1.5, true)

@@ -222,12 +222,15 @@ func test_traffic_touch_minimap_boost_and_zero_orphans() -> void:
 
 	var minimap: MinimapWidget = MinimapWidget.new()
 	minimap.update_snapshot({
-		"roads": [],
-		"buildings": [],
-		"parks": [],
+		"roads": [{"pts": PackedVector2Array([Vector2(-40.0, 0.0), Vector2(40.0, 0.0)]), "width": 10.0}],
+		"buildings": [{"pts": PackedVector2Array([Vector2(10.0, 10.0), Vector2(25.0, 10.0), Vector2(25.0, 25.0), Vector2(10.0, 25.0)])}],
+		"parks": [{"pts": PackedVector2Array([Vector2(-30.0, 10.0), Vector2(-10.0, 10.0), Vector2(-10.0, 30.0), Vector2(-30.0, 30.0)])}],
 		"water": [],
-		"pois": [],
-	}, 0.0)
+		"pois": [{"pos": Vector2(12.0, -8.0), "is_open": true}],
+	}, 0.25)
+	var batch: Dictionary = minimap.build_batched_canvas_data()
+	assert_int((batch["indices"] as PackedInt32Array).size()).is_greater(84)
+	assert_int((batch["points"] as PackedVector2Array).size()).is_equal((batch["colors"] as PackedColorArray).size())
 	minimap.free()
 
 	var touch_hud: TouchControlsHud = TouchControlsHud.new()
