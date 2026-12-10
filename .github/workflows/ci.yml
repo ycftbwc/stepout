@@ -345,9 +345,14 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
           cp "${HOME}/.config/godot/editor_settings-4.tres" "${HOME}/.config/godot/editor_settings-4.7.tres"
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH="${HOME}/.android/debug.keystore" \
           GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey \
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android \
             godot --headless --path . --export-debug "Android" build/StepOut-android.apk
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "${APKSIGNER}" ]; then
+            "${APKSIGNER}" verify --print-certs build/StepOut-android.apk
+          fi
           python3 - <<'PY'
           import pathlib
           import sys

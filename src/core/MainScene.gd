@@ -147,6 +147,7 @@ func _sync_hud_status() -> void:
 		badge = "Loading..."
 	hud_node.set_status_full(go_outside.target_unix_utc, w_label, temp_c, badge)
 	_sync_live_location_hud()
+	_sync_interactive_hud()
 
 
 func _on_step_out_requested(lat: float, lon: float, unix_utc: int, offline: bool, preset_idx: int) -> void:
@@ -294,12 +295,13 @@ func _sync_interactive_hud() -> void:
 	hud_node.update_minimap(snap, yaw)
 	_update_interact_prompt()
 
-	var ctx: Dictionary = go_outside.get_live_location_context(player.position, chunk_streamer.origin_chunk_offset)
-	var street_name: String = str(ctx.get("street", "")).strip_edges()
-	if not street_name.is_empty() and street_name != "Unnamed Street" and not _discovered_places.has(street_name):
-		_discovered_places[street_name] = true
-		_play_discovery_chime()
-		hud_node.show_location_toast("Discovered: " + street_name)
+	if not (_ci_phase1 or _ci_smoke or _ci_switch_test):
+		var ctx: Dictionary = go_outside.get_live_location_context(player.position, chunk_streamer.origin_chunk_offset)
+		var street_name: String = str(ctx.get("street", "")).strip_edges()
+		if not street_name.is_empty() and street_name != "Unnamed Street" and not _discovered_places.has(street_name):
+			_discovered_places[street_name] = true
+			_play_discovery_chime()
+			hud_node.show_location_toast("Discovered: " + street_name)
 	hud_node.set_explorer_stats(_discovered_places.size(), player.total_distance_m)
 
 
@@ -653,6 +655,7 @@ func _run_ci_capture() -> void:
 		rss_mb_peak = maxf(rss_mb_peak, rss)
 
 	player.clear_scripted_input()
+	_sync_interactive_hud()
 	var player_moved_m: float = player.position.distance_to(start_pos)
 
 	var screenshots: Array[String] = []
