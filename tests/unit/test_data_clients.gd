@@ -156,3 +156,40 @@ func test_overpass_parses_parks_and_waterways() -> void:
 	var wp: Dictionary = water_polys[0] as Dictionary
 	var fp: PackedVector2Array = wp.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
 	assert_int(fp.size()).is_greater_equal(4)
+
+
+func test_regional_pack_reader_adana_queries_and_dem_continuity() -> void:
+	var reader: RegionalPackReader = RegionalPackReader.new()
+	assert_bool(reader.load_pack("res://assets/data/adana/adana_pack.bin")).is_true()
+	assert_bool(reader.is_loaded()).is_true()
+	assert_bool(reader.contains_latlon(36.9914, 35.3308)).is_true()
+	assert_bool(reader.contains_latlon(48.8566, 2.3522)).is_false()
+
+	var elems: Dictionary = reader.get_chunk_elements(Vector2i(0, 0), Vector2i(0, 0))
+	assert_int((elems.get("buildings", []) as Array).size()).is_greater(0)
+	assert_int((elems.get("roads", []) as Array).size()).is_greater(0)
+	assert_int((elems.get("pois", []) as Array).size()).is_greater(0)
+
+	# Smooth DEM elevation continuity across chunk (0,0) right edge and chunk (1,0) left edge
+	var h0: PackedFloat32Array = reader.get_chunk_heights_relative(Vector2i(0, 0), reader.anchor_elev_m)
+	var h1: PackedFloat32Array = reader.get_chunk_heights_relative(Vector2i(1, 0), reader.anchor_elev_m)
+	assert_int(h0.size()).is_equal(1089)
+	assert_int(h1.size()).is_equal(1089)
+	for iz: int in range(33):
+		assert_float(h0[iz * 33 + 32]).is_equal_approx(h1[iz * 33 + 0], 0.001)
+
+
+func test_non_json_429_guards_for_clients() -> void:
+	var proj: GeoProjection = GeoProjection.new(36.9914, 35.3308, 0.0)
+	var ov: Dictionary = OverpassClient.parse_overpass_json("<html>429 Too Many Requests</html>", proj)
+	assert_int((ov.get("buildings", []) as Array).size()).is_equal(0)
+	assert_int((ov.get("roads", []) as Array).size()).is_equal(0)
+	assert_int((ov.get("pois", []) as Array).size()).is_equal(0)
+
+	var nom_search: Array = NominatimClient.parse_search_json("Too Many Requests")
+	assert_int(nom_search.size()).is_equal(0)
+	var nom_rev: Dictionary = NominatimClient.parse_reverse_json("429 Too Many Requests")
+	assert_bool(nom_rev.is_empty()).is_true()
+
+	var meteo: Dictionary = OpenMeteoClient.parse_hourly_json("429 Too Many Requests", 0)
+	assert_bool(bool(meteo.get("is_fallback", false))).is_true()

@@ -7,6 +7,8 @@ signal retry_live_osm_requested
 signal fallback_offline_requested
 signal interact_pressed
 signal touch_mode_toggled(enabled: bool)
+signal adana_district_selected(idx: int)
+signal start_gig_pressed
 
 @export var default_lat: float = 48.8566
 @export var default_lon: float = 2.3522
@@ -20,6 +22,7 @@ var _top_left_panel: PanelContainer
 var _street_label: Label
 var _place_gps_label: Label
 var _explorer_label: Label
+var _stats_label: Label
 
 # Top-center compass & weather pill
 var _top_center_panel: PanelContainer
@@ -30,6 +33,7 @@ var _weather_pill_label: Label
 var _top_right_panel: PanelContainer
 var _setup_button: Button
 var _badge_label: Label
+var _wanted_label: Label
 
 # Bottom-left auto-fading controls hint
 var _controls_panel: PanelContainer
@@ -48,6 +52,8 @@ var _interact_button: Button
 # Bottom-right minimap & attribution watermark
 var _minimap: MinimapWidget
 var _attribution_label: Label
+var _vehicle_panel: PanelContainer
+var _vehicle_label: Label
 
 # Top-center honest OSM error banner
 var _error_banner: PanelContainer
@@ -76,6 +82,7 @@ var _hour_spin: SpinBox
 var _offline_check: CheckButton
 var _touch_check: CheckButton
 var _preset_option: OptionButton
+var _district_option: OptionButton
 var _step_out_button: Button
 var _close_button: Button
 
@@ -252,6 +259,56 @@ func set_explorer_stats(places_count: int, distance_m: float) -> void:
 		return
 	_explorer_label.visible = true
 	_explorer_label.text = "Explored: %d places · %.0f m" % [places_count, distance_m]
+
+
+func set_player_sandbox_stats(health: float, cash: int, wanted_stars: int, evading: bool, gig_text: String = "") -> void:
+	if _stats_label != null:
+		var base_txt: String = "HP %d · ₺%d" % [int(roundf(clampf(health, 0.0, 100.0))), cash]
+		if not gig_text.is_empty():
+			base_txt += " · " + gig_text
+		_stats_label.text = base_txt
+	if _wanted_label != null:
+		var stars: int = clampi(wanted_stars, 0, 5)
+		if stars <= 0:
+			_wanted_label.visible = false
+		else:
+			_wanted_label.visible = true
+			var s: String = ""
+			for i: int in range(stars):
+				s += "★"
+			if evading:
+				s += " (Evading)"
+				_wanted_label.modulate = Color(0.95, 0.80, 0.32, 1.0)
+			else:
+				_wanted_label.modulate = Color(1.0, 0.32, 0.28, 1.0)
+			_wanted_label.text = s
+
+
+func set_vehicle_hud(in_vehicle: bool, vehicle_name: String, speed_kmh: float, station_name: String) -> void:
+	if _vehicle_panel == null or _vehicle_label == null:
+		return
+	if not in_vehicle:
+		_vehicle_panel.visible = false
+		return
+	_vehicle_panel.visible = true
+	var radio_txt: String = station_name if not station_name.is_empty() else "Radio Off"
+	_vehicle_label.text = "%s · %d km/h · ♪ %s" % [vehicle_name, int(roundf(speed_kmh)), radio_txt]
+
+
+func populate_adana_districts(districts: Array) -> void:
+	if _district_option == null:
+		return
+	_district_option.clear()
+	for i: int in range(districts.size()):
+		var item: Variant = districts[i]
+		var d_name: String = ""
+		if item is Dictionary:
+			d_name = str((item as Dictionary).get("name", "District %d" % (i + 1)))
+		else:
+			d_name = str(item)
+		_district_option.add_item(d_name, i)
+	if _district_option.item_count > 0:
+		_district_option.selected = 0
 
 
 func show_osm_error(title: String, detail: String) -> void:
@@ -532,7 +589,7 @@ func _build_ui() -> void:
 	tl_vbox.add_child(_street_label)
 
 	_place_gps_label = Label.new()
-	_place_gps_label.text = "Châtelet · Paris, FR · 48.8566°N 2.3522°E"
+	_place_gps_label.text = "Adana · Seyhan, TR"
 	_place_gps_label.add_theme_font_size_override("font_size", 11)
 	_place_gps_label.modulate = Color(0.84, 0.87, 0.91, 0.90)
 	tl_vbox.add_child(_place_gps_label)
@@ -543,6 +600,12 @@ func _build_ui() -> void:
 	_explorer_label.add_theme_font_size_override("font_size", 11)
 	_explorer_label.modulate = Color(0.72, 0.88, 0.78, 0.92)
 	tl_vbox.add_child(_explorer_label)
+
+	_stats_label = Label.new()
+	_stats_label.text = "HP 100 · ₺250"
+	_stats_label.add_theme_font_size_override("font_size", 11)
+	_stats_label.modulate = Color(0.92, 0.94, 0.96, 0.95)
+	tl_vbox.add_child(_stats_label)
 
 	# Top-center compass + weather pill
 	_top_center_panel = PanelContainer.new()
@@ -587,6 +650,13 @@ func _build_ui() -> void:
 	tr_hbox.add_theme_constant_override("separation", 10)
 	_top_right_panel.add_child(tr_hbox)
 
+	_wanted_label = Label.new()
+	_wanted_label.visible = false
+	_wanted_label.text = ""
+	_wanted_label.add_theme_font_size_override("font_size", 13)
+	_wanted_label.modulate = Color(1.0, 0.32, 0.28, 1.0)
+	tr_hbox.add_child(_wanted_label)
+
 	_badge_label = Label.new()
 	_badge_label.add_theme_font_size_override("font_size", 11)
 	_badge_label.modulate = Color(0.78, 0.80, 0.84, 0.85)
@@ -611,7 +681,7 @@ func _build_ui() -> void:
 	add_child(_controls_panel)
 
 	var controls_lbl: Label = Label.new()
-	controls_lbl.text = "WASD Move · Alt Walk · Shift Sprint · C Crouch · Space Jump · Mouse Look · V Cam · Esc Cursor · H Hints · Tab Location"
+	controls_lbl.text = "WASD Move/Drive · F Car · G Horn/Siren · R Radio · Space Brake/Jump · V Cam · H Hints · Tab Map"
 	controls_lbl.add_theme_font_size_override("font_size", 11)
 	controls_lbl.modulate = Color(0.86, 0.88, 0.90, 0.9)
 	_controls_panel.add_child(controls_lbl)
@@ -663,6 +733,27 @@ func _build_ui() -> void:
 	_interact_button.focus_mode = Control.FOCUS_NONE
 	_interact_button.pressed.connect(func() -> void: interact_pressed.emit())
 	_interact_panel.add_child(_interact_button)
+
+	# Bottom-right vehicle HUD pill above minimap
+	_vehicle_panel = PanelContainer.new()
+	_vehicle_panel.theme = _theme
+	_vehicle_panel.visible = false
+	_vehicle_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vehicle_panel.anchor_left = 1.0
+	_vehicle_panel.anchor_right = 1.0
+	_vehicle_panel.anchor_top = 1.0
+	_vehicle_panel.anchor_bottom = 1.0
+	_vehicle_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_vehicle_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_vehicle_panel.offset_right = -12.0
+	_vehicle_panel.offset_bottom = -186.0
+	add_child(_vehicle_panel)
+
+	_vehicle_label = Label.new()
+	_vehicle_label.text = ""
+	_vehicle_label.add_theme_font_size_override("font_size", 11)
+	_vehicle_label.modulate = Color(0.95, 0.85, 0.55, 0.96)
+	_vehicle_panel.add_child(_vehicle_label)
 
 	# Bottom-right minimap above attribution watermark
 	_minimap = MinimapWidget.new()
@@ -770,8 +861,8 @@ func _build_ui() -> void:
 	_modal_panel.anchor_bottom = 0.5
 	_modal_panel.offset_left = -250.0
 	_modal_panel.offset_right = 250.0
-	_modal_panel.offset_top = -195.0
-	_modal_panel.offset_bottom = 195.0
+	_modal_panel.offset_top = -220.0
+	_modal_panel.offset_bottom = 220.0
 	add_child(_modal_panel)
 
 	var modal_vbox: VBoxContainer = VBoxContainer.new()
@@ -885,6 +976,27 @@ func _build_ui() -> void:
 	_preset_option.add_item("Auto", 3)
 	_preset_option.selected = 0
 	opts_row.add_child(_preset_option)
+
+	var adana_row: HBoxContainer = HBoxContainer.new()
+	modal_vbox.add_child(adana_row)
+
+	var adana_lbl: Label = Label.new()
+	adana_lbl.text = "Adana:"
+	adana_row.add_child(adana_lbl)
+
+	_district_option = OptionButton.new()
+	_district_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	adana_row.add_child(_district_option)
+
+	var adana_go_btn: Button = Button.new()
+	adana_go_btn.text = "Go"
+	adana_go_btn.pressed.connect(func() -> void: adana_district_selected.emit(_district_option.selected))
+	adana_row.add_child(adana_go_btn)
+
+	var gig_btn: Button = Button.new()
+	gig_btn.text = "Courier Gig"
+	gig_btn.pressed.connect(func() -> void: start_gig_pressed.emit())
+	adana_row.add_child(gig_btn)
 
 	var action_row: HBoxContainer = HBoxContainer.new()
 	modal_vbox.add_child(action_row)

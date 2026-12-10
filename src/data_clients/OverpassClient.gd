@@ -42,7 +42,10 @@ static func parse_overpass_json(
 		"parks": [] as Array[Dictionary],
 		"water_polys": [] as Array[Dictionary],
 	}
-	var parsed: Variant = JSON.parse_string(json_text)
+	var trimmed: String = json_text.strip_edges()
+	if not trimmed.begins_with("{"):
+		return empty_result
+	var parsed: Variant = JSON.parse_string(trimmed)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return empty_result
 

@@ -23,7 +23,9 @@ static func search(http: RateLimitedHttp, query: String, limit: int = 5) -> Arra
 	var resp: Dictionary = http.fetch_sync(build_search_url(query, limit))
 	if not bool(resp.get("ok", false)):
 		return []
-	var text: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
+	var text: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8().strip_edges()
+	if not text.begins_with("["):
+		return []
 	var parsed: Variant = JSON.parse_string(text)
 	if typeof(parsed) != TYPE_ARRAY:
 		return []
@@ -41,7 +43,9 @@ static func reverse(http: RateLimitedHttp, lat: float, lon: float) -> Dictionary
 	var resp: Dictionary = http.fetch_sync(build_reverse_url(lat, lon))
 	if not bool(resp.get("ok", false)):
 		return {}
-	var text: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
+	var text: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8().strip_edges()
+	if not text.begins_with("{"):
+		return {}
 	var parsed: Variant = JSON.parse_string(text)
 	if typeof(parsed) == TYPE_DICTIONARY:
 		return parsed as Dictionary
@@ -77,8 +81,10 @@ static func load_home_location(config_dir: String) -> Dictionary:
 	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return {}
-	var text: String = f.get_as_text()
+	var text: String = f.get_as_text().strip_edges()
 	f.close()
+	if not text.begins_with("{"):
+		return {}
 	var parsed: Variant = JSON.parse_string(text)
 	if typeof(parsed) == TYPE_DICTIONARY:
 		return parsed as Dictionary

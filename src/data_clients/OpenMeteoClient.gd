@@ -48,7 +48,10 @@ static func map_wmo_code(wmo: int) -> int:
 
 
 static func parse_hourly_json(json_text: String, target_hour_idx: int) -> Dictionary:
-	var parsed: Variant = JSON.parse_string(json_text)
+	var trimmed: String = json_text.strip_edges()
+	if not trimmed.begins_with("{"):
+		return offline_default(0.0)
+	var parsed: Variant = JSON.parse_string(trimmed)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return offline_default(0.0)
 	var root: Dictionary = parsed as Dictionary

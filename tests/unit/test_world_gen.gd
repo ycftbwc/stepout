@@ -117,3 +117,94 @@ func test_building_hillside_foundation_no_floating_gap() -> void:
 	# Terrain at x=110 (t = 110/200 = 0.55) is 10.0 - 4.0*0.55 = 7.8m
 	var min_corner_y: float = 10.0 - 4.0 * (110.0 / 200.0)
 	assert_float(min_vert_y).is_less_equal(min_corner_y - 1.0)
+
+
+func test_concave_l_building_triangulation_and_hollow_courtyard_colliders() -> void:
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	heights.resize(1089)
+	heights.fill(0.0)
+
+	# Concave L-shaped footprint inside [40..80] x [40..80]
+	var l_bldg: Dictionary = {
+		"footprint_enu": PackedVector2Array([
+			Vector2(40.0, 40.0),
+			Vector2(80.0, 40.0),
+			Vector2(80.0, 55.0),
+			Vector2(55.0, 55.0),
+			Vector2(55.0, 80.0),
+			Vector2(40.0, 80.0),
+		]),
+		"height_m": 10.0,
+		"levels": 3,
+	}
+	var l_res: Dictionary = BuildingMeshBuilder.build_chunk_buildings_buffers([l_bldg], heights, Vector3.ZERO)
+	var l_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(l_res.get("mesh_buffers", {}), true)
+	var l_verts: PackedVector3Array = l_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	assert_int(l_verts.size()).is_greater(0)
+	for v: Vector3 in l_verts:
+		assert_float(v.x).is_between(39.9, 80.1)
+		assert_float(v.z).is_between(39.9, 80.1)
+
+	# Hollow courtyard building -> perimeter wall colliders (>= 4)
+	var cy_bldg: Dictionary = {
+		"footprint_enu": PackedVector2Array([
+			Vector2(100.0, 100.0),
+			Vector2(140.0, 100.0),
+			Vector2(140.0, 140.0),
+			Vector2(100.0, 140.0),
+		]),
+		"courtyard_holes": [
+			PackedVector2Array([
+				Vector2(112.0, 112.0),
+				Vector2(128.0, 112.0),
+				Vector2(128.0, 128.0),
+				Vector2(112.0, 128.0),
+			])
+		],
+		"height_m": 12.0,
+		"levels": 4,
+	}
+	var cy_res: Dictionary = BuildingMeshBuilder.build_chunk_buildings_buffers([cy_bldg], heights, Vector3.ZERO)
+	var cy_colliders: Array = cy_res.get("colliders", []) as Array
+	assert_int(cy_colliders.size()).is_greater_equal(4)
+
+
+func test_terrain_exact_polygon_water_not_sunken_at_aabb_corners() -> void:
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	heights.resize(1089)
+	heights.fill(0.0)
+
+	# Triangle water polygon: (150, 150) is inside AABB [50..150]^2 but outside the triangle
+	var water_polys: Array = [{
+		"footprint_enu": PackedVector2Array([
+			Vector2(50.0, 50.0),
+			Vector2(150.0, 50.0),
+			Vector2(50.0, 150.0),
+		])
+	}]
+	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(heights, [], Vector3.ZERO, 200.0, [], [], water_polys)
+	var terrain_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("mesh_buffers", {}), false)
+	var t_verts: PackedVector3Array = terrain_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	assert_int(t_verts.size()).is_greater_equal(1089)
+
+	for v: Vector3 in t_verts:
+		if v.x > 140.0 and v.z > 140.0:
+			assert_float(v.y).is_greater_equal(-0.05)
+
+
+func test_vehicle_mesh_factory_all_5_types_and_wheel() -> void:
+	var wheel: ArrayMesh = VehicleMeshFactory.build_wheel_mesh()
+	assert_int(wheel.get_surface_count()).is_greater(0)
+
+	var types: Array[int] = [
+		VehicleMeshFactory.VehicleType.SEDAN,
+		VehicleMeshFactory.VehicleType.HATCHBACK,
+		VehicleMeshFactory.VehicleType.DOLMUS_VAN,
+		VehicleMeshFactory.VehicleType.PICKUP,
+		VehicleMeshFactory.VehicleType.POLICE,
+	]
+	for vt: int in types:
+		var chassis: ArrayMesh = VehicleMeshFactory.build_chassis_mesh(vt)
+		assert_int(chassis.get_surface_count()).is_greater(0)
+		var merged: ArrayMesh = VehicleMeshFactory.build_static_merged_vehicle(vt)
+		assert_int(merged.get_surface_count()).is_greater(0)

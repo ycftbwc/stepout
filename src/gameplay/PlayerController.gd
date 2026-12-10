@@ -14,6 +14,12 @@ enum MoveState {
 	STUMBLE_RAGDOLL,
 }
 
+enum SurfaceType {
+	CONCRETE,
+	GRASS,
+	WATER,
+}
+
 const CC0_PLAYER_PATH: String = "res://assets/meshes/cc0/player/stepout_human.gltf"
 
 const WALK_SPEED: float = 2.6
@@ -61,6 +67,11 @@ var _anim_player: AnimationPlayer
 var _current_anim: StringName = &""
 var _blob_shadow: MeshInstance3D
 var _footstep_player: AudioStreamPlayer
+var _land_player: AudioStreamPlayer
+var _concrete_step_wav: AudioStreamWAV
+var _grass_step_wav: AudioStreamWAV
+var _splash_step_wav: AudioStreamWAV
+var surface_type: int = SurfaceType.CONCRETE
 
 # Fallback articulated rig pivots (used only if CC0 glTF fails to load)
 var _hips_pivot: Node3D
@@ -111,6 +122,34 @@ var _boost_timer_s: float = 0.0
 var is_sitting: bool = false
 var _stand_return_pos: Vector3 = Vector3.ZERO
 var total_distance_m: float = 0.0
+var health: float = 100.0
+var max_health: float = 100.0
+var cash: int = 250
+var in_vehicle: bool = false
+var landed_impact_speed: float = 0.0
+
+
+func enter_vehicle_seat() -> void:
+	_ensure_children()
+	in_vehicle = true
+	physics_frozen = true
+	velocity = Vector3.ZERO
+	visible = false
+	if _collision_shape != null:
+		_collision_shape.disabled = true
+
+
+func exit_vehicle_seat(exit_pos: Vector3) -> void:
+	_ensure_children()
+	in_vehicle = false
+	physics_frozen = false
+	visible = true
+	if _collision_shape != null:
+		_collision_shape.disabled = false
+	_set_pos(exit_pos)
+	floor_safety_y = exit_pos.y - 0.5
+	velocity = Vector3.ZERO
+	state = MoveState.IDLE
 
 
 func _get_pos() -> Vector3:
@@ -268,13 +307,17 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 
 	var on_floor_now: bool = is_on_floor() if is_inside_tree() else (_get_pos().y <= 0.001 and velocity.y <= 0.0)
 
+	landed_impact_speed = 0.0
 	if on_floor_now and not _was_on_floor:
 		if -_last_air_vy > HARD_FALL_SPEED:
 			state = MoveState.STUMBLE_RAGDOLL
 			_stumble_timer = 1.2
 			velocity = Vector3.ZERO
 			_was_on_floor = true
+			_play_landing_impact(-_last_air_vy)
 			return
+		if -_last_air_vy > 2.2:
+			_play_landing_impact(-_last_air_vy)
 		_land_squash = clampf(-_last_air_vy / 10.0, 0.08, 0.26)
 		landing_dip = _land_squash
 
@@ -305,7 +348,7 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 			target_speed = WALK_SPEED
 	target_speed *= speed_multiplier
 
-	var accel: float = (26.0 if target_speed > 0.05 else 32.0) if on_floor_now else 5.5
+	var accel: float = (13.5 if target_speed > 0.05 else 19.0) if on_floor_now else 4.5
 	velocity.x = move_toward(velocity.x, move_dir.x * target_speed, accel * delta)
 	velocity.z = move_toward(velocity.z, move_dir.z * target_speed, accel * delta)
 
@@ -481,7 +524,9 @@ func _update_facing(move_dir: Vector3, delta: float) -> void:
 	if _visual_root == null or move_dir.length_squared() < 0.001:
 		return
 	var target_yaw: float = atan2(-move_dir.x, -move_dir.z)
-	var rate: float = 13.5
+	var h_spd: float = Vector2(velocity.x, velocity.z).length()
+	var spd_t: float = clampf(h_spd / SPRINT_SPEED, 0.0, 1.0)
+	var rate: float = lerpf(12.8, 7.6, spd_t)
 	_visual_root.rotation.y = lerp_angle(_visual_root.rotation.y, target_yaw, clampf(rate * delta, 0.0, 1.0))
 
 
@@ -743,10 +788,31 @@ func _animate_procedural_rig(delta: float, horiz_speed: float, blend: float) -> 
 
 
 func _play_footstep() -> void:
-	if _footstep_player == null or _footstep_player.stream == null:
+	if _footstep_player == null:
+		return
+	if surface_type == SurfaceType.WATER and _splash_step_wav != null:
+		_footstep_player.stream = _splash_step_wav
+		_footstep_player.volume_db = -21.0
+	elif surface_type == SurfaceType.GRASS and _grass_step_wav != null:
+		_footstep_player.stream = _grass_step_wav
+		_footstep_player.volume_db = -25.0
+	elif _concrete_step_wav != null:
+		_footstep_player.stream = _concrete_step_wav
+		_footstep_player.volume_db = -24.0
+	if _footstep_player.stream == null:
 		return
 	_footstep_player.pitch_scale = randf_range(0.90, 1.12)
 	_footstep_player.play()
+
+
+func _play_landing_impact(impact_vy: float) -> void:
+	landed_impact_speed = impact_vy
+	if _land_player == null or _land_player.stream == null:
+		return
+	var db: float = lerpf(-26.0, -14.0, clampf(impact_vy / 12.0, 0.0, 1.0))
+	_land_player.volume_db = db
+	_land_player.pitch_scale = randf_range(0.92, 1.06)
+	_land_player.play()
 
 
 func _ensure_children() -> void:
@@ -812,23 +878,41 @@ func _ensure_children() -> void:
 
 	if _footstep_player == null:
 		_footstep_player = get_node_or_null("FootstepPlayer") as AudioStreamPlayer
+	if _concrete_step_wav == null:
+		_concrete_step_wav = create_footstep_wav(SurfaceType.CONCRETE)
+		_grass_step_wav = create_footstep_wav(SurfaceType.GRASS)
+		_splash_step_wav = create_footstep_wav(SurfaceType.WATER)
 	if _footstep_player == null:
 		_footstep_player = AudioStreamPlayer.new()
 		_footstep_player.name = "FootstepPlayer"
 		_footstep_player.max_polyphony = 2
-		_footstep_player.volume_db = -26.0
-		_footstep_player.stream = create_footstep_wav()
+		_footstep_player.volume_db = -24.0
+		_footstep_player.stream = _concrete_step_wav
 		add_child(_footstep_player)
 
+	if _land_player == null:
+		_land_player = get_node_or_null("LandImpactPlayer") as AudioStreamPlayer
+	if _land_player == null:
+		_land_player = AudioStreamPlayer.new()
+		_land_player.name = "LandImpactPlayer"
+		_land_player.volume_db = -20.0
+		_land_player.stream = create_land_thud_wav()
+		add_child(_land_player)
 
-static func create_footstep_wav() -> AudioStreamWAV:
+
+static func create_footstep_wav(surf: int = SurfaceType.CONCRETE) -> AudioStreamWAV:
 	var sample_rate: int = 22050
-	var num_samples: int = int(sample_rate * 0.085)
+	var dur: float = 0.13 if surf == SurfaceType.WATER else 0.085
+	var num_samples: int = int(sample_rate * dur)
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(num_samples)
-	# 2-pole low-pass at ~280 Hz (<=350 Hz) for a soft, warm rubber-sole thud
+	var cutoff_hz: float = 280.0
+	if surf == SurfaceType.GRASS:
+		cutoff_hz = 520.0
+	elif surf == SurfaceType.WATER:
+		cutoff_hz = 740.0
 	var dt: float = 1.0 / float(sample_rate)
-	var rc: float = 1.0 / (2.0 * PI * 280.0)
+	var rc: float = 1.0 / (2.0 * PI * cutoff_hz)
 	var alpha: float = dt / (rc + dt)
 	var lp1: float = 0.0
 	var lp2: float = 0.0
@@ -836,11 +920,13 @@ static func create_footstep_wav() -> AudioStreamWAV:
 	for i: int in range(num_samples):
 		var t: float = float(i) / float(num_samples)
 		var t_sec: float = float(i) / float(sample_rate)
-		var env: float = exp(-t * 7.5) * sin(minf(t * 14.0, PI * 0.5))
+		var env: float = exp(-t * (5.2 if surf == SurfaceType.WATER else 7.5)) * sin(minf(t * 14.0, PI * 0.5))
 		var noise: float = randf_range(-1.0, 1.0)
 		lp1 = lerpf(lp1, noise, alpha)
 		lp2 = lerpf(lp2, lp1, alpha)
-		var body_thump: float = sin(2.0 * PI * 85.0 * t_sec) * exp(-t * 8.0) * 0.35
+		var thump_freq: float = 120.0 if surf == SurfaceType.WATER else 85.0
+		var thump_amp: float = 0.16 if surf == SurfaceType.GRASS else 0.35
+		var body_thump: float = sin(2.0 * PI * thump_freq * t_sec) * exp(-t * 8.0) * thump_amp
 		var s: float = (lp2 * 1.4 + body_thump) * env
 		samples[i] = s
 		sum_s += s
@@ -858,6 +944,35 @@ static func create_footstep_wav() -> AudioStreamWAV:
 		var s_out: float = clampf(samples[i] * scale, -0.45, 0.45)
 		data.encode_s16(i * 2, int(roundf(s_out * 32767.0)))
 
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+
+static func create_land_thud_wav() -> AudioStreamWAV:
+	var sample_rate: int = 22050
+	var num_samples: int = int(sample_rate * 0.14)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(num_samples)
+	var lp: float = 0.0
+	var sum_s: float = 0.0
+	for i: int in range(num_samples):
+		var t: float = float(i) / float(num_samples)
+		var t_sec: float = float(i) / float(sample_rate)
+		lp = lerpf(lp, randf_range(-1.0, 1.0), 0.12)
+		var thud: float = sin(2.0 * PI * (68.0 - 24.0 * t) * t_sec) * exp(-t * 9.5) * 0.55
+		var s: float = (thud + lp * exp(-t * 11.0) * 0.45) * sin(minf(t * 25.0, PI * 0.5))
+		samples[i] = s
+		sum_s += s
+	var mean_s: float = sum_s / float(num_samples)
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(num_samples * 2)
+	for i: int in range(num_samples):
+		var s_out: float = clampf(samples[i] - mean_s, -0.42, 0.42)
+		data.encode_s16(i * 2, int(roundf(s_out * 32767.0)))
 	var wav: AudioStreamWAV = AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = sample_rate

@@ -191,34 +191,33 @@ static func build_chunk_buildings_buffers(
 
 		_append_building_walls(fp, wall_base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices, bay_width_m)
 
-		# Deep grounded foundation plinth (min_base_y - 2.2 up to wall_base_y + 0.40 so slopes never float)
-		if height_m >= 3.5 or (max_base_y - min_base_y) > 0.15:
-			var plinth_fp: PackedVector2Array = _offset_polygon_outward(fp, 0.10)
-			var plinth_col: Color = Color(base_rgb.r * 0.76, base_rgb.g * 0.76, base_rgb.b * 0.76, 0.78)
-			var plinth_bottom_y: float = min_base_y - 2.2
-			var plinth_h: float = (wall_base_y + 0.40) - plinth_bottom_y
+		# Deep grounded foundation plinth flush below facade (min_base_y - 2.2 up to wall_base_y + 0.03)
+		if height_m >= 3.5 or (max_base_y - min_base_y) > 0.12:
+			var plinth_col: Color = Color(base_rgb.r * 0.74, base_rgb.g * 0.74, base_rgb.b * 0.74, 0.76)
+			var plinth_bottom_y: float = min_base_y - 2.4
+			var plinth_h: float = (wall_base_y + 0.03) - plinth_bottom_y
 			_append_extruded_band(
-				plinth_fp, plinth_bottom_y, plinth_h, plinth_col, roof_uv2,
+				fp, plinth_bottom_y, plinth_h, plinth_col, roof_uv2,
 				verts, normals, uvs, uv2s, colors, indices, false
 			)
 
-		# Footprint-conforming Overhanging Roof Cornice Cap (0.38m thick slab overhanging by +0.26m)
-		var cornice_fp: PackedVector2Array = _offset_polygon_outward(fp, 0.26)
+		# Perimeter parapet band on clean footprint + non-self-intersecting flat roof cap
 		var cornice_col: Color = Color(base_rgb.r * 0.88, base_rgb.g * 0.88, base_rgb.b * 0.88, 0.90)
 		_append_extruded_band(
-			cornice_fp, wall_base_y + height_m - 0.32, 0.32, cornice_col, roof_uv2,
-			verts, normals, uvs, uv2s, colors, indices
+			fp, wall_base_y + height_m - 0.30, 0.30, cornice_col, roof_uv2,
+			verts, normals, uvs, uv2s, colors, indices, false
 		)
 
 		if roof_shape == "gabled" and fp.size() <= 8:
 			_append_gabled_roof(obb, wall_base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
 		else:
-			# Rooftop Mechanical HVAC Box on flat roofs >= 8.0m (cornice already caps flat roof)
-			if height_m >= 8.0 and half_ext.x >= 2.0 and half_ext.y >= 2.0:
+			_append_flat_roof(fp, wall_base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
+			# Rooftop Mechanical HVAC Box on flat roofs >= 8.0m
+			if height_m >= 8.0 and half_ext.x >= 2.0 and half_ext.y >= 2.0 and Geometry2D.is_point_in_polygon(center_xz, fp):
 				var hvac_col: Color = Color(0.55, 0.57, 0.60, 0.85)
 				var ux: Vector2 = Vector2(cos(yaw), sin(yaw))
 				var uy: Vector2 = Vector2(-ux.y, ux.x)
-				var hvac_offset: Vector2 = ux * (half_ext.x * 0.35) + uy * (half_ext.y * 0.25)
+				var hvac_offset: Vector2 = ux * (half_ext.x * 0.28) + uy * (half_ext.y * 0.22)
 				_append_oriented_box(
 					Vector3(center_xz.x + hvac_offset.x, wall_base_y + height_m + 0.60, center_xz.y + hvac_offset.y),
 					Vector3(1.8, 1.2, 2.2),
@@ -228,32 +227,67 @@ static func build_chunk_buildings_buffers(
 					verts, normals, uvs, uv2s, colors, indices
 				)
 
-		# Shopfront Awning / Canopy when open_ratio >= 0.9 or tags has shop/amenity
+		# Shopfront Awning attached directly flush along the longest straight exterior wall
 		var is_shopfront: bool = open_ratio >= 0.9 or tags_dict.has("shop") or tags_dict.has("amenity")
 		if is_shopfront and height_m >= 3.5:
-			var awning_col: Color = Color(0.612, 0.290, 0.231, 0.95) if (abs(osm_id) % 2 == 0) else Color(0.231, 0.431, 0.424, 0.95)
-			var ux_a: Vector2 = Vector2(cos(yaw), sin(yaw))
-			var uy_a: Vector2 = Vector2(-ux_a.y, ux_a.x)
-			var awning_pos: Vector2 = center_xz + uy_a * (half_ext.y + 0.60)
-			var awning_w: float = maxf(2.2, minf(half_ext.x * 1.4, 8.0))
-			_append_oriented_box(
-				Vector3(awning_pos.x, wall_base_y + 3.0, awning_pos.y),
-				Vector3(awning_w, 0.25, 1.2),
-				yaw,
-				awning_col,
-				roof_uv2,
-				verts, normals, uvs, uv2s, colors, indices
-			)
+			var best_len: float = 0.0
+			var best_mid: Vector2 = center_xz
+			var best_yaw: float = yaw
+			var best_n: Vector2 = Vector2.ZERO
+			for ei: int in range(fp.size()):
+				var ep0: Vector2 = fp[ei]
+				var ep1: Vector2 = fp[(ei + 1) % fp.size()]
+				var ed: Vector2 = ep1 - ep0
+				var elen: float = ed.length()
+				if elen > best_len:
+					best_len = elen
+					best_mid = (ep0 + ep1) * 0.5
+					best_n = Vector2(ed.y, -ed.x).normalized()
+					best_yaw = atan2(ed.y, ed.x)
+			if best_len >= 3.0:
+				var awning_col: Color = Color(0.612, 0.290, 0.231, 0.95) if (abs(osm_id) % 2 == 0) else Color(0.231, 0.431, 0.424, 0.95)
+				var awning_pos: Vector2 = best_mid + best_n * 0.55
+				var awning_w: float = clampf(best_len * 0.52, 2.2, 6.5)
+				_append_oriented_box(
+					Vector3(awning_pos.x, wall_base_y + 3.0, awning_pos.y),
+					Vector3(awning_w, 0.22, 1.1),
+					best_yaw,
+					awning_col,
+					roof_uv2,
+					verts, normals, uvs, uv2s, colors, indices
+				)
 
 		_append_impostor_prism(center_xz, half_ext, yaw, wall_base_y, height_m, base_rgb, imp_verts, imp_normals, imp_uvs, imp_colors, imp_indices)
 
 		var col_min_y: float = min_base_y - 1.0
 		var col_max_y: float = wall_base_y + height_m
-		colliders.append({
-			"center": Vector3(center_xz.x, (col_min_y + col_max_y) * 0.5, center_xz.y),
-			"size": Vector3(half_ext.x * 2.0, maxf(col_max_y - col_min_y, 1.0), half_ext.y * 2.0),
-			"yaw": yaw,
-		})
+		var col_h: float = maxf(col_max_y - col_min_y, 1.0)
+		var col_cy: float = (col_min_y + col_max_y) * 0.5
+		var poly_area: float = _poly_area_abs(fp)
+		var hull: PackedVector2Array = Geometry2D.convex_hull(fp)
+		var hull_area: float = _poly_area_abs(hull)
+		if fp.size() > 5 and hull_area > poly_area * 1.28 and poly_area > 80.0:
+			for ci: int in range(fp.size()):
+				var cp0: Vector2 = fp[ci]
+				var cp1: Vector2 = fp[(ci + 1) % fp.size()]
+				var ced: Vector2 = cp1 - cp0
+				var clen: float = ced.length()
+				if clen < 2.0:
+					continue
+				var cmid: Vector2 = (cp0 + cp1) * 0.5
+				var cn_in: Vector2 = Vector2(-ced.y, ced.x).normalized()
+				var wall_c: Vector2 = cmid + cn_in * 0.65
+				colliders.append({
+					"center": Vector3(wall_c.x, col_cy, wall_c.y),
+					"size": Vector3(clen, col_h, 1.3),
+					"yaw": atan2(ced.y, ced.x),
+				})
+		else:
+			colliders.append({
+				"center": Vector3(center_xz.x, col_cy, center_xz.y),
+				"size": Vector3(half_ext.x * 2.0, col_h, half_ext.y * 2.0),
+				"yaw": yaw,
+			})
 
 	return {
 		"mesh_buffers": {
@@ -534,10 +568,39 @@ static func _append_flat_roof(
 				indices.append(b + i1)
 			i += 3
 	else:
-		for i: int in range(1, n - 1):
-			indices.append(b)
-			indices.append(b + i)
-			indices.append(b + i + 1)
+		var hull: PackedVector2Array = Geometry2D.convex_hull(fp)
+		if hull.size() >= 3:
+			var hb: int = verts.size()
+			for hp: Vector2 in hull:
+				verts.append(Vector3(hp.x, roof_y, hp.y))
+				normals.append(Vector3.UP)
+				uvs.append(Vector2(hp.x * 0.1, hp.y * 0.1))
+				uv2s.append(uv2_val)
+				colors.append(roof_col)
+			for i: int in range(1, hull.size() - 1):
+				var v0: Vector3 = verts[hb]
+				var v1: Vector3 = verts[hb + i]
+				var v2: Vector3 = verts[hb + i + 1]
+				if (v2 - v0).cross(v1 - v0).y >= 0.0:
+					indices.append(hb)
+					indices.append(hb + i)
+					indices.append(hb + i + 1)
+				else:
+					indices.append(hb)
+					indices.append(hb + i + 1)
+					indices.append(hb + i)
+
+
+static func _poly_area_abs(pts: PackedVector2Array) -> float:
+	if pts.size() < 3:
+		return 0.0
+	var a2: float = 0.0
+	var n: int = pts.size()
+	for i: int in range(n):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[(i + 1) % n]
+		a2 += (a.x * b.y - b.x * a.y)
+	return absf(0.5 * a2)
 
 
 static func _append_gabled_roof(

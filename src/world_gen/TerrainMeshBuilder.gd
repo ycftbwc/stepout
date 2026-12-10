@@ -64,8 +64,8 @@ static func build_chunk_terrain_buffers(
 
 	var bldg_aabbs: Array[Rect2] = _collect_building_aabbs(buildings, 14.0)
 	var road_aabbs: Array[Rect2] = _collect_road_aabbs(roads, 9.0)
-	var park_aabbs: Array[Rect2] = _collect_poly_aabbs(parks)
-	var water_aabbs: Array[Rect2] = _collect_poly_aabbs(water_polys)
+	var park_entries: Array[Dictionary] = _collect_poly_entries(parks)
+	var water_entries: Array[Dictionary] = _collect_poly_entries(water_polys)
 
 	_append_terrain_grid(
 		heights,
@@ -79,8 +79,8 @@ static func build_chunk_terrain_buffers(
 		uvs,
 		colors,
 		indices,
-		park_aabbs,
-		water_aabbs
+		park_entries,
+		water_entries
 	)
 
 	var road_slabs: Array[Dictionary] = []
@@ -224,8 +224,8 @@ static func _collect_road_aabbs(roads: Array[Dictionary], pad_m: float) -> Array
 	return out
 
 
-static func _collect_poly_aabbs(polys: Array) -> Array[Rect2]:
-	var out: Array[Rect2] = []
+static func _collect_poly_entries(polys: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
 	for item: Variant in polys:
 		var pts: PackedVector2Array = PackedVector2Array()
 		if item is PackedVector2Array:
@@ -233,7 +233,7 @@ static func _collect_poly_aabbs(polys: Array) -> Array[Rect2]:
 		elif item is Dictionary:
 			var d: Dictionary = item as Dictionary
 			pts = d.get("footprint_enu", d.get("points_enu", d.get("footprint", d.get("points", PackedVector2Array()))))
-		if pts.is_empty():
+		if pts.size() < 3:
 			continue
 		var min_p: Vector2 = pts[0]
 		var max_p: Vector2 = pts[0]
@@ -242,12 +242,22 @@ static func _collect_poly_aabbs(polys: Array) -> Array[Rect2]:
 			min_p.y = minf(min_p.y, p.y)
 			max_p.x = maxf(max_p.x, p.x)
 			max_p.y = maxf(max_p.y, p.y)
-		out.append(Rect2(min_p, max_p - min_p))
+		out.append({"rect": Rect2(min_p, max_p - min_p), "poly": pts})
 	return out
 
 
-static func _point_in_poly_aabbs(pt: Vector2, aabbs: Array[Rect2]) -> bool:
-	for rect: Rect2 in aabbs:
+static func _point_in_poly_entries(pt: Vector2, entries: Array[Dictionary]) -> bool:
+	for e: Dictionary in entries:
+		var rect: Rect2 = e["rect"] as Rect2
+		if rect.has_point(pt):
+			var poly: PackedVector2Array = e["poly"] as PackedVector2Array
+			if Geometry2D.is_point_in_polygon(pt, poly):
+				return true
+	return false
+
+
+static func _point_in_road_aabbs(pt: Vector2, road_aabbs: Array[Rect2]) -> bool:
+	for rect: Rect2 in road_aabbs:
 		if rect.has_point(pt):
 			return true
 	return false
@@ -275,8 +285,8 @@ static func _append_terrain_grid(
 	uvs: PackedVector2Array,
 	colors: PackedColorArray,
 	indices: PackedInt32Array,
-	park_aabbs: Array[Rect2] = [],
-	water_aabbs: Array[Rect2] = []
+	park_entries: Array[Dictionary] = [],
+	water_entries: Array[Dictionary] = []
 ) -> void:
 	var base_idx: int = verts.size()
 	var step: float = chunk_size_m / float(res - 1)
@@ -285,8 +295,8 @@ static func _append_terrain_grid(
 	var water_col: Color = Color(0.20, 0.44, 0.58, 0.96)
 	var courtyard_col: Color = Color(0.86, 0.84, 0.80, 1.0)
 	var check_urban: bool = not bldg_aabbs.is_empty()
-	var check_parks: bool = not park_aabbs.is_empty()
-	var check_water: bool = not water_aabbs.is_empty()
+	var check_parks: bool = not park_entries.is_empty()
+	var check_water: bool = not water_entries.is_empty()
 
 	var direct_grid: bool = (res == GRID_RES and heights.size() == GRID_RES * GRID_RES)
 
@@ -313,16 +323,16 @@ static func _append_terrain_grid(
 				h_u = sample_heightgrid_bilinear(heights, lx, lz + step, chunk_origin_local, chunk_size_m)
 			var n: Vector3 = Vector3(h_l - h_r, 2.0 * step, h_d - h_u).normalized()
 			var pt2: Vector2 = Vector2(lx, lz)
-			var is_water: bool = check_water and _point_in_poly_aabbs(pt2, water_aabbs)
+			var is_water: bool = check_water and _point_in_poly_entries(pt2, water_entries) and not _point_in_road_aabbs(pt2, road_aabbs)
 			if is_water:
-				ly -= 0.50
+				ly -= 0.45
 
 			verts.append(Vector3(lx, ly, lz))
 			normals.append(n)
 			if is_water:
 				uvs.append(Vector2(0.76, 0.76))
 				colors.append(water_col)
-			elif check_parks and _point_in_poly_aabbs(pt2, park_aabbs):
+			elif check_parks and _point_in_poly_entries(pt2, park_entries):
 				uvs.append(Vector2(0.24, 0.76))
 				colors.append(park_col)
 			elif check_urban and _is_urban_courtyard(pt2, bldg_aabbs, road_aabbs):
@@ -414,11 +424,11 @@ static func _append_road_ribbons(
 	var is_marked_road: bool = road_class in ["primary", "secondary", "tertiary", "residential", "trunk"]
 	var is_primary: bool = road_class in ["primary", "trunk"]
 
-	var class_y_bias: float = 0.001
+	var class_y_bias: float = 0.001 + float(road_idx % 7) * 0.0012
 	if is_primary:
-		class_y_bias = 0.008
+		class_y_bias = 0.010 + float(road_idx % 5) * 0.0010
 	elif road_class == "secondary":
-		class_y_bias = 0.004
+		class_y_bias = 0.006 + float(road_idx % 5) * 0.0010
 	var road_y_off: float = ROAD_Y_OFFSET_M + class_y_bias
 
 	var asphalt_col: Color = Color(0.95, 0.95, 0.95, 1.0)
@@ -573,7 +583,7 @@ static func _append_road_ribbons(
 				var d1: Vector2 = seg_start + dir * (dist + LANE_DASH_LEN_M)
 				var dmid: Vector2 = (d0 + d1) * 0.5
 				if not _point_in_other_road(dmid, all_roads, road_aabbs, road_idx):
-					var d_y_off: float = road_y_off + MARKING_Y_OFFSET_M + 0.008
+					var d_y_off: float = road_y_off + MARKING_Y_OFFSET_M + 0.014
 					var dl0: Vector2 = d0 - perp * half_dash_w
 					var dr0: Vector2 = d0 + perp * half_dash_w
 					var dl1: Vector2 = d1 - perp * half_dash_w
@@ -595,7 +605,7 @@ static func _append_road_ribbons(
 
 			if total_len >= 16.0:
 				var zebra_col: Color = Color(0.96, 0.95, 0.91, 1.0)
-				var z_y_off: float = road_y_off + MARKING_Y_OFFSET_M + 0.008
+				var z_y_off: float = road_y_off + MARKING_Y_OFFSET_M + 0.014
 				for end_dist: float in [4.6, total_len - 6.8]:
 					var z0: Vector2 = seg_start + dir * end_dist
 					var z1: Vector2 = seg_start + dir * (end_dist + 2.2)

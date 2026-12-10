@@ -7,6 +7,7 @@ signal sprint_toggled(active: bool)
 signal jump_pressed()
 signal crouch_toggled(active: bool)
 signal interact_pressed()
+signal vehicle_pressed()
 signal flashlight_pressed()
 signal location_pressed()
 
@@ -33,6 +34,7 @@ var _sprint_btn: Button
 var _crouch_btn: Button
 var _light_btn: Button
 var _interact_btn: Button
+var _vehicle_btn: Button
 
 
 func _ready() -> void:
@@ -50,6 +52,14 @@ func set_interact_visible(show_btn: bool, label: String = "Use") -> void:
 	if _interact_btn != null:
 		_interact_btn.visible = show_btn
 		_interact_btn.text = "%s [E]" % label
+
+
+func set_vehicle_button(show_btn: bool, in_vehicle: bool) -> void:
+	if _vehicle_btn != null:
+		_vehicle_btn.visible = show_btn or in_vehicle
+		_vehicle_btn.text = "Exit [F]" if in_vehicle else "Car [F]"
+	if _jump_btn != null:
+		_jump_btn.text = "Brake" if in_vehicle else "Jump"
 
 
 func _get_safe_margin_bottom_right() -> Vector2:
@@ -125,9 +135,15 @@ func _build_buttons() -> void:
 	_interact_btn.pressed.connect(func() -> void: interact_pressed.emit())
 	_btn_container.add_child(_interact_btn)
 
+	_vehicle_btn = _make_btn("Car [F]", Vector2(76.0, 44.0))
+	_vehicle_btn.visible = false
+	_vehicle_btn.position = Vector2(base_x - 18.0, base_y - 6.0)
+	_vehicle_btn.pressed.connect(func() -> void: vehicle_pressed.emit())
+	_btn_container.add_child(_vehicle_btn)
+
 
 func _is_over_button(pos: Vector2) -> bool:
-	for b: Button in [_jump_btn, _sprint_btn, _crouch_btn, _light_btn, _interact_btn]:
+	for b: Button in [_jump_btn, _sprint_btn, _crouch_btn, _light_btn, _interact_btn, _vehicle_btn]:
 		if b != null and b.visible and b.get_global_rect().has_point(pos):
 			return true
 	return false

@@ -253,3 +253,52 @@ func test_traffic_touch_minimap_boost_and_zero_orphans() -> void:
 	for i: int in range(n_c):
 		sum_c += float(chime.data.decode_s16(i * 2)) / 32767.0
 	assert_float(absf(sum_c / float(n_c))).is_less(0.02)
+
+
+func test_vehicle_controller_headless_physics_and_shutdown() -> void:
+	var vc: VehicleController = VehicleController.new()
+	vc._ready()
+	vc.step_physics(0.05, 1.0, 0.2, false)
+	vc.shutdown_fx()
+	vc.free()
+
+
+func test_traffic_segment_chaining_and_hijack() -> void:
+	var sim: TrafficAndPedestrianSim = TrafficAndPedestrianSim.new()
+	var segs: Array[Dictionary] = [
+		{"p0": Vector3(0.0, 0.0, 10.0), "p1": Vector3(50.0, 0.0, 10.0), "half_w": 3.5},
+		{"p0": Vector3(50.0, 0.0, 10.0), "p1": Vector3(100.0, 0.0, 10.0), "half_w": 3.5},
+	]
+	var flat_h: Callable = func(_x: float, _z: float, fallback: float) -> float:
+		return fallback
+	sim.rebuild_paths(segs, flat_h)
+	sim.step(0.1, Vector3.ZERO)
+	var hijacked: Dictionary = sim.take_nearest_car_for_hijack(Vector3(25.0, 0.0, 10.0), 100.0)
+	assert_bool(hijacked is Dictionary).is_true()
+	sim.shutdown()
+	sim.free()
+
+
+func test_sandbox_systems_wanted_stars_and_radio_wav() -> void:
+	var sb: SandboxSystems = SandboxSystems.new()
+	sb._ready()
+	sb.report_crime(1, Vector3.ZERO, null)
+	assert_int(sb.wanted_stars).is_greater_equal(1)
+	sb.clear_wanted()
+	assert_int(sb.wanted_stars).is_equal(0)
+
+	var wav: AudioStreamWAV = SandboxSystems.create_station_wav(0)
+	assert_int(wav.format).is_equal(AudioStreamWAV.FORMAT_16_BITS)
+	var n: int = wav.data.size() / 2
+	assert_int(n).is_greater(0)
+	var sum_s: float = 0.0
+	var max_abs: float = 0.0
+	for i: int in range(n):
+		var v: float = float(wav.data.decode_s16(i * 2)) / 32767.0
+		sum_s += v
+		max_abs = maxf(max_abs, absf(v))
+	assert_float(max_abs).is_less_equal(0.45)
+	assert_float(absf(sum_s / float(n))).is_less(0.02)
+
+	sb.shutdown()
+	sb.free()

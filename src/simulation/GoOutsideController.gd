@@ -9,6 +9,9 @@ signal chunks_streamed(chunks: Array)
 const DEFAULT_LAT: float = 48.8566
 const DEFAULT_LON: float = 2.3522
 const DEFAULT_LABEL: String = "Sample District (Offline Fixture)"
+const ADANA_LAT: float = 36.9914
+const ADANA_LON: float = 35.3308
+const ADANA_LABEL: String = "Adana Offline (Overture+OSM)"
 const DEFAULT_FIXTURE_UNIX_UTC: int = 1718452800 # 2024-06-15 12:00:00 UTC (Saturday noon)
 
 const BUNDLED_OVERPASS_PATH: String = "res://assets/data/sample_district/overpass_sample.json"
@@ -56,6 +59,42 @@ var _load_generation: int = 0
 var _base_elev_offset_m: float = 0.0
 var _plane_sx: float = 0.0
 var _plane_sz: float = 0.0
+var _regional_pack: RegionalPackReader = null
+var _use_regional_pack: bool = false
+var _regional_spawn_chunk: Vector2i = Vector2i.ZERO
+var _regional_base_elev_m: float = 30.0
+var _regional_poi_ids: Dictionary = {}
+
+
+func ensure_regional_pack_loaded() -> bool:
+	if _regional_pack != null:
+		return _regional_pack.is_loaded()
+	var rp: RegionalPackReader = RegionalPackReader.new()
+	if rp.load_pack():
+		_regional_pack = rp
+		return true
+	return false
+
+
+func get_adana_districts() -> Array[Dictionary]:
+	if ensure_regional_pack_loaded():
+		return _regional_pack.districts.duplicate()
+	return []
+
+
+func _resolve_adana_district_name(lat_deg: float, lon_deg: float) -> String:
+	if ensure_regional_pack_loaded() and not _regional_pack.districts.is_empty():
+		var best_name: String = "Merkez · Adana, TR"
+		var best_d2: float = 1e9
+		for d: Dictionary in _regional_pack.districts:
+			var dlat: float = float(d.get("lat", 0.0)) - lat_deg
+			var dlon: float = float(d.get("lon", 0.0)) - lon_deg
+			var d2: float = dlat * dlat + dlon * dlon
+			if d2 < best_d2:
+				best_d2 = d2
+				best_name = "%s · Adana, TR" % str(d.get("name", "Adana"))
+		return best_name
+	return "Seyhan · Adana, TR"
 
 
 func _init() -> void:
@@ -112,12 +151,59 @@ func configure_location(
 	_base_elev_offset_m = 0.0
 	_plane_sx = 0.0
 	_plane_sz = 0.0
+	_use_regional_pack = false
+	_regional_spawn_chunk = Vector2i.ZERO
+	_regional_poi_ids.clear()
 	_cache_mutex.unlock()
 	is_live_osm = false
 	last_error_message = ""
 
 	current_astro = AstroSolver.solve(lat_deg, lon_deg, unix_utc)
 	_load_weather(lat_deg, unix_utc, p_use_fixture or p_offline)
+
+	if not p_use_fixture and ensure_regional_pack_loaded() and _regional_pack.contains_latlon(lat_deg, lon_deg):
+		var wp: Vector2 = _regional_pack.wgs84_to_adana_world(lat_deg, lon_deg)
+		var sp_chunk: Vector2i = Vector2i(floori(wp.x / GeoProjection.CHUNK_SIZE_M), floori(wp.y / GeoProjection.CHUNK_SIZE_M))
+		var base_elev: float = _regional_pack.sample_world_elev_m(float(sp_chunk.x) * 200.0 + 100.0, float(sp_chunk.y) * 200.0 + 100.0)
+		var rp_proj: GeoProjection = GeoProjection.new(_regional_pack.anchor_lat, _regional_pack.anchor_lon, base_elev)
+		_regional_spawn_chunk = sp_chunk
+		_regional_base_elev_m = base_elev
+		_use_regional_pack = true
+		var init_b: Dictionary = {}
+		var init_r: Dictionary = {}
+		var init_pk: Dictionary = {}
+		var init_wt: Dictionary = {}
+		var init_pois: Array[Dictionary] = []
+		for dz: int in [-1, 0, 1]:
+			for dx: int in [-1, 0, 1]:
+				var lc: Vector2i = Vector2i(dx, dz)
+				var elems: Dictionary = _regional_pack.get_chunk_elements(lc + sp_chunk, sp_chunk)
+				init_b[lc] = elems.get("buildings", [])
+				init_r[lc] = elems.get("roads", [])
+				init_pk[lc] = elems.get("parks", [])
+				init_wt[lc] = elems.get("water_polys", [])
+				for pv: Variant in (elems.get("pois", []) as Array):
+					if pv is Dictionary:
+						var pd: Dictionary = pv as Dictionary
+						var pid: int = int(pd.get("id", 0))
+						if not _regional_poi_ids.has(pid):
+							_regional_poi_ids[pid] = true
+							init_pois.append(pd)
+		_cache_mutex.lock()
+		geo_proj = rp_proj
+		_chunk_buildings = init_b
+		_chunk_roads = init_r
+		_chunk_parks = init_pk
+		_chunk_water = init_wt
+		current_pois.assign(init_pois)
+		_cache_mutex.unlock()
+		current_place_name = _resolve_adana_district_name(lat_deg, lon_deg)
+		last_status_text = ADANA_LABEL
+		var origin_heights: PackedFloat32Array = _regional_pack.get_chunk_heights_relative(sp_chunk, base_elev)
+		var spawn_xz_adana: Vector2 = _find_safe_doorstep_xz()
+		var gy_adana: float = TerrainMeshBuilder.sample_heightgrid_bilinear(origin_heights, spawn_xz_adana.x, spawn_xz_adana.y, Vector3.ZERO)
+		doorstep_local_pos = Vector3(spawn_xz_adana.x, gy_adana + TerrainMeshBuilder.ROAD_Y_OFFSET_M + 0.05, spawn_xz_adana.y)
+		return
 
 	var is_default_paris: bool = absf(lat_deg - DEFAULT_LAT) <= 0.01 and absf(lon_deg - DEFAULT_LON) <= 0.01
 	if p_use_fixture or is_default_paris:
@@ -206,6 +292,14 @@ func _worker_load_location(
 	var resolved_place: String = "%.4f°, %.4f°" % [lat_deg, lon_deg]
 	var resolved_street: String = ""
 
+	var use_adana_pack: bool = ensure_regional_pack_loaded() and _regional_pack.contains_latlon(lat_deg, lon_deg)
+	var adana_sp_chunk: Vector2i = Vector2i.ZERO
+	var adana_base_elev: float = 30.0
+	var base_offset: float = 0.0
+	var psx: float = 0.0
+	var psz: float = 0.0
+	var heights: PackedFloat32Array = PackedFloat32Array()
+
 	if not p_offline:
 		var http: RateLimitedHttp = RateLimitedHttp.new()
 		http.max_retries = 1
@@ -223,8 +317,36 @@ func _worker_load_location(
 		var w_resp: Dictionary = http.fetch_sync(w_url, HTTPClient.METHOD_GET, "", PackedStringArray(), 6000)
 		if bool(w_resp.get("ok", false)):
 			var w_text: String = (w_resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
-			if not w_text.is_empty():
+			if w_text.strip_edges().begins_with("{"):
 				weather = OpenMeteoClient.parse_hourly_json(w_text, hour_idx)
+
+	if use_adana_pack:
+		var wp: Vector2 = _regional_pack.wgs84_to_adana_world(lat_deg, lon_deg)
+		adana_sp_chunk = Vector2i(floori(wp.x / GeoProjection.CHUNK_SIZE_M), floori(wp.y / GeoProjection.CHUNK_SIZE_M))
+		adana_base_elev = _regional_pack.sample_world_elev_m(float(adana_sp_chunk.x) * 200.0 + 100.0, float(adana_sp_chunk.y) * 200.0 + 100.0)
+		proj = GeoProjection.new(_regional_pack.anchor_lat, _regional_pack.anchor_lon, adana_base_elev)
+		var seen_ids: Dictionary = {}
+		for dz: int in [-1, 0, 1]:
+			for dx: int in [-1, 0, 1]:
+				var lc: Vector2i = Vector2i(dx, dz)
+				var elems: Dictionary = _regional_pack.get_chunk_elements(lc + adana_sp_chunk, adana_sp_chunk)
+				new_buildings[lc] = elems.get("buildings", [])
+				new_roads[lc] = elems.get("roads", [])
+				new_parks[lc] = elems.get("parks", [])
+				new_water[lc] = elems.get("water_polys", [])
+				for pv: Variant in (elems.get("pois", []) as Array):
+					if pv is Dictionary:
+						var pd: Dictionary = pv as Dictionary
+						var pid: int = int(pd.get("id", 0))
+						if not seen_ids.has(pid):
+							seen_ids[pid] = true
+							new_pois.append(pd)
+		heights = _regional_pack.get_chunk_heights_relative(adana_sp_chunk, adana_base_elev)
+		resolved_place = _resolve_adana_district_name(lat_deg, lon_deg)
+		status_msg = ADANA_LABEL
+		is_live = false
+		is_error = false
+	elif not p_offline:
 
 		# 2) Terrarium DEM zoom-15 tiles covering Ring-1 world bounds (-450m .. +450m)
 		var raw_dem_dir: String = XdgPaths.get_cache_dir().path_join("raw_dem")
@@ -270,9 +392,12 @@ func _worker_load_location(
 		var osm_fetch_ok: bool = false
 		if FileAccess.file_exists(osm_cache_path):
 			osm_text = FileAccess.get_file_as_string(osm_cache_path)
-			var chk_cached: Variant = JSON.parse_string(osm_text)
-			if chk_cached is Dictionary and (chk_cached as Dictionary).has("elements"):
-				osm_fetch_ok = true
+			if osm_text.strip_edges().begins_with("{"):
+				var chk_cached: Variant = JSON.parse_string(osm_text)
+				if chk_cached is Dictionary and (chk_cached as Dictionary).has("elements"):
+					osm_fetch_ok = true
+				else:
+					osm_text = ""
 			else:
 				osm_text = ""
 		if not osm_fetch_ok:
@@ -288,7 +413,7 @@ func _worker_load_location(
 				var osm_resp: Dictionary = http.fetch_sync(ep, HTTPClient.METHOD_POST, osm_body, osm_headers, 16000)
 				if bool(osm_resp.get("ok", false)):
 					var candidate_text: String = (osm_resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
-					if not candidate_text.is_empty():
+					if candidate_text.strip_edges().begins_with("{"):
 						var parsed_chk: Variant = JSON.parse_string(candidate_text)
 						if parsed_chk is Dictionary and (parsed_chk as Dictionary).has("elements"):
 							osm_text = candidate_text
@@ -301,7 +426,7 @@ func _worker_load_location(
 						else:
 							osm_err_detail = "Invalid JSON from %s" % ep
 					else:
-						osm_err_detail = "Empty response from %s" % ep
+						osm_err_detail = "Non-JSON response from %s" % ep
 				else:
 					var st: int = int(osm_resp.get("status", 0))
 					var err_s: String = str(osm_resp.get("error", ""))
@@ -336,9 +461,11 @@ func _worker_load_location(
 		var rev_cache_path: String = XdgPaths.get_cache_dir().path_join("rev_%.4f_%.4f.json" % [lat_deg, lon_deg])
 		var rev_dict: Dictionary = {}
 		if FileAccess.file_exists(rev_cache_path):
-			var parsed_rev: Variant = JSON.parse_string(FileAccess.get_file_as_string(rev_cache_path))
-			if parsed_rev is Dictionary:
-				rev_dict = parsed_rev as Dictionary
+			var rev_raw: String = FileAccess.get_file_as_string(rev_cache_path).strip_edges()
+			if rev_raw.begins_with("{"):
+				var parsed_rev: Variant = JSON.parse_string(rev_raw)
+				if parsed_rev is Dictionary:
+					rev_dict = parsed_rev as Dictionary
 		else:
 			rev_dict = NominatimClient.reverse(http, lat_deg, lon_deg)
 			if not rev_dict.is_empty():
@@ -365,7 +492,9 @@ func _worker_load_location(
 
 	var is_default_paris: bool = absf(lat_deg - DEFAULT_LAT) <= 0.01 and absf(lon_deg - DEFAULT_LON) <= 0.01
 	var fix_dem: Image = null
-	if p_offline and not is_live:
+	if use_adana_pack:
+		pass
+	elif p_offline and not is_live:
 		if is_default_paris:
 			_build_procedural_district_into("paris_surround_488566", new_buildings, new_roads, true, 115.4, 100.0, true)
 			var paris_anchor: Vector2 = GeoProjection.snap_region_anchor(lat_deg, lon_deg)
@@ -384,11 +513,9 @@ func _worker_load_location(
 			_build_procedural_district_into(GeoProjection.region_id(anchor), new_buildings, new_roads, false, 100.0, 100.0, false, resolved_street)
 			status_msg = "Procedural District (%.4f, %.4f)" % [lat_deg, lon_deg]
 
-	var base_offset: float = 0.0
-	var psx: float = 0.0
-	var psz: float = 0.0
-	var heights: PackedFloat32Array = PackedFloat32Array()
-	if not new_dem_tiles.is_empty():
+	if use_adana_pack:
+		pass
+	elif not new_dem_tiles.is_empty():
 		var dem_shift: Vector2 = Vector2(100.0, 100.0)
 		var dem_res: Dictionary = TerrariumDemClient.sample_chunk_heightgrid(
 			proj,
@@ -406,13 +533,13 @@ func _worker_load_location(
 		)
 		heights = dem_res.get("heights", PackedFloat32Array()) as PackedFloat32Array
 
-	if heights.size() == 1089:
+	if not use_adana_pack and heights.size() == 1089:
 		base_offset = heights[16 * 33 + 16]
 		psx = (heights[16 * 33 + 32] - heights[16 * 33 + 0]) / GeoProjection.CHUNK_SIZE_M
 		psz = (heights[32 * 33 + 16] - heights[0 * 33 + 16]) / GeoProjection.CHUNK_SIZE_M
 		for i: int in range(heights.size()):
 			heights[i] -= base_offset
-	else:
+	elif heights.size() != 1089:
 		heights.resize(1089)
 		heights.fill(0.0)
 
@@ -447,6 +574,9 @@ func _worker_load_location(
 		"is_live": is_live,
 		"is_error": is_error,
 		"err_detail": osm_err_detail,
+		"use_adana_pack": use_adana_pack,
+		"adana_spawn_chunk": adana_sp_chunk,
+		"adana_base_elev": adana_base_elev,
 	}
 	_apply_loaded_location.call_deferred(payload)
 
@@ -474,6 +604,13 @@ func _apply_loaded_location(payload: Dictionary) -> void:
 	_base_elev_offset_m = float(payload.get("base_offset", 0.0))
 	_plane_sx = float(payload.get("plane_sx", 0.0))
 	_plane_sz = float(payload.get("plane_sz", 0.0))
+	_use_regional_pack = bool(payload.get("use_adana_pack", false))
+	_regional_spawn_chunk = payload.get("adana_spawn_chunk", Vector2i.ZERO) as Vector2i
+	_regional_base_elev_m = float(payload.get("adana_base_elev", 30.0))
+	_regional_poi_ids.clear()
+	for p_item: Variant in current_pois:
+		if p_item is Dictionary:
+			_regional_poi_ids[int((p_item as Dictionary).get("id", 0))] = true
 	_chunk_cache.clear()
 	_cache_mutex.unlock()
 
@@ -495,6 +632,20 @@ func _apply_loaded_location(payload: Dictionary) -> void:
 		location_ready.emit(last_status_text, is_live_osm)
 
 
+func _append_regional_pois(new_list: Array) -> void:
+	for pv: Variant in new_list:
+		if not (pv is Dictionary):
+			continue
+		var pd: Dictionary = pv as Dictionary
+		var pid: int = int(pd.get("id", 0))
+		if _regional_poi_ids.has(pid):
+			continue
+		_regional_poi_ids[pid] = true
+		if current_pois.size() >= 280:
+			current_pois.pop_front()
+		current_pois.append(pd)
+
+
 func provide_chunk_data(chunk: Vector2i) -> Dictionary:
 	_cache_mutex.lock()
 	if _chunk_cache.has(chunk):
@@ -511,10 +662,32 @@ func provide_chunk_data(chunk: Vector2i) -> Dictionary:
 	var psx: float = _plane_sx
 	var psz: float = _plane_sz
 	var fix_dem: Image = _fixture_dem_img
+	var use_rp: bool = _use_regional_pack and _regional_pack != null
+	var rp_spawn_chunk: Vector2i = _regional_spawn_chunk
+	var rp_base_elev: float = _regional_base_elev_m
+	var has_chunk_elems: bool = _chunk_buildings.has(chunk) or _chunk_roads.has(chunk)
 	_cache_mutex.unlock()
 
 	var heights: PackedFloat32Array = PackedFloat32Array()
-	if not dem_tiles_copy.is_empty() and proj_ref != null:
+	if use_rp:
+		var ac: Vector2i = chunk + rp_spawn_chunk
+		if not has_chunk_elems:
+			var elems: Dictionary = _regional_pack.get_chunk_elements(ac, rp_spawn_chunk)
+			b_list = elems.get("buildings", []) as Array
+			r_list = elems.get("roads", []) as Array
+			p_list = elems.get("parks", []) as Array
+			w_list = elems.get("water_polys", []) as Array
+			var discovered_pois: Array = elems.get("pois", []) as Array
+			_cache_mutex.lock()
+			_chunk_buildings[chunk] = b_list
+			_chunk_roads[chunk] = r_list
+			_chunk_parks[chunk] = p_list
+			_chunk_water[chunk] = w_list
+			_cache_mutex.unlock()
+			if not discovered_pois.is_empty():
+				_append_regional_pois.call_deferred(discovered_pois)
+		heights = _regional_pack.get_chunk_heights_relative(ac, rp_base_elev)
+	elif not dem_tiles_copy.is_empty() and proj_ref != null:
 		var dem_res: Dictionary = TerrariumDemClient.sample_chunk_heightgrid(
 			proj_ref,
 			chunk,
@@ -977,7 +1150,11 @@ func get_live_location_context(local_pos: Vector3, origin_offset: Vector2i = Vec
 	if _gps_ref_proj == null:
 		_gps_ref_proj = GeoProjection.new(current_lat_deg, current_lon_deg, 0.0)
 	var rel_enu: Vector3 = Vector3(local_pos.x - 100.0, local_pos.y, local_pos.z - 100.0)
-	var gps: Dictionary = _gps_ref_proj.enu_to_wgs84(rel_enu, origin_offset)
+	var gps: Dictionary
+	if _use_regional_pack and geo_proj != null:
+		gps = geo_proj.enu_to_wgs84(rel_enu, origin_offset + _regional_spawn_chunk)
+	else:
+		gps = _gps_ref_proj.enu_to_wgs84(rel_enu, origin_offset)
 	var lat: float = float(gps.get("lat", current_lat_deg))
 	var lon: float = float(gps.get("lon", current_lon_deg))
 
@@ -1068,7 +1245,7 @@ static func _chunk_bounds_to_blocks(c: Vector2i) -> Array[Vector2i]:
 
 
 func request_stream_around_chunk(center_chunk: Vector2i) -> void:
-	if not is_live_osm or offline_mode or use_ci_fixture or geo_proj == null:
+	if _use_regional_pack or not is_live_osm or offline_mode or use_ci_fixture or geo_proj == null:
 		return
 	var missing: Array[Vector2i] = []
 	_cache_mutex.lock()
@@ -1119,9 +1296,12 @@ func _worker_stream_osm_block(b: Vector2i, gen: int, proj: GeoProjection, lat0: 
 	var osm_ok: bool = false
 	if FileAccess.file_exists(cache_path):
 		osm_text = FileAccess.get_file_as_string(cache_path)
-		var chk_cached: Variant = JSON.parse_string(osm_text)
-		if chk_cached is Dictionary and (chk_cached as Dictionary).has("elements"):
-			osm_ok = true
+		if osm_text.strip_edges().begins_with("{"):
+			var chk_cached: Variant = JSON.parse_string(osm_text)
+			if chk_cached is Dictionary and (chk_cached as Dictionary).has("elements"):
+				osm_ok = true
+			else:
+				osm_text = ""
 		else:
 			osm_text = ""
 	if not osm_ok:
@@ -1137,7 +1317,7 @@ func _worker_stream_osm_block(b: Vector2i, gen: int, proj: GeoProjection, lat0: 
 			var resp: Dictionary = http.fetch_sync(ep, HTTPClient.METHOD_POST, osm_body, osm_headers, 15000)
 			if bool(resp.get("ok", false)):
 				var candidate: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
-				if not candidate.is_empty():
+				if candidate.strip_edges().begins_with("{"):
 					var parsed_chk: Variant = JSON.parse_string(candidate)
 					if parsed_chk is Dictionary and (parsed_chk as Dictionary).has("elements"):
 						osm_text = candidate

@@ -2,8 +2,8 @@
 
 > *Tracking file for pause/resume safety across power interruptions or user pauses.*
 
-- **Current Phase:** Phase 1 / Tier 1A POLISHED & VERIFIED — Ready for Phase 2 / Tier 1B (`vehicle_driving`, `props_interaction`)
-- **Active Gate:** Awaiting user confirmation of real N5000 `F3` perf or go-ahead for Phase 2 / Tier 1B
+- **Current Phase:** Phase 2–6 / Overture Adana Offline Pack & GTA Sandbox Systems IMPLEMENTED — Ready for CI Verification
+- **Active Gate:** Run `gdUnit4` + headless smoke & visual verification on Overture Adana offline pack and P2.0–P6.0 sandbox systems
 - **Last Green CI Run:** `f483492` — CI Run [`48349823656`](https://github.com/ycftbwc/stepout/actions/runs/48349823656) (`34/34` `gdUnit4` tests, `0` orphans, 5 Phase 1 PNGs, standalone embedded binary smoke + `AppImage` smoke green) & Assets Run [`48348524165`](https://github.com/ycftbwc/stepout/actions/runs/48348524165)
 - **Active Branch:** `main`
 - **Repository:** `https://github.com/ycftbwc/stepout`
@@ -51,11 +51,11 @@
 | P1.5 | Go Outside Integration, `MainScene`, `GoOutsideHud`, `main.tscn`, 5-Angle CI | **DONE** | `359364f` | Run `48328994045` | `33/33` tests, `26` draws, `13,040` tris, `298.1 MB` AppImage RSS |
 | P1.6 | Binary Parity (`embed_pck=true`, `opengl3`), Quality Polish, Pooled Props, HUD/SFX | **DONE** | `f483492` | Run `48349823656` | `34/34` tests, `79` draws (shadows ON), `31,584` tris, `352.4 MB` AppImage RSS |
 | **P1.0** | **Phase 1 / Tier 1A (Walkable digital twin + Go Outside + weather/sun)** | **DONE** | `f483492` | **Run `48349823656`** | Polished visual & feel critique passed; `/home/user/testgta/build` synced |
-| P2.0 | Phase 2 / Tier 1B (Raycast vehicles, Tag/Verb props, Phone, Photo mode) | PENDING | — | — | Next up on user go-ahead |
-| P3.0 | Phase 3 / Tier 2A (Traffic/Ped AI, GTFS transit, 1-slot interiors) | PENDING | — | — | Blocked on P2.0 |
-| P4.0 | Phase 4 / Tier 2B & 3 (Crowd model, Trip Report, Scenarios, Jobs/Economy) | PENDING | — | — | Blocked on P3.0 |
-| P5.0 | Phase 5 / Tier 4 (Crime Sandbox toggle, Wanted/Police, Heists, Combat) | PENDING | — | — | Blocked on P4.0 |
-| P6.0 | Phase 6 / Tier 5 & 6 (Missions, Minimap, Audio/Radio, Replays, Mods) | PENDING | — | — | Blocked on P5.0 |
+| P2.0 | Phase 2 / Tier 1B (Raycast vehicles, Tag/Verb props, Phone, Photo mode) | **IMPLEMENTED** | — | — | `VehicleController`, `VehicleMeshFactory` (5 types), `InteractionSystem` |
+| P3.0 | Phase 3 / Tier 2A (Traffic/Ped AI, GTFS transit, 1-slot interiors) | **IMPLEMENTED** | — | — | `TrafficAndPedestrianSim` segment chaining + hijack, `RegionalPackReader` Adana offline pack |
+| P4.0 | Phase 4 / Tier 2B & 3 (Crowd model, Trip Report, Scenarios, Jobs/Economy) | **IMPLEMENTED** | — | — | `SandboxSystems` economy/jobs/crowd/trip systems |
+| P5.0 | Phase 5 / Tier 4 (Crime Sandbox toggle, Wanted/Police, Heists, Combat) | **IMPLEMENTED** | — | — | `SandboxSystems` wanted stars, police pursuit & evasion |
+| P6.0 | Phase 6 / Tier 5 & 6 (Missions, Minimap, Audio/Radio, Replays, Mods) | **IMPLEMENTED** | — | — | `MinimapWidget`, `SandboxSystems.create_station_wav()`, radio stations |
 
 ## Resume Instructions (Next Atomic Step)
 1. Start **Phase 2 / Tier 1B (`P2.0`)** upon user go-ahead:

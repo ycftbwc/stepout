@@ -413,6 +413,7 @@ static func _apply_built_payload(d: Dictionary, built: Dictionary) -> void:
 	d["building_arrays"] = built["building_arrays"]
 	d["impostor_arrays"] = built["impostor_arrays"]
 	d["building_colliders"] = built["building_colliders"]
+	d["water_entries"] = built.get("water_entries", [])
 	d["tree_transforms"] = built.get("tree_transforms", [])
 	d["lamp_transforms"] = built.get("lamp_transforms", [])
 	d["bench_transforms"] = built.get("bench_transforms", [])
@@ -621,6 +622,7 @@ func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
 		"road_slabs": road_slabs,
 		"road_trimesh_faces": road_trimesh_faces,
 		"roads": roads,
+		"water_entries": TerrainMeshBuilder._collect_poly_entries(water_polys),
 		"building_arrays": building_arrays,
 		"impostor_arrays": impostor_arrays,
 		"building_colliders": bldg_cols,
@@ -1709,3 +1711,120 @@ func get_nearest_bench_transform(local_pos: Vector3, max_dist_m: float = 3.2) ->
 				best_xf = xf
 				found = true
 	return {"found": found, "xform": best_xf, "dist_m": best_dist}
+
+
+func get_nearest_parked_car(local_pos: Vector3, max_dist_m: float = 5.5) -> Dictionary:
+	var best_dist: float = max_dist_m
+	var best_xf: Transform3D = Transform3D.IDENTITY
+	var best_chunk: Vector2i = Vector2i.ZERO
+	var best_idx: int = -1
+	var best_color: Color = Color.WHITE
+	var found: bool = false
+	for c_v: Variant in _chunks.keys():
+		var c: Vector2i = c_v as Vector2i
+		var d: Dictionary = _chunks[c]
+		if int(d.get("state", ChunkState.UNLOADED)) != ChunkState.ACTIVE:
+			continue
+		var cars: Array = d.get("car_transforms", []) as Array
+		if cars.is_empty():
+			continue
+		var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
+		for i: int in range(cars.size()):
+			var xf_v: Variant = cars[i]
+			if not (xf_v is Transform3D):
+				continue
+			var rel_xf: Transform3D = xf_v as Transform3D
+			var world_pos: Vector3 = c_origin + rel_xf.origin
+			var dist: float = Vector2(world_pos.x - local_pos.x, world_pos.z - local_pos.z).length()
+			if dist < best_dist:
+				best_dist = dist
+				best_xf = Transform3D(rel_xf.basis, world_pos)
+				best_chunk = c
+				best_idx = i
+				best_color = get_car_color_for_world_pos(c, rel_xf.origin)
+				found = true
+	return {
+		"found": found,
+		"xform": best_xf,
+		"chunk": best_chunk,
+		"idx": best_idx,
+		"color": best_color,
+		"dist_m": best_dist,
+	}
+
+
+func remove_parked_car(chunk: Vector2i, idx: int) -> void:
+	if not _chunks.has(chunk):
+		return
+	var d: Dictionary = _chunks[chunk] as Dictionary
+	var cars: Array = d.get("car_transforms", []) as Array
+	if idx < 0 or idx >= cars.size():
+		return
+	cars.remove_at(idx)
+	d["car_transforms"] = cars
+	_global_props_dirty = true
+	_flush_global_multimeshes_if_dirty()
+
+
+func get_parked_car_blips_relative(local_pos: Vector3, max_radius_m: float = 105.0) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	var max_sq: float = max_radius_m * max_radius_m
+	for c_v: Variant in _chunks.keys():
+		var c: Vector2i = c_v as Vector2i
+		var d: Dictionary = _chunks[c]
+		if int(d.get("state", ChunkState.UNLOADED)) != ChunkState.ACTIVE:
+			continue
+		var cars: Array = d.get("car_transforms", []) as Array
+		if cars.is_empty():
+			continue
+		var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
+		for xf_v: Variant in cars:
+			if not (xf_v is Transform3D):
+				continue
+			var wp: Vector3 = c_origin + (xf_v as Transform3D).origin
+			var rel: Vector2 = Vector2(wp.x - local_pos.x, wp.z - local_pos.z)
+			if rel.length_squared() <= max_sq:
+				out.append(rel)
+	return out
+
+
+func get_surface_type_at(local_pos: Vector3) -> int:
+	# Returns PlayerController.SurfaceType enum values (0 = CONCRETE, 1 = GRASS, 2 = WATER).
+	for c_v: Variant in _chunks.keys():
+		var c: Vector2i = c_v as Vector2i
+		var d: Dictionary = _chunks[c]
+		if int(d.get("state", ChunkState.UNLOADED)) != ChunkState.ACTIVE:
+			continue
+		var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
+		var rel: Vector2 = Vector2(local_pos.x - c_origin.x, local_pos.z - c_origin.z)
+		if rel.x < -2.0 or rel.y < -2.0 or rel.x > GeoProjection.CHUNK_SIZE_M + 2.0 or rel.y > GeoProjection.CHUNK_SIZE_M + 2.0:
+			continue
+		var roads: Array = d.get("roads", []) as Array
+		for r_v: Variant in roads:
+			if not (r_v is Dictionary):
+				continue
+			var r: Dictionary = r_v as Dictionary
+			var half_w: float = maxf(1.4, float(r.get("width_m", 6.0)) * 0.5) + 1.5
+			var half_w_sq: float = half_w * half_w
+			var pts: PackedVector2Array = r.get("points_enu", r.get("points", PackedVector2Array())) as PackedVector2Array
+			for i: int in range(pts.size() - 1):
+				var p0: Vector2 = pts[i]
+				var p1: Vector2 = pts[i + 1]
+				var seg: Vector2 = p1 - p0
+				var l2: float = seg.length_squared()
+				if l2 < 1e-4:
+					continue
+				var t: float = clampf((rel - p0).dot(seg) / l2, 0.0, 1.0)
+				if rel.distance_squared_to(p0 + seg * t) <= half_w_sq:
+					return 0
+		var water_entries: Array = d.get("water_entries", []) as Array
+		for w_v: Variant in water_entries:
+			if w_v is Dictionary:
+				var w_dict: Dictionary = w_v as Dictionary
+				var rect: Rect2 = w_dict["rect"] as Rect2
+				if rect.has_point(rel):
+					var poly: PackedVector2Array = w_dict["poly"] as PackedVector2Array
+					if Geometry2D.is_point_in_polygon(rel, poly):
+						return 2
+		return 1
+	return 0

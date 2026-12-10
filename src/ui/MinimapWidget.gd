@@ -11,6 +11,10 @@ const ROAD_MAJOR_COLOR: Color = Color(0.86, 0.68, 0.38, 0.90)
 const ROAD_MINOR_COLOR: Color = Color(0.62, 0.66, 0.72, 0.80)
 const POI_OPEN_COLOR: Color = Color(0.95, 0.72, 0.32, 0.96)
 const POI_CLOSED_COLOR: Color = Color(0.45, 0.48, 0.54, 0.68)
+const CAR_BLIP_COLOR: Color = Color(0.76, 0.80, 0.86, 0.88)
+const POLICE_RED_COLOR: Color = Color(0.98, 0.20, 0.20, 0.98)
+const POLICE_BLUE_COLOR: Color = Color(0.22, 0.56, 1.0, 0.98)
+const OBJECTIVE_COLOR: Color = Color(0.98, 0.78, 0.22, 0.98)
 const PLAYER_COLOR: Color = Color(0.96, 0.97, 0.99, 1.0)
 const BORDER_COLOR: Color = Color(1.0, 1.0, 1.0, 0.20)
 
@@ -244,6 +248,32 @@ func build_batched_canvas_data() -> Dictionary:
 				if sp.distance_to(center) <= clip_r - 3.0:
 					var is_open: bool = bool(poi_dict.get("is_open", true))
 					_append_circle(pts, cols, idxs, sp, 3.0, POI_OPEN_COLOR if is_open else POI_CLOSED_COLOR, 8)
+
+	var cars: Array = _snapshot.get("cars", []) as Array
+	for car_rel_v: Variant in cars:
+		if car_rel_v is Vector2:
+			var sc: Vector2 = _world_to_minimap(car_rel_v as Vector2, center, cos_y, sin_y)
+			if sc.distance_to(center) <= clip_r - 3.0:
+				_append_circle(pts, cols, idxs, sc, 2.3, CAR_BLIP_COLOR, 6)
+
+	var police: Array = _snapshot.get("police", []) as Array
+	var cop_flash_a: bool = (Time.get_ticks_msec() / 220) % 2 == 0
+	var cop_col: Color = POLICE_RED_COLOR if cop_flash_a else POLICE_BLUE_COLOR
+	for cop_rel_v: Variant in police:
+		if cop_rel_v is Vector2:
+			var sp_cop: Vector2 = _world_to_minimap(cop_rel_v as Vector2, center, cos_y, sin_y)
+			var cop_off: Vector2 = sp_cop - center
+			if cop_off.length() > clip_r - 4.0:
+				sp_cop = center + cop_off.normalized() * (clip_r - 4.0)
+			_append_circle(pts, cols, idxs, sp_cop, 3.3, cop_col, 6)
+
+	var obj_v: Variant = _snapshot.get("objective", null)
+	if obj_v is Vector2:
+		var sp_obj: Vector2 = _world_to_minimap(obj_v as Vector2, center, cos_y, sin_y)
+		var obj_off: Vector2 = sp_obj - center
+		if obj_off.length() > clip_r - 5.0:
+			sp_obj = center + obj_off.normalized() * (clip_r - 5.0)
+		_append_circle(pts, cols, idxs, sp_obj, 4.2, OBJECTIVE_COLOR, 8)
 
 	# Player directional triangle at center (pointing up)
 	var base_p: int = pts.size()

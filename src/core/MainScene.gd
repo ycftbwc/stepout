@@ -16,6 +16,11 @@ var _touch_layer: CanvasLayer
 var traffic_sim: TrafficAndPedestrianSim
 var _ambient_player: AudioStreamPlayer
 var _chime_player: AudioStreamPlayer
+var _sandbox_systems: SandboxSystems
+var _active_vehicle: VehicleController = null
+var _spawned_vehicles: Array[VehicleController] = []
+var _starter_vehicle_spawned: bool = false
+var _prev_landing_dip: float = 0.0
 
 var _loc_hud_accum: float = 0.0
 var _env_sync_accum: float = 0.0
@@ -48,9 +53,11 @@ func _ready() -> void:
 		chunk_streamer.use_threads = false
 		chunk_streamer.commit_budget_usec = 1000000
 	else:
+		go_outside.ensure_regional_pack_loaded()
 		var home: Dictionary = NominatimClient.load_home_location(XdgPaths.get_config_dir())
-		var start_lat: float = float(home.get("lat", GoOutsideController.DEFAULT_LAT))
-		var start_lon: float = float(home.get("lon", GoOutsideController.DEFAULT_LON))
+		var has_custom_home: bool = not home.is_empty() and home.has("lat") and home.has("lon")
+		var start_lat: float = float(home["lat"]) if has_custom_home else GoOutsideController.ADANA_LAT
+		var start_lon: float = float(home["lon"]) if has_custom_home else GoOutsideController.ADANA_LON
 		var now_unix: int = int(Time.get_unix_time_from_system())
 		var is_default_paris: bool = absf(start_lat - GoOutsideController.DEFAULT_LAT) < 0.001 and absf(start_lon - GoOutsideController.DEFAULT_LON) < 0.001
 		go_outside.configure_location(start_lat, start_lon, now_unix, true, is_default_paris)
@@ -69,6 +76,7 @@ func _ready() -> void:
 	elif _ci_phase1 or _ci_smoke:
 		_run_ci_capture.call_deferred()
 	else:
+		_spawn_starter_vehicle_if_needed()
 		_start_ambient_audio()
 		_set_mouse_capture(true)
 		if hud_node != null:
@@ -92,8 +100,31 @@ func _process(delta: float) -> void:
 			hud_node.set_compass_yaw(third_person_cam.yaw_rad)
 			hud_node.set_stamina(player.stamina)
 	if player != null and chunk_streamer != null:
+		if _active_vehicle != null and is_instance_valid(_active_vehicle):
+			player.global_position = _active_vehicle.global_position
+			_active_vehicle.trigger_horn(Input.is_action_pressed(&"horn"))
+		else:
+			player.surface_type = chunk_streamer.get_surface_type_at(player.position)
+			if player.landing_dip > 0.15 and _prev_landing_dip <= 0.15 and third_person_cam != null:
+				third_person_cam.add_trauma(0.28)
+			_prev_landing_dip = player.landing_dip
 		player.floor_safety_y = chunk_streamer.get_chunk_height_at(player.position)
 		chunk_streamer.update_player_position(player.position)
+	if _sandbox_systems != null and player != null:
+		_sandbox_systems.update_sandbox(delta, player.position, chunk_streamer)
+		if hud_node != null:
+			var gig_text: String = ""
+			if not _sandbox_systems.active_gig.is_empty():
+				var dest_p: Vector3 = _sandbox_systems.active_gig.get("dest_pos", player.position) as Vector3
+				var d_m: int = int(roundf(player.position.distance_to(dest_p)))
+				gig_text = "%s (%dm)" % [str(_sandbox_systems.active_gig.get("title", "Gig")), d_m]
+			hud_node.set_player_sandbox_stats(player.health, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, gig_text)
+			if _active_vehicle != null and is_instance_valid(_active_vehicle):
+				hud_node.set_vehicle_hud(true, VehicleMeshFactory.type_name(_active_vehicle.vehicle_type), _active_vehicle.speed_kmh, _sandbox_systems.get_radio_station_name())
+			else:
+				hud_node.set_vehicle_hud(false, "", 0.0, "")
+		if touch_hud != null:
+			touch_hud.set_vehicle_button(_active_vehicle != null or _has_nearby_vehicle(), _active_vehicle != null)
 	if traffic_sim != null and player != null:
 		if _traffic_dirty:
 			_traffic_dirty = false
@@ -230,6 +261,12 @@ func _on_origin_rebased(new_offset: Vector2i) -> void:
 		third_person_cam.global_position += shift
 	if traffic_sim != null:
 		traffic_sim.rebase_by(shift)
+	for v: VehicleController in _spawned_vehicles:
+		if is_instance_valid(v):
+			v.global_position += shift
+			v.rebase_fx(shift)
+	if _sandbox_systems != null:
+		_sandbox_systems.rebase_origin(shift)
 
 
 func _on_hud_modal_toggled(is_open: bool) -> void:
@@ -243,6 +280,14 @@ func _on_hud_modal_toggled(is_open: bool) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _ci_phase1 or _ci_smoke or _ci_switch_test:
 		return
+	if event.is_action_pressed(&"enter_vehicle"):
+		if hud_node == null or not hud_node.is_modal_open():
+			_toggle_vehicle()
+			return
+	if event.is_action_pressed(&"radio_next"):
+		if _active_vehicle != null and _sandbox_systems != null and (hud_node == null or not hud_node.is_modal_open()):
+			_sandbox_systems.cycle_radio()
+			return
 	if event.is_action_pressed(&"interact"):
 		if hud_node == null or not hud_node.is_modal_open():
 			_handle_interact()
@@ -292,6 +337,13 @@ func _sync_interactive_hud() -> void:
 		return
 	var yaw: float = third_person_cam.yaw_rad if third_person_cam != null else 0.0
 	var snap: Dictionary = go_outside.get_minimap_snapshot(player.position, chunk_streamer.origin_chunk_offset)
+	if traffic_sim != null:
+		snap["cars"] = traffic_sim.get_car_blips_relative(player.position)
+	if _sandbox_systems != null:
+		snap["police"] = _sandbox_systems.get_police_blips_relative(player.position)
+		var obj: Variant = _sandbox_systems.get_objective_blip_relative(player.position)
+		if obj != null:
+			snap["objective"] = obj
 	hud_node.update_minimap(snap, yaw)
 	_update_interact_prompt()
 
@@ -490,6 +542,9 @@ func _build_scene_tree() -> void:
 	hud_node = GoOutsideHud.new()
 	hud_node.name = "GoOutsideHud"
 	add_child(hud_node)
+	hud_node.populate_adana_districts(go_outside.get_adana_districts())
+	hud_node.adana_district_selected.connect(_on_adana_district_selected)
+	hud_node.start_gig_pressed.connect(_on_start_gig_pressed)
 	hud_node.step_out_requested.connect(_on_step_out_requested)
 	hud_node.modal_toggled.connect(_on_hud_modal_toggled)
 	hud_node.retry_live_osm_requested.connect(_on_retry_live_osm_requested)
@@ -516,7 +571,15 @@ func _build_scene_tree() -> void:
 	touch_hud.crouch_toggled.connect(player.set_touch_crouch)
 	touch_hud.jump_pressed.connect(player.trigger_touch_jump)
 	touch_hud.interact_pressed.connect(_handle_interact)
+	touch_hud.vehicle_pressed.connect(_toggle_vehicle)
 	touch_hud.flashlight_pressed.connect(player.toggle_flashlight)
+
+	_sandbox_systems = SandboxSystems.new()
+	_sandbox_systems.name = "SandboxSystems"
+	add_child(_sandbox_systems)
+	_sandbox_systems.gig_completed.connect(_on_gig_completed)
+	_sandbox_systems.wanted_changed.connect(_on_wanted_changed)
+	_sandbox_systems.radio_changed.connect(_on_radio_changed)
 
 	_chime_player = AudioStreamPlayer.new()
 	_chime_player.name = "DiscoveryChimePlayer"
@@ -569,7 +632,11 @@ func _setup_input_map() -> void:
 	_ensure_key_action(&"crouch", KEY_CTRL)
 	_ensure_key_action(&"toggle_hud", KEY_TAB)
 	_ensure_key_action(&"interact", KEY_E)
-	_ensure_key_action(&"flashlight", KEY_F)
+	_ensure_key_action(&"enter_vehicle", KEY_F)
+	_ensure_key_action(&"flashlight", KEY_L)
+	_ensure_key_action(&"horn", KEY_G)
+	_ensure_key_action(&"radio_next", KEY_R)
+	_ensure_key_action(&"look_back", KEY_B)
 
 
 static func _ensure_key_action(action_name: StringName, keycode: Key) -> void:
@@ -796,3 +863,188 @@ func _capture_angle(
 		var full_path: String = _ci_out_dir.path_join(filename)
 		img.save_png(full_path)
 		out_list.append(filename)
+
+
+func _exit_tree() -> void:
+	for v: VehicleController in _spawned_vehicles:
+		if is_instance_valid(v):
+			v.shutdown_fx()
+			v.queue_free()
+	_spawned_vehicles.clear()
+	_active_vehicle = null
+	if _sandbox_systems != null and is_instance_valid(_sandbox_systems):
+		_sandbox_systems.shutdown()
+
+
+func _on_adana_district_selected(idx: int) -> void:
+	if go_outside == null:
+		return
+	var districts: Array[Dictionary] = go_outside.get_adana_districts()
+	if idx < 0 or idx >= districts.size():
+		return
+	var d: Dictionary = districts[idx]
+	var lat: float = float(d.get("lat", GoOutsideController.ADANA_LAT))
+	var lon: float = float(d.get("lon", GoOutsideController.ADANA_LON))
+	var now_unix: int = int(Time.get_unix_time_from_system())
+	if player != null:
+		player.physics_frozen = true
+	go_outside.load_location_async(lat, lon, now_unix, false)
+
+
+func _on_start_gig_pressed() -> void:
+	if _sandbox_systems == null or player == null or chunk_streamer == null or go_outside == null:
+		return
+	var gig: Dictionary = _sandbox_systems.start_adana_gig(
+		player.position,
+		chunk_streamer,
+		chunk_streamer.origin_chunk_offset,
+		go_outside.get_adana_districts(),
+		go_outside.geo_proj
+	)
+	if hud_node != null and not gig.is_empty():
+		hud_node.show_location_toast("Gig Started: %s ($%d)" % [str(gig.get("title", "Delivery")), int(gig.get("reward", 200))])
+
+
+func _on_gig_completed(title: String, reward: int) -> void:
+	if player != null:
+		player.cash += reward
+	_play_discovery_chime()
+	if hud_node != null:
+		hud_node.show_location_toast("Gig Complete: %s (+$%d)" % [title, reward])
+
+
+func _on_wanted_changed(stars: int, _flashing: bool) -> void:
+	if hud_node != null and stars > 0:
+		hud_node.show_location_toast("Wanted Level: %d ★" % stars)
+
+
+func _on_radio_changed(station_name: String) -> void:
+	if hud_node != null:
+		hud_node.show_location_toast("Radio: " + station_name)
+
+
+func _spawn_starter_vehicle_if_needed() -> void:
+	if _starter_vehicle_spawned or _ci_phase1 or _ci_smoke or _ci_switch_test:
+		return
+	if player == null or chunk_streamer == null:
+		return
+	_starter_vehicle_spawned = true
+	var spawn_pos: Vector3 = player.position + Vector3(8.0, 0.0, 0.0)
+	var segs: Array[Dictionary] = chunk_streamer.get_active_road_segments_near(player.position, 60.0)
+	if not segs.is_empty():
+		var seg: Dictionary = segs[0]
+		var p0: Vector3 = seg.get("p0", spawn_pos) as Vector3
+		var p1: Vector3 = seg.get("p1", spawn_pos) as Vector3
+		spawn_pos = (p0 + p1) * 0.5
+	var gy: float = chunk_streamer.get_chunk_height_at(spawn_pos)
+	spawn_pos.y = gy + 0.8
+	var veh: VehicleController = VehicleController.new()
+	veh.name = "StarterVehicle"
+	add_child(veh)
+	veh.configure_vehicle(VehicleMeshFactory.VehicleType.DOLMUS_VAN, VehicleMeshFactory.FLEET_PALETTE[0])
+	veh.global_position = spawn_pos
+	veh.collision_impact.connect(_on_vehicle_collision_impact)
+	_spawned_vehicles.append(veh)
+
+
+func _on_vehicle_collision_impact(speed_mps: float, _hit_pos: Vector3) -> void:
+	if third_person_cam != null and speed_mps > 4.0:
+		third_person_cam.add_trauma(clampf(speed_mps / 25.0, 0.15, 0.75))
+
+
+func _has_nearby_vehicle() -> bool:
+	if player == null:
+		return false
+	for v: VehicleController in _spawned_vehicles:
+		if is_instance_valid(v) and v.global_position.distance_to(player.position) <= 5.5:
+			return true
+	if chunk_streamer != null:
+		var parked: Dictionary = chunk_streamer.get_nearest_parked_car(player.position, 5.5)
+		if bool(parked.get("found", false)):
+			return true
+	return false
+
+
+func _toggle_vehicle() -> void:
+	if player == null:
+		return
+	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		var exit_pos: Vector3 = _active_vehicle.get_driver_exit_position()
+		if chunk_streamer != null:
+			exit_pos.y = maxf(exit_pos.y, chunk_streamer.get_chunk_height_at(exit_pos) + 0.25)
+		_active_vehicle.set_driver_active(false)
+		_active_vehicle.trigger_horn(false)
+		_active_vehicle = null
+		player.exit_vehicle_seat(exit_pos)
+		if third_person_cam != null:
+			third_person_cam.set_target_node(player, false)
+		if _sandbox_systems != null:
+			_sandbox_systems.set_in_vehicle(false)
+		if hud_node != null:
+			hud_node.set_vehicle_hud(false, "", 0.0, "")
+		return
+
+	var target_veh: VehicleController = null
+	var best_d: float = 5.5
+	for v: VehicleController in _spawned_vehicles:
+		if is_instance_valid(v):
+			var d: float = v.global_position.distance_to(player.position)
+			if d <= best_d:
+				best_d = d
+				target_veh = v
+
+	if target_veh == null and _sandbox_systems != null:
+		var cop: VehicleController = _sandbox_systems.take_nearest_police_for_hijack(player.position, 5.5)
+		if cop != null:
+			target_veh = cop
+			if not _spawned_vehicles.has(cop):
+				_spawned_vehicles.append(cop)
+			if not cop.collision_impact.is_connected(_on_vehicle_collision_impact):
+				cop.collision_impact.connect(_on_vehicle_collision_impact)
+
+	if target_veh == null and chunk_streamer != null:
+		var parked: Dictionary = chunk_streamer.get_nearest_parked_car(player.position, 5.5)
+		if bool(parked.get("found", false)):
+			var p_chunk: Vector2i = parked.get("chunk", Vector2i.ZERO) as Vector2i
+			var p_idx: int = int(parked.get("idx", -1))
+			chunk_streamer.remove_parked_car(p_chunk, p_idx)
+			var veh: VehicleController = VehicleController.new()
+			veh.name = "ParkedVehicle_%d" % _spawned_vehicles.size()
+			add_child(veh)
+			var vtype: int = int(parked.get("vtype", VehicleMeshFactory.VehicleType.SEDAN))
+			var col: Color = parked.get("color", VehicleMeshFactory.FLEET_PALETTE[1]) as Color
+			veh.configure_vehicle(vtype, col)
+			if parked.has("xform"):
+				veh.global_transform = parked["xform"] as Transform3D
+			elif parked.has("pos"):
+				veh.global_position = parked["pos"] as Vector3
+			veh.collision_impact.connect(_on_vehicle_collision_impact)
+			_spawned_vehicles.append(veh)
+			target_veh = veh
+
+	if target_veh == null and traffic_sim != null:
+		var hijack: Dictionary = traffic_sim.take_nearest_car_for_hijack(player.position, 5.5)
+		if bool(hijack.get("found", false)):
+			var veh: VehicleController = VehicleController.new()
+			veh.name = "HijackedVehicle_%d" % _spawned_vehicles.size()
+			add_child(veh)
+			var vtype: int = int(hijack.get("vtype", VehicleMeshFactory.VehicleType.SEDAN))
+			var col: Color = hijack.get("color", VehicleMeshFactory.FLEET_PALETTE[2]) as Color
+			veh.configure_vehicle(vtype, col)
+			veh.global_position = hijack.get("pos", player.position) as Vector3
+			veh.rotation.y = float(hijack.get("yaw", 0.0))
+			veh.collision_impact.connect(_on_vehicle_collision_impact)
+			_spawned_vehicles.append(veh)
+			target_veh = veh
+			if _sandbox_systems != null:
+				_sandbox_systems.report_crime(1, player.position, chunk_streamer)
+			traffic_sim.trigger_panic_near(player.position, 24.0)
+
+	if target_veh != null:
+		_active_vehicle = target_veh
+		_active_vehicle.set_driver_active(true)
+		player.enter_vehicle_seat()
+		if third_person_cam != null:
+			third_person_cam.set_target_node(_active_vehicle, true)
+		if _sandbox_systems != null:
+			_sandbox_systems.set_in_vehicle(true)

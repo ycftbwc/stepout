@@ -3,18 +3,21 @@ class_name ThirdPersonCamera
 extends Node3D
 
 const MIN_SPRING_LEN: float = 2.4
-const MAX_SPRING_LEN: float = 9.5
+const MAX_SPRING_LEN: float = 11.5
 const CAMERA_DIST_PRESETS: Array[float] = [3.6, 5.2, 7.6]
+const DRIVE_DIST_PRESETS: Array[float] = [6.4, 8.2, 10.4]
 
 @export var target: Node3D
 @export var mouse_sensitivity: float = 0.0028
 @export var key_orbit_speed: float = 2.0
-@export var follow_smooth: float = 12.0
-@export var auto_follow_strength: float = 1.45
+@export var follow_smooth: float = 9.0
+@export var auto_follow_strength: float = 1.65
 
 var yaw_rad: float = 0.0
 var pitch_rad: float = -0.22
 var orbit_enabled: bool = true
+var chase_mode: bool = false
+var look_back: bool = false
 
 var _spring_arm: SpringArm3D
 var _camera: Camera3D
@@ -25,7 +28,27 @@ var _bob_phase: float = 0.0
 var _idle_mouse_timer: float = 0.0
 var _cam_preset_idx: int = 1
 var _target_spring_len: float = 5.2
+var _cur_spring_len: float = 5.2
+var _trauma: float = 0.0
+var _shake_time: float = 0.0
 var _excluded_target_rid: RID = RID()
+
+
+func add_trauma(amount: float) -> void:
+	_trauma = clampf(_trauma + amount, 0.0, 1.0)
+
+
+func set_target_node(new_target: Node3D, is_vehicle: bool = false) -> void:
+	target = new_target
+	chase_mode = is_vehicle
+	var presets: Array[float] = DRIVE_DIST_PRESETS if chase_mode else CAMERA_DIST_PRESETS
+	_target_spring_len = presets[clampi(_cam_preset_idx, 0, presets.size() - 1)]
+	_excluded_target_rid = RID()
+	_idle_mouse_timer = 99.0
+	if is_vehicle:
+		pitch_rad = clampf(pitch_rad, -0.55, -0.14)
+	_ensure_children()
+	snap_to_target()
 
 
 func _ready() -> void:
@@ -35,8 +58,9 @@ func _ready() -> void:
 
 
 func cycle_camera_distance() -> void:
-	_cam_preset_idx = (_cam_preset_idx + 1) % CAMERA_DIST_PRESETS.size()
-	_target_spring_len = CAMERA_DIST_PRESETS[_cam_preset_idx]
+	var presets: Array[float] = DRIVE_DIST_PRESETS if chase_mode else CAMERA_DIST_PRESETS
+	_cam_preset_idx = (_cam_preset_idx + 1) % presets.size()
+	_target_spring_len = presets[_cam_preset_idx]
 
 
 func add_look_delta(dx_px: float, dy_px: float) -> void:
@@ -98,29 +122,68 @@ func _process(delta: float) -> void:
 				_idle_mouse_timer = 0.0
 
 	if _spring_arm != null and delta > 0.0:
-		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, _target_spring_len, clampf(10.0 * delta, 0.0, 1.0))
+		var clamped_len: float = _target_spring_len
+		if is_inside_tree():
+			var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+			if space != null:
+				var eff_yaw: float = yaw_rad + (PI if look_back else 0.0)
+				var look_dir: Vector3 = (Basis(Vector3.UP, eff_yaw) * Basis(Vector3.RIGHT, pitch_rad)) * Vector3(0.0, 0.0, 1.0)
+				var origin_p: Vector3 = global_position
+				var end_p: Vector3 = origin_p + look_dir * _target_spring_len
+				var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin_p, end_p)
+				q.collision_mask = 1
+				if _excluded_target_rid.is_valid():
+					q.exclude = [_excluded_target_rid]
+				var hit: Dictionary = space.intersect_ray(q)
+				if not hit.is_empty():
+					var hit_d: float = origin_p.distance_to(hit.position as Vector3) - 0.35
+					clamped_len = clampf(hit_d, 1.1, _target_spring_len)
+		var len_rate: float = 22.0 if clamped_len < _cur_spring_len else 5.2
+		_cur_spring_len = lerpf(_cur_spring_len, clamped_len, clampf(len_rate * delta, 0.0, 1.0))
+		_spring_arm.spring_length = _cur_spring_len
 
 	if target != null and is_instance_valid(target):
-		# Gentle GTA camera auto-follow after brief mouse inactivity while running forward
-		if orbit_enabled and delta > 0.0 and _idle_mouse_timer > 1.8 and target is PlayerController:
-			var pc: PlayerController = target as PlayerController
-			var hv: Vector2 = Vector2(pc.velocity.x, pc.velocity.z)
-			if hv.length() > 1.8 and Input.get_action_strength(&"move_forward") > 0.25 and Input.get_action_strength(&"move_back") < 0.05:
-				var move_yaw: float = atan2(-hv.x, -hv.y)
-				var diff: float = angle_difference(yaw_rad, move_yaw)
-				if absf(diff) > 0.08 and absf(diff) < 1.10:
-					yaw_rad = lerp_angle(yaw_rad, move_yaw, clampf(auto_follow_strength * 0.45 * delta, 0.0, 1.0))
+		# GTA camera auto-follow: fast chase align in cars, gentle assist when running on foot
+		if orbit_enabled and delta > 0.0 and not look_back:
+			if chase_mode and _idle_mouse_timer > 0.85:
+				var v_fwd: Vector3 = -target.global_transform.basis.z
+				var v_spd: float = Vector2(v_fwd.x, v_fwd.z).length()
+				if v_spd > 0.01:
+					var car_yaw: float = atan2(-v_fwd.x, -v_fwd.z)
+					var lin_spd: float = 0.0
+					if target is RigidBody3D:
+						lin_spd = Vector2((target as RigidBody3D).linear_velocity.x, (target as RigidBody3D).linear_velocity.z).length()
+					if lin_spd > 1.8:
+						yaw_rad = lerp_angle(yaw_rad, car_yaw, clampf(2.6 * delta, 0.0, 1.0))
+						pitch_rad = lerpf(pitch_rad, -0.22, clampf(1.8 * delta, 0.0, 1.0))
+			elif _idle_mouse_timer > 1.5 and target is PlayerController:
+				var pc: PlayerController = target as PlayerController
+				var hv: Vector2 = Vector2(pc.velocity.x, pc.velocity.z)
+				if hv.length() > 1.8 and Input.get_action_strength(&"move_forward") > 0.25 and Input.get_action_strength(&"move_back") < 0.05:
+					var move_yaw: float = atan2(-hv.x, -hv.y)
+					var diff: float = angle_difference(yaw_rad, move_yaw)
+					if absf(diff) > 0.08 and absf(diff) < 1.15:
+						yaw_rad = lerp_angle(yaw_rad, move_yaw, clampf(auto_follow_strength * 0.55 * delta, 0.0, 1.0))
 
 		var desired_pos: Vector3 = _get_target_pivot_pos(delta)
 		if not _snapped_once:
 			_set_pos(desired_pos)
 			_snapped_once = true
 		else:
-			_set_pos(_get_pos().lerp(desired_pos, clampf(follow_smooth * delta, 0.0, 1.0)))
+			var cur_p: Vector3 = _get_pos()
+			var xz_rate: float = (7.2 if chase_mode else follow_smooth) * delta
+			var y_rate: float = 14.0 * delta
+			var nx: float = lerpf(cur_p.x, desired_pos.x, clampf(xz_rate, 0.0, 1.0))
+			var nz: float = lerpf(cur_p.z, desired_pos.z, clampf(xz_rate, 0.0, 1.0))
+			var ny: float = lerpf(cur_p.y, desired_pos.y, clampf(y_rate, 0.0, 1.0))
+			_set_pos(Vector3(nx, ny, nz))
 
 		if _camera != null:
 			var target_fov: float = 65.0
-			if target is PlayerController:
+			if chase_mode and target is RigidBody3D:
+				var car_spd: float = (target as RigidBody3D).linear_velocity.length()
+				target_fov = clampf(67.0 + car_spd * 0.52, 67.0, 83.0)
+			elif target is PlayerController:
 				var pc2: PlayerController = target as PlayerController
 				var horiz_speed: float = Vector2(pc2.velocity.x, pc2.velocity.z).length()
 				if pc2.state == PlayerController.MoveState.SPRINT and horiz_speed > 4.0:
@@ -128,8 +191,18 @@ func _process(delta: float) -> void:
 				elif horiz_speed > 2.0:
 					target_fov = 68.5
 			_camera.fov = lerpf(_camera.fov, target_fov, clampf(8.0 * delta, 0.0, 1.0))
+			_shake_time += maxf(0.0, delta)
+			if _trauma > 0.001:
+				var shake: float = _trauma * _trauma * 0.14
+				_camera.h_offset = sin(_shake_time * 47.0) * shake
+				_camera.v_offset = cos(_shake_time * 53.0) * shake * 0.75
+				_trauma = maxf(0.0, _trauma - delta * 2.2)
+			else:
+				_camera.h_offset = 0.0
+				_camera.v_offset = 0.0
 
-	rotation = Vector3(pitch_rad, yaw_rad, 0.0)
+	var view_yaw: float = yaw_rad + (PI if look_back else 0.0)
+	rotation = Vector3(pitch_rad, view_yaw, 0.0)
 
 
 func snap_to_target() -> void:
@@ -146,6 +219,7 @@ func set_scripted_angles(p_yaw_rad: float, p_pitch_rad: float, p_dist: float = 4
 	pitch_rad = clampf(p_pitch_rad, -1.18, 0.62)
 	rotation = Vector3(pitch_rad, yaw_rad, 0.0)
 	_target_spring_len = clampf(p_dist, MIN_SPRING_LEN, MAX_SPRING_LEN)
+	_cur_spring_len = _target_spring_len
 	if _spring_arm != null:
 		_spring_arm.spring_length = _target_spring_len
 
@@ -172,6 +246,9 @@ func _set_pos(p: Vector3) -> void:
 
 
 func _get_target_pivot_pos(delta: float) -> Vector3:
+	if chase_mode and target != null:
+		var car_base: Vector3 = target.global_position if target.is_inside_tree() else target.position
+		return car_base + Vector3(0.0, 1.78, 0.0)
 	var want_h: float = 1.54
 	if target.has_method("is_crouching") and bool(target.call("is_crouching")):
 		want_h = 1.04
@@ -182,7 +259,7 @@ func _get_target_pivot_pos(delta: float) -> Vector3:
 	var right_vec: Vector3 = Vector3(cos(yaw_rad), 0.0, -sin(yaw_rad))
 	if target is PlayerController:
 		var pc: PlayerController = target as PlayerController
-		dip = pc.landing_dip * 0.42
+		dip = pc.landing_dip * 0.45
 		var h_spd: float = Vector2(pc.velocity.x, pc.velocity.z).length()
 		if delta > 0.0 and h_spd > 0.6 and pc.state != PlayerController.MoveState.JUMP_AIR:
 			_bob_phase += delta * clampf(h_spd * 1.9, 4.0, 13.0)

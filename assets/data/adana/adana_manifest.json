@@ -1,0 +1,70 @@
+{
+  "name": "Adana, Turkey",
+  "release": "2026-11-18.0",
+  "anchor_lat": 36.9914,
+  "anchor_lon": 35.3308,
+  "anchor_elev_m": 30.0,
+  "bounds": {
+    "min_lat": 36.955,
+    "max_lat": 37.05,
+    "min_lon": 35.248,
+    "max_lon": 35.382
+  },
+  "chunk_bounds": {
+    "min_cx": -37,
+    "max_cx": 24,
+    "min_cz": -33,
+    "max_cz": 21
+  },
+  "superblock_chunks": 5,
+  "counts": {
+    "buildings": 125385,
+    "roads": 52570,
+    "pois": 24317,
+    "parks": 1270,
+    "water": 238,
+    "superblocks": 156
+  },
+  "districts": [
+    {
+      "name": "Merkez Park · Sabancı Camii (Merkez)",
+      "lat": 36.9914,
+      "lon": 35.3308
+    },
+    {
+      "name": "Taşköprü · Seyhan Nehri",
+      "lat": 36.9862,
+      "lon": 35.335
+    },
+    {
+      "name": "Atatürk Caddesi · Ziyapaşa",
+      "lat": 36.9958,
+      "lon": 35.3242
+    },
+    {
+      "name": "Adana Garı · İnönü Cd.",
+      "lat": 37.0012,
+      "lon": 35.317
+    },
+    {
+      "name": "Barajyolu · Seyhan",
+      "lat": 37.0185,
+      "lon": 35.3125
+    },
+    {
+      "name": "Çukurova · Turgut Özal",
+      "lat": 37.032,
+      "lon": 35.2995
+    },
+    {
+      "name": "M1 Real · Yeni Adana",
+      "lat": 37.0205,
+      "lon": 35.2525
+    },
+    {
+      "name": "Yüreğir · Optimum AVM",
+      "lat": 36.981,
+      "lon": 35.3442
+    }
+  ]
+}

@@ -20,6 +20,8 @@
 | `assets/data/sample_district/overpass_sample.json` | Bundled offline starter district OSM ways & POIs | Deterministic fixture (`tools/ci/generate_fixtures.py`) | **CC0 1.0** (Project synthetic) | 2026-12-09 |
 | `assets/data/sample_district/open_meteo_sample.json` | Bundled offline starter district hourly weather | Deterministic fixture (`tools/ci/generate_fixtures.py`) | **CC0 1.0** (Project synthetic) | 2026-12-09 |
 | `assets/data/sample_district/terrarium_15_tile.png` | `256×256` bundled Terrarium RGB elevation fixture | Deterministic fixture (`tools/ci/generate_fixtures.py`) | **CC0 1.0** (Project synthetic) | 2026-12-09 |
+| `assets/data/adana/adana_manifest.json` | Offline Adana metro area Overture Maps region metadata & districts | Built via `tools/data/build_adana_pack.py` from Overture Maps `2026-11-18.0` (`buildings`, `transportation`, `places`, `base`) & AWS Terrarium DEM | **ODbL 1.0 / CDLA-Permissive-2.0** | 2026-12-10 |
+| `assets/data/adana/adana_pack.bin` | Compressed Adana 200m chunk & seamless `z=15` DEM region pack (125k buildings, 52k roads, 24k POIs) | Built via `tools/data/build_adana_pack.py` from Overture Maps `2026-11-18.0` (OSM + Microsoft ML) & Mapzen Terrarium | **ODbL 1.0 / CDLA-Permissive-2.0** | 2026-12-10 |
 
 
 ### Bundled CC0 Photorealistic & 3D Assets (Phase 1 Realism Pass)
