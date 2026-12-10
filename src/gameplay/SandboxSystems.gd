@@ -227,8 +227,14 @@ func trigger_wasted(player: Node, _active_veh: Node) -> void:
 	clear_wanted()
 	if player != null and is_instance_valid(player):
 		if player is Node3D:
-			(player as Node3D).global_position = HOSPITAL_ENU_POS
-		if player.has_method("heal"):
+			var pn: Node3D = player as Node3D
+			if pn.is_inside_tree():
+				pn.global_position = HOSPITAL_ENU_POS
+			else:
+				pn.position = HOSPITAL_ENU_POS
+		if player.has_method("respawn_clean"):
+			player.call("respawn_clean", HOSPITAL_ENU_POS)
+		elif player.has_method("heal"):
 			player.call("heal", 100.0)
 	player_wasted.emit(100, HOSPITAL_ENU_POS)
 
@@ -242,7 +248,11 @@ func trigger_busted(player: Node, _active_veh: Node) -> void:
 	clear_wanted()
 	if player != null and is_instance_valid(player):
 		if player is Node3D:
-			(player as Node3D).global_position = POLICE_ENU_POS
+			var pn: Node3D = player as Node3D
+			if pn.is_inside_tree():
+				pn.global_position = POLICE_ENU_POS
+			else:
+				pn.position = POLICE_ENU_POS
 	player_busted.emit(120, POLICE_ENU_POS)
 
 

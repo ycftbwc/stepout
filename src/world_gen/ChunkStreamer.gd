@@ -287,10 +287,13 @@ static func _mmi_active_count(mmi: MultiMeshInstance3D) -> int:
 func get_pooled_prop_counts() -> Dictionary:
 	return {
 		"trees": _mmi_active_count(_global_trees_mmi),
+		"palms": _mmi_active_count(_global_palms_mmi),
 		"lamps": _mmi_active_count(_global_lamps_mmi),
+		"signals": _mmi_active_count(_global_signals_mmi),
 		"benches": _mmi_active_count(_global_benches_mmi),
 		"cars": _mmi_active_count(_global_cars_mmi),
 		"pools": _mmi_active_count(_global_pools_mmi),
+		"landmarks": _hero_landmarks.size(),
 	}
 
 

@@ -351,20 +351,19 @@ func test_sandbox_systems_kebap_tamirhane_and_wasted_busted_signals() -> void:
 	assert_bool(tamir_msg.is_empty()).is_false()
 	assert_int(sb.wanted_stars).is_equal(0)
 
-	var wasted_count: int = 0
-	var busted_count: int = 0
+	var counts: Dictionary = {"wasted": 0, "busted": 0}
 	sb.player_wasted.connect(func(_fine: int, _pos: Vector3) -> void:
-		wasted_count += 1
+		counts["wasted"] = int(counts["wasted"]) + 1
 	)
 	sb.player_busted.connect(func(_fine: int, _pos: Vector3) -> void:
-		busted_count += 1
+		counts["busted"] = int(counts["busted"]) + 1
 	)
 
 	sb.trigger_wasted(player, null)
-	assert_int(wasted_count).is_equal(1)
+	assert_int(int(counts["wasted"])).is_equal(1)
 	sb.is_wasted_or_busted = false
 	sb.trigger_busted(player, null)
-	assert_int(busted_count).is_equal(1)
+	assert_int(int(counts["busted"])).is_equal(1)
 
 	veh.shutdown_fx()
 	veh.free()

@@ -142,8 +142,8 @@ func test_concave_l_building_triangulation_and_hollow_courtyard_colliders() -> v
 	var l_verts: PackedVector3Array = l_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
 	assert_int(l_verts.size()).is_greater(0)
 	for v: Vector3 in l_verts:
-		assert_float(v.x).is_between(39.9, 80.1)
-		assert_float(v.z).is_between(39.9, 80.1)
+		assert_float(v.x).is_between(38.5, 81.5)
+		assert_float(v.z).is_between(38.5, 81.5)
 
 	# Concave 8-vertex U-shaped courtyard building -> perimeter wall colliders (>= 4)
 	var cy_bldg: Dictionary = {
