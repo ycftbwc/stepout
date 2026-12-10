@@ -18,6 +18,13 @@ static func build_tile_query(tx: int, ty: int, zoom: int = 14) -> String:
 	]
 
 
+static func build_bbox_query(south: float, west: float, north: float, east: float) -> String:
+	var bbox: String = "%.6f,%.6f,%.6f,%.6f" % [south, west, north, east]
+	return "[out:json][timeout:14];(way[\"building\"](%s);way[\"highway\"](%s);way[\"leisure\"](%s);way[\"landuse\"](%s);way[\"natural\"=\"water\"](%s);way[\"waterway\"](%s);node[\"amenity\"](%s);node[\"shop\"](%s);node[\"tourism\"](%s););out body;>;out skel qt;" % [
+		bbox, bbox, bbox, bbox, bbox, bbox, bbox, bbox, bbox
+	]
+
+
 static func get_tile_cache_path(cache_dir: String, tx: int, ty: int, zoom: int = 14) -> String:
 	return cache_dir.path_join("raw_osm").path_join("%d_%d_%d.json" % [zoom, tx, ty])
 
@@ -32,6 +39,8 @@ static func parse_overpass_json(
 		"roads": [] as Array[Dictionary],
 		"landuses": [] as Array[Dictionary],
 		"pois": [] as Array[Dictionary],
+		"parks": [] as Array[Dictionary],
+		"water_polys": [] as Array[Dictionary],
 	}
 	var parsed: Variant = JSON.parse_string(json_text)
 	if typeof(parsed) != TYPE_DICTIONARY:
@@ -66,6 +75,8 @@ static func parse_overpass_json(
 	var roads: Array[Dictionary] = []
 	var landuses: Array[Dictionary] = []
 	var pois: Array[Dictionary] = []
+	var parks: Array[Dictionary] = []
+	var water_polys: Array[Dictionary] = []
 
 	for w: Dictionary in ways:
 		var tags_v: Variant = w.get("tags", {})
@@ -106,6 +117,7 @@ static func parse_overpass_json(
 				"roof_shape": str(tags.get("roof:shape", "flat")),
 				"colour": str(tags.get("building:colour", "")),
 				"material": str(tags.get("building:material", "")),
+				"opening_hours": str(tags.get("opening_hours", "")),
 				"tags": tags,
 			})
 		elif tags.has("highway"):
@@ -128,12 +140,60 @@ static func parse_overpass_json(
 				"width_m": width_m,
 			})
 		elif tags.has("landuse") and pts_enu.size() >= 3:
+			var lu_kind: String = str(tags["landuse"])
 			landuses.append({
 				"id": wid,
 				"footprint_enu": pts_enu,
-				"landuse": str(tags["landuse"]),
+				"landuse": lu_kind,
 				"tags": tags,
 			})
+			if lu_kind in ["grass", "meadow", "recreation_ground", "forest", "park"]:
+				parks.append({
+					"id": wid,
+					"footprint_enu": pts_enu,
+					"kind": lu_kind,
+					"name": str(tags.get("name", "")),
+					"tags": tags,
+				})
+		elif tags.has("leisure") and pts_enu.size() >= 3:
+			var leis_kind: String = str(tags["leisure"])
+			if leis_kind in ["park", "garden", "pitch", "playground"]:
+				parks.append({
+					"id": wid,
+					"footprint_enu": pts_enu,
+					"kind": leis_kind,
+					"name": str(tags.get("name", "")),
+					"tags": tags,
+				})
+		elif str(tags.get("natural", "")) == "water" and pts_enu.size() >= 3:
+			water_polys.append({
+				"id": wid,
+				"footprint_enu": pts_enu,
+				"kind": "water",
+				"name": str(tags.get("name", "")),
+				"tags": tags,
+			})
+		elif tags.has("waterway"):
+			var ww_kind: String = str(tags["waterway"])
+			if ww_kind in ["riverbank", "dock"] and pts_enu.size() >= 3:
+				water_polys.append({
+					"id": wid,
+					"footprint_enu": pts_enu,
+					"kind": ww_kind,
+					"name": str(tags.get("name", "")),
+					"tags": tags,
+				})
+			elif ww_kind in ["river", "canal", "stream"] and pts_enu.size() >= 2:
+				var ww_width: float = 14.0 if ww_kind == "river" else (8.0 if ww_kind == "canal" else 3.5)
+				var ribbon: PackedVector2Array = _widen_polyline_to_ribbon(pts_enu, ww_width * 0.5)
+				if ribbon.size() >= 3:
+					water_polys.append({
+						"id": wid,
+						"footprint_enu": ribbon,
+						"kind": ww_kind,
+						"name": str(tags.get("name", "")),
+						"tags": tags,
+					})
 
 	for p: Dictionary in poi_nodes:
 		var tags: Dictionary = p["tags"] as Dictionary
@@ -160,6 +220,8 @@ static func parse_overpass_json(
 			"pos_enu": pos_enu,
 			"name": str(tags.get("name", "")),
 			"poi_type": poi_type,
+			"amenity": str(tags.get("amenity", "")),
+			"shop": str(tags.get("shop", "")),
 			"opening_hours": str(tags.get("opening_hours", "")),
 		})
 
@@ -168,7 +230,39 @@ static func parse_overpass_json(
 		"roads": roads,
 		"landuses": landuses,
 		"pois": pois,
+		"parks": parks,
+		"water_polys": water_polys,
 	}
+
+
+static func _widen_polyline_to_ribbon(pts: PackedVector2Array, half_w: float) -> PackedVector2Array:
+	if pts.size() < 2:
+		return PackedVector2Array()
+	var left_side: PackedVector2Array = PackedVector2Array()
+	var right_side: PackedVector2Array = PackedVector2Array()
+	for i: int in range(pts.size()):
+		var dir: Vector2
+		if i == 0:
+			dir = (pts[1] - pts[0]).normalized()
+		elif i == pts.size() - 1:
+			dir = (pts[i] - pts[i - 1]).normalized()
+		else:
+			var d1: Vector2 = (pts[i] - pts[i - 1]).normalized()
+			var d2: Vector2 = (pts[i + 1] - pts[i]).normalized()
+			dir = (d1 + d2)
+			if dir.length_squared() < 1e-6:
+				dir = d1
+			else:
+				dir = dir.normalized()
+		var nrm: Vector2 = Vector2(-dir.y, dir.x) * half_w
+		left_side.append(pts[i] + nrm)
+		right_side.append(pts[i] - nrm)
+	var poly: PackedVector2Array = PackedVector2Array()
+	for lp: Vector2 in left_side:
+		poly.append(lp)
+	for j: int in range(right_side.size() - 1, -1, -1):
+		poly.append(right_side[j])
+	return poly
 
 
 static func _default_road_width(highway: String, lanes: int) -> float:

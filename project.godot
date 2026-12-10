@@ -19,6 +19,13 @@ config/icon="res://assets/icons/stepout.png"
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=0
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=false
 
 [physics]
 
@@ -35,6 +42,6 @@ rendering_device/fallback_to_opengl3=false
 lights_and_shadows/directional_shadow/size=1024
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=1
 textures/vram_compression/import_s3tc_bptc=true
-textures/vram_compression/import_etc2_astc=false
+textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_3d=0
 anti_aliasing/quality/screen_space_aa=0

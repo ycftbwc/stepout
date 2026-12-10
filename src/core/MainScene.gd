@@ -11,10 +11,19 @@ var adaptive_quality: AdaptiveQuality
 var perf_overlay: PerfOverlay
 var go_outside: GoOutsideController
 var hud_node: GoOutsideHud
+var touch_hud: TouchControlsHud
+var _touch_layer: CanvasLayer
+var traffic_sim: TrafficAndPedestrianSim
 var _ambient_player: AudioStreamPlayer
+var _chime_player: AudioStreamPlayer
 
 var _loc_hud_accum: float = 0.0
 var _env_sync_accum: float = 0.0
+var _stream_check_accum: float = 0.0
+var _interact_hud_accum: float = 0.0
+var _traffic_dirty: bool = false
+var _last_origin_offset: Vector2i = Vector2i.ZERO
+var _discovered_places: Dictionary = {}
 var _ci_phase1: bool = false
 var _ci_smoke: bool = false
 var _ci_switch_test: bool = false
@@ -26,18 +35,25 @@ func _ready() -> void:
 	_parse_cmdline_args()
 	_build_scene_tree()
 
-	go_outside.configure_location(
-		GoOutsideController.DEFAULT_LAT,
-		GoOutsideController.DEFAULT_LON,
-		GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
-		true,
-		true
-	)
-
+	var is_ci: bool = _ci_phase1 or _ci_smoke or _ci_switch_test
 	chunk_streamer.chunk_data_provider = Callable(go_outside, &"provide_chunk_data")
-	if _ci_phase1 or _ci_smoke or _ci_switch_test:
+	if is_ci:
+		go_outside.configure_location(
+			GoOutsideController.DEFAULT_LAT,
+			GoOutsideController.DEFAULT_LON,
+			GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
+			true,
+			true
+		)
 		chunk_streamer.use_threads = false
 		chunk_streamer.commit_budget_usec = 1000000
+	else:
+		var home: Dictionary = NominatimClient.load_home_location(XdgPaths.get_config_dir())
+		var start_lat: float = float(home.get("lat", GoOutsideController.DEFAULT_LAT))
+		var start_lon: float = float(home.get("lon", GoOutsideController.DEFAULT_LON))
+		var now_unix: int = int(Time.get_unix_time_from_system())
+		var is_default_paris: bool = absf(start_lat - GoOutsideController.DEFAULT_LAT) < 0.001 and absf(start_lon - GoOutsideController.DEFAULT_LON) < 0.001
+		go_outside.configure_location(start_lat, start_lon, now_unix, true, is_default_paris)
 
 	player.position = go_outside.doorstep_local_pos
 	player.floor_safety_y = go_outside.doorstep_local_pos.y - 0.5
@@ -46,6 +62,7 @@ func _ready() -> void:
 	third_person_cam.snap_to_target()
 	_sync_environment()
 	_sync_hud_status()
+	_rebuild_traffic_from_active_chunks()
 
 	if _ci_switch_test:
 		_run_ci_switch_test.call_deferred()
@@ -55,8 +72,11 @@ func _ready() -> void:
 		_start_ambient_audio()
 		_set_mouse_capture(true)
 		if hud_node != null:
+			hud_node.set_offline_default(false)
 			hud_node.play_reveal_fade()
-			hud_node.show_location_toast(go_outside.current_place_name + " · Ready")
+			var now_unix: int = int(Time.get_unix_time_from_system())
+			hud_node.set_status_full(now_unix, "Clear", 18.0, "Loading Live OSM...")
+			go_outside.load_location_async(go_outside.current_lat_deg, go_outside.current_lon_deg, now_unix, false)
 
 
 func _process(delta: float) -> void:
@@ -74,6 +94,20 @@ func _process(delta: float) -> void:
 	if player != null and chunk_streamer != null:
 		player.floor_safety_y = chunk_streamer.get_chunk_height_at(player.position)
 		chunk_streamer.update_player_position(player.position)
+	if traffic_sim != null and player != null:
+		if _traffic_dirty:
+			_traffic_dirty = false
+			_rebuild_traffic_from_active_chunks()
+		traffic_sim.step(delta, player.position)
+	_stream_check_accum += maxf(0.0, delta)
+	if _stream_check_accum >= 1.5:
+		_stream_check_accum = 0.0
+		if go_outside != null and chunk_streamer != null:
+			go_outside.request_stream_around_chunk(chunk_streamer.get_player_chunk())
+	_interact_hud_accum += maxf(0.0, delta)
+	if _interact_hud_accum >= 0.16:
+		_interact_hud_accum = 0.0
+		_sync_interactive_hud()
 	_env_sync_accum += maxf(0.0, delta)
 	if _env_sync_accum >= 0.25:
 		_env_sync_accum = 0.0
@@ -138,25 +172,85 @@ func _on_location_ready(status_text: String, _is_live_osm: bool) -> void:
 		player.floor_safety_y = go_outside.doorstep_local_pos.y - 0.5
 		if chunk_streamer != null:
 			chunk_streamer.reset_for_new_location(player.position)
+			_last_origin_offset = Vector2i.ZERO
 		player.physics_frozen = false
 	if third_person_cam != null:
 		third_person_cam.snap_to_target()
+	_traffic_dirty = true
 	_sync_environment()
 	_sync_hud_status()
 	if not (_ci_phase1 or _ci_smoke or _ci_switch_test) and hud_node != null:
+		if go_outside.last_error_message.is_empty():
+			hud_node.hide_osm_error()
+			hud_node.show_location_toast(status_text)
 		hud_node.play_reveal_fade()
-		hud_node.show_location_toast(status_text)
+
+
+func _on_location_failed(err_title: String, detail: String) -> void:
+	if hud_node != null:
+		hud_node.show_osm_error(err_title, detail)
+
+
+func _on_retry_live_osm_requested() -> void:
+	if go_outside == null:
+		return
+	if hud_node != null:
+		hud_node.hide_osm_error()
+	go_outside.load_location_async(go_outside.current_lat_deg, go_outside.current_lon_deg, go_outside.target_unix_utc, false)
+
+
+func _on_fallback_offline_requested() -> void:
+	if go_outside == null:
+		return
+	if hud_node != null:
+		hud_node.hide_osm_error()
+	go_outside.load_location_async(go_outside.current_lat_deg, go_outside.current_lon_deg, go_outside.target_unix_utc, true)
+
+
+func _on_chunks_streamed(chunks: Array) -> void:
+	if chunk_streamer != null:
+		chunk_streamer.invalidate_chunks(chunks)
+		_traffic_dirty = true
+
+
+func _on_origin_rebased(new_offset: Vector2i) -> void:
+	var delta: Vector2i = new_offset - _last_origin_offset
+	_last_origin_offset = new_offset
+	if delta == Vector2i.ZERO:
+		return
+	var shift: Vector3 = Vector3(
+		-float(delta.x) * GeoProjection.CHUNK_SIZE_M,
+		0.0,
+		-float(delta.y) * GeoProjection.CHUNK_SIZE_M
+	)
+	if player != null:
+		player.position += shift
+	if third_person_cam != null:
+		third_person_cam.global_position += shift
+	if traffic_sim != null:
+		traffic_sim.rebase_by(shift)
 
 
 func _on_hud_modal_toggled(is_open: bool) -> void:
 	if third_person_cam != null:
 		third_person_cam.orbit_enabled = not is_open
+	if _touch_layer != null:
+		_touch_layer.visible = not is_open
 	_set_mouse_capture(not is_open)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _ci_phase1 or _ci_smoke or _ci_switch_test:
 		return
+	if event.is_action_pressed(&"interact"):
+		if hud_node == null or not hud_node.is_modal_open():
+			_handle_interact()
+			return
+	if event.is_action_pressed(&"flashlight"):
+		if hud_node == null or not hud_node.is_modal_open():
+			if player != null:
+				player.toggle_flashlight()
+			return
 	if event is InputEventKey:
 		var ke: InputEventKey = event as InputEventKey
 		if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE:
@@ -177,6 +271,105 @@ func _sync_live_location_hud() -> void:
 		return
 	var ctx: Dictionary = go_outside.get_live_location_context(player.position, chunk_streamer.origin_chunk_offset)
 	hud_node.set_live_location(ctx)
+
+
+func _rebuild_traffic_from_active_chunks() -> void:
+	if traffic_sim == null or chunk_streamer == null or player == null:
+		return
+	var car_data: Dictionary = chunk_streamer.get_car_mesh_and_mat()
+	var eff_preset: int = adaptive_quality.effective_preset if adaptive_quality != null else AdaptiveQuality.Preset.LOW
+	var use_mesh: ArrayMesh = null if eff_preset == AdaptiveQuality.Preset.LOW else car_data.get("mesh", null)
+	traffic_sim.configure_meshes(use_mesh, car_data.get("mat", null))
+	var segs: Array[Dictionary] = chunk_streamer.get_active_road_segments_near(player.position, 240.0)
+	traffic_sim.rebuild_paths(segs, func(x: float, z: float, _fb: float) -> float:
+		return chunk_streamer.get_chunk_height_at(Vector3(x, 0.0, z))
+	)
+
+
+func _sync_interactive_hud() -> void:
+	if hud_node == null or go_outside == null or player == null or chunk_streamer == null:
+		return
+	var yaw: float = third_person_cam.yaw_rad if third_person_cam != null else 0.0
+	var snap: Dictionary = go_outside.get_minimap_snapshot(player.position, chunk_streamer.origin_chunk_offset)
+	hud_node.update_minimap(snap, yaw)
+	_update_interact_prompt()
+
+	var ctx: Dictionary = go_outside.get_live_location_context(player.position, chunk_streamer.origin_chunk_offset)
+	var street_name: String = str(ctx.get("street", "")).strip_edges()
+	if not street_name.is_empty() and street_name != "Unnamed Street" and not _discovered_places.has(street_name):
+		_discovered_places[street_name] = true
+		_play_discovery_chime()
+		hud_node.show_location_toast("Discovered: " + street_name)
+	hud_node.set_explorer_stats(_discovered_places.size(), player.total_distance_m)
+
+
+func _update_interact_prompt() -> void:
+	if hud_node == null or player == null or go_outside == null or chunk_streamer == null:
+		return
+	if player.is_sitting:
+		hud_node.set_interact_prompt("Stand Up")
+		if touch_hud != null:
+			touch_hud.set_interact_visible(true, "Stand")
+		return
+	var nearby: Array[Dictionary] = go_outside.get_nearby_interactables(player.position, chunk_streamer.origin_chunk_offset, 8.0)
+	if not nearby.is_empty():
+		var poi: Dictionary = nearby[0]
+		var poi_name: String = str(poi.get("name", "Place"))
+		hud_node.set_interact_prompt("Visit " + poi_name)
+		if touch_hud != null:
+			touch_hud.set_interact_visible(true, "Visit")
+		return
+	var bench: Dictionary = chunk_streamer.get_nearest_bench_transform(player.position, 3.0)
+	if bool(bench.get("found", false)):
+		hud_node.set_interact_prompt("Sit on Bench")
+		if touch_hud != null:
+			touch_hud.set_interact_visible(true, "Sit")
+		return
+	hud_node.set_interact_prompt("")
+	if touch_hud != null:
+		touch_hud.set_interact_visible(false)
+
+
+func _handle_interact() -> void:
+	if player == null or go_outside == null or chunk_streamer == null:
+		return
+	if player.is_sitting:
+		player.toggle_sit(Vector3.ZERO, 0.0)
+		return
+	var nearby: Array[Dictionary] = go_outside.get_nearby_interactables(player.position, chunk_streamer.origin_chunk_offset, 8.0)
+	if not nearby.is_empty():
+		var poi: Dictionary = nearby[0]
+		var poi_name: String = str(poi.get("name", "Place"))
+		var open_state: String = str(poi.get("open_state", "unknown")).to_lower()
+		var is_open: bool = bool(poi.get("is_open", true))
+		if not is_open or open_state == "closed":
+			if hud_node != null:
+				hud_node.show_location_toast(poi_name + " is currently closed")
+			return
+		player.stamina = 100.0
+		player.apply_speed_boost(1.22, 30.0)
+		if not _discovered_places.has(poi_name):
+			_discovered_places[poi_name] = true
+		_play_discovery_chime()
+		if hud_node != null:
+			hud_node.show_location_toast("Visited " + poi_name + " · Stamina Refilled + Speed Boost!")
+			hud_node.set_explorer_stats(_discovered_places.size(), player.total_distance_m)
+		return
+	var bench: Dictionary = chunk_streamer.get_nearest_bench_transform(player.position, 3.0)
+	if bool(bench.get("found", false)):
+		var xf: Transform3D = bench.get("xform", Transform3D.IDENTITY) as Transform3D
+		var seat_pos: Vector3 = xf.origin + Vector3(0.0, 0.22, 0.0)
+		var seat_yaw: float = xf.basis.get_euler().y
+		player.toggle_sit(seat_pos, seat_yaw)
+		if hud_node != null:
+			hud_node.show_location_toast("Resting on bench · Recovering stamina")
+
+
+func _play_discovery_chime() -> void:
+	if _chime_player == null:
+		return
+	_chime_player.stream = PlayerController.create_chime_wav(660.0)
+	_chime_player.play()
 
 
 func _start_ambient_audio() -> void:
@@ -248,6 +441,8 @@ func _build_scene_tree() -> void:
 	add_child(go_outside)
 	go_outside.location_loading.connect(_on_location_loading)
 	go_outside.location_ready.connect(_on_location_ready)
+	go_outside.location_failed.connect(_on_location_failed)
+	go_outside.chunks_streamed.connect(_on_chunks_streamed)
 
 	render_env_ctrl = RenderEnvironmentController.new()
 	render_env_ctrl.name = "RenderEnvironmentController"
@@ -259,6 +454,11 @@ func _build_scene_tree() -> void:
 	chunk_streamer.name = "ChunkStreamer"
 	chunk_streamer.material_library = render_env_ctrl.material_library
 	add_child(chunk_streamer)
+	chunk_streamer.origin_rebased.connect(_on_origin_rebased)
+
+	traffic_sim = TrafficAndPedestrianSim.new()
+	traffic_sim.name = "TrafficAndPedestrianSim"
+	add_child(traffic_sim)
 
 	player = PlayerController.new()
 	player.name = "PlayerController"
@@ -290,11 +490,45 @@ func _build_scene_tree() -> void:
 	add_child(hud_node)
 	hud_node.step_out_requested.connect(_on_step_out_requested)
 	hud_node.modal_toggled.connect(_on_hud_modal_toggled)
+	hud_node.retry_live_osm_requested.connect(_on_retry_live_osm_requested)
+	hud_node.fallback_offline_requested.connect(_on_fallback_offline_requested)
+	hud_node.interact_pressed.connect(_handle_interact)
+	hud_node.touch_mode_toggled.connect(func(enabled: bool) -> void:
+		if touch_hud != null:
+			touch_hud.force_visible = enabled
+	)
+
+	_touch_layer = CanvasLayer.new()
+	_touch_layer.name = "TouchControlsLayer"
+	_touch_layer.layer = 40
+	add_child(_touch_layer)
+	touch_hud = TouchControlsHud.new()
+	touch_hud.name = "TouchControlsHud"
+	_touch_layer.add_child(touch_hud)
+	touch_hud.move_changed.connect(player.set_touch_move)
+	touch_hud.look_dragged.connect(func(d: Vector2) -> void:
+		if third_person_cam != null:
+			third_person_cam.add_look_delta(d.x, d.y)
+	)
+	touch_hud.sprint_toggled.connect(player.set_touch_sprint)
+	touch_hud.crouch_toggled.connect(player.set_touch_crouch)
+	touch_hud.jump_pressed.connect(player.trigger_touch_jump)
+	touch_hud.interact_pressed.connect(_handle_interact)
+	touch_hud.flashlight_pressed.connect(player.toggle_flashlight)
+
+	_chime_player = AudioStreamPlayer.new()
+	_chime_player.name = "DiscoveryChimePlayer"
+	_chime_player.volume_db = -12.0
+	add_child(_chime_player)
 
 
 func _on_preset_applied(effective_preset: int, _render_scale: float) -> void:
 	if render_env_ctrl != null:
 		render_env_ctrl.apply_preset(effective_preset)
+	if traffic_sim != null and chunk_streamer != null:
+		var car_data: Dictionary = chunk_streamer.get_car_mesh_and_mat()
+		var use_mesh: ArrayMesh = null if effective_preset == AdaptiveQuality.Preset.LOW else car_data.get("mesh", null)
+		traffic_sim.configure_meshes(use_mesh, car_data.get("mat", null))
 
 
 func _on_shed_changed(_shed_level: int) -> void:
@@ -332,6 +566,8 @@ func _setup_input_map() -> void:
 	_ensure_key_action(&"crouch", KEY_C)
 	_ensure_key_action(&"crouch", KEY_CTRL)
 	_ensure_key_action(&"toggle_hud", KEY_TAB)
+	_ensure_key_action(&"interact", KEY_E)
+	_ensure_key_action(&"flashlight", KEY_F)
 
 
 static func _ensure_key_action(action_name: StringName, keycode: Key) -> void:

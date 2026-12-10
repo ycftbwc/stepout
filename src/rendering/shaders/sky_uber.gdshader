@@ -38,26 +38,27 @@ void sky() {
 
 	vec3 sun_d = normalize(u_sun_dir);
 	float sun_dot = max(dot(dir, sun_d), 0.0);
-	float sun_disc = smoothstep(0.9992, 0.9997, sun_dot);
+	float sun_disc = smoothstep(0.9988, 0.9996, sun_dot);
 	float s2 = sun_dot * sun_dot;
 	float s4 = s2 * s2;
 	float s8 = s4 * s4;
-	float s10 = s8 * s2;
-	float s24 = s8 * s8 * s8;
-	float s72 = s24 * s24 * s24;
-	float mie_halo = s10 * 0.35 + s72 * 0.55;
+	float s16 = s8 * s8;
+	float mie_halo = s16 * 0.45 + s4 * 0.16;
 	float day_vis = 1.0 - u_night_factor * 0.85;
-	// Subtle warm atmospheric Rayleigh horizon scatter toward u_sun_dir
+	// Subtle warm atmospheric Rayleigh horizon scatter toward u_sun_dir (golden-orange when low)
 	float horizon_band = exp(-abs(y) * 5.5) * (1.0 - below_horizon * 0.7);
+	float low_sun = clamp((0.35 - sun_d.y) / 0.35, 0.0, 1.0);
+	vec3 scatter_col = mix(u_sun_col.rgb, vec3(1.0, 0.56, 0.22), low_sun * 0.65);
 	float sun_scatter = pow(max(sun_dot, 1e-4), 2.2) * horizon_band * (1.0 - u_night_factor * 0.80);
-	base_col += u_sun_col.rgb * sun_scatter * 0.28;
-	base_col += u_sun_col.rgb * (sun_disc * 2.2 + mie_halo) * day_vis * (1.0 - below_horizon * 0.85);
+	base_col += scatter_col * sun_scatter * (0.28 + low_sun * 0.24);
+	base_col += u_sun_col.rgb * (sun_disc * 2.4 + mie_halo) * day_vis * (1.0 - below_horizon * 0.85);
 
 	float cloud_mask = 0.0;
 	if (y > 0.015) {
-		float eff_cover = max(u_cloud_cover, 0.14);
+		float eff_cover = clamp(max(u_cloud_cover, 0.28), 0.18, 0.95);
 		vec2 cloud_uv = dir.xz / (y + 0.18) * 1.15 + vec2(TIME * 0.014, TIME * 0.005);
 		float n = noise2d(cloud_uv);
+		float n_sun = noise2d(cloud_uv + u_sun_dir.xz * 0.06);
 		// Wispy cirrus layer (cheap 1-tap on low, 2-tap on high)
 		vec2 cirrus_uv = dir.xz / (y + 0.25) * 2.4 + vec2(TIME * 0.008, -TIME * 0.004);
 		float cirrus = noise2d(cirrus_uv);
@@ -67,11 +68,25 @@ void sky() {
 		}
 		float thresh = mix(0.50, 0.24, clamp(eff_cover + 0.20, 0.0, 1.0));
 		float cumulus_mask = smoothstep(thresh, thresh + 0.26, n) * smoothstep(0.015, 0.16, y);
-		float cirrus_mask = smoothstep(0.56, 0.82, cirrus) * smoothstep(0.04, 0.24, y) * 0.38;
+		float cirrus_mask = 0.0;
+		if (u_detail_level > 0.5) {
+			cirrus_mask = smoothstep(0.56, 0.82, cirrus) * smoothstep(0.04, 0.24, y) * 0.38;
+		}
 		cloud_mask = clamp(cumulus_mask + cirrus_mask * (1.0 - cumulus_mask * 0.5), 0.0, 1.0);
-		vec3 cloud_lit = mix(vec3(0.94, 0.96, 0.98), u_sun_col.rgb * 1.10, (s2 * sun_dot) * 0.55);
+		float self_shade = clamp((n - n_sun) * 2.2 + 0.55, 0.0, 1.0);
+		vec3 cloud_shadow = mix(vec3(0.58, 0.64, 0.74), vec3(0.96, 0.97, 0.99), self_shade);
+		vec3 cloud_lit = mix(cloud_shadow, u_sun_col.rgb * 1.12, (s2 * sun_dot) * 0.55);
 		cloud_lit = mix(cloud_lit, u_sky_top_col.rgb * 0.65, u_night_factor * 0.78);
-		base_col = mix(base_col, cloud_lit, cloud_mask * mix(0.58, 0.76, eff_cover));
+		base_col = mix(base_col, cloud_lit, cloud_mask * mix(0.58, 0.78, eff_cover));
+	}
+
+	if (u_night_factor > 0.15 && y > 0.02) {
+		vec3 moon_dir = normalize(vec3(-u_sun_dir.x, abs(u_sun_dir.y) * 0.65 + 0.25, -u_sun_dir.z));
+		float moon_dot = max(dot(dir, moon_dir), 0.0);
+		float moon_disc = smoothstep(0.9985, 0.9993, moon_dot);
+		float moon_glow = pow(max(moon_dot, 1e-4), 24.0) * 0.22;
+		float night_vis = smoothstep(0.15, 0.65, u_night_factor);
+		base_col += vec3(0.86, 0.91, 1.0) * (moon_disc * 1.45 + moon_glow) * night_vis * (1.0 - cloud_mask * 0.75);
 	}
 
 	if (u_night_factor > 0.35 && y > 0.05) {

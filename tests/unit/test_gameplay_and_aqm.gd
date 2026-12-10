@@ -202,3 +202,51 @@ func test_chunk_streamer_car_color_invariance_and_lamp_cleanup() -> void:
 	cs.shutdown()
 	assert_int(cs._omni_pool.size()).is_equal(0)
 	cs.free()
+
+
+func test_traffic_touch_minimap_boost_and_zero_orphans() -> void:
+	var sim: TrafficAndPedestrianSim = TrafficAndPedestrianSim.new()
+	var road_segs: Array[Dictionary] = [
+		{
+			"p0": Vector3(0.0, 0.0, 10.0),
+			"p1": Vector3(100.0, 0.0, 10.0),
+			"half_w": 3.5,
+		}
+	]
+	var flat_h: Callable = func(_x: float, _z: float, fallback: float) -> float:
+		return fallback
+	sim.rebuild_paths(road_segs, flat_h)
+	sim.step(0.1, Vector3.ZERO)
+	sim.shutdown()
+	sim.free()
+
+	var minimap: MinimapWidget = MinimapWidget.new()
+	minimap._ready()
+	minimap.update_snapshot({
+		"roads": [],
+		"buildings": [],
+		"pois": [],
+		"player_pos": Vector3.ZERO,
+	}, 0.0)
+	minimap.free()
+
+	var touch_hud: TouchControlsHud = TouchControlsHud.new()
+	touch_hud._ready()
+	touch_hud.set_interact_visible(true, "Sit")
+	touch_hud.set_interact_visible(false)
+	touch_hud.free()
+
+	var player: PlayerController = PlayerController.new()
+	player._ready()
+	player.apply_speed_boost(1.25, 10.0)
+	assert_float(player.speed_multiplier).is_greater(1.0)
+	player.free()
+
+	var chime: AudioStreamWAV = PlayerController.create_chime_wav()
+	assert_int(chime.format).is_equal(AudioStreamWAV.FORMAT_16_BITS)
+	assert_int(chime.data.size()).is_greater(0)
+	var sum_c: float = 0.0
+	var n_c: int = chime.data.size() / 2
+	for i: int in range(n_c):
+		sum_c += float(chime.data.decode_s16(i * 2)) / 32767.0
+	assert_float(absf(sum_c / float(n_c))).is_less(0.02)

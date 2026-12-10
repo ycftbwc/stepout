@@ -49,6 +49,7 @@ func _setup_environment() -> void:
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 140.0
 	env.fog_depth_end = 260.0
+	env.fog_sky_affect = 0.55
 
 	var lut_tex: ImageTexture3D = _load_lut_3d(lut_path)
 	if lut_tex != null:

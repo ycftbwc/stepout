@@ -103,3 +103,55 @@ func test_non_paris_coordinate_never_returns_paris_names() -> void:
 	assert_bool(street.is_empty()).is_false()
 
 	ctrl.free()
+
+
+func test_road_clipping_and_minimap_snapshot() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl.configure_location(
+		GoOutsideController.DEFAULT_LAT,
+		GoOutsideController.DEFAULT_LON,
+		GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC,
+		true,
+		true
+	)
+
+	var snap: Dictionary = ctrl.get_minimap_snapshot(ctrl.doorstep_local_pos)
+	assert_bool(snap.has("roads")).is_true()
+	assert_bool(snap.has("buildings")).is_true()
+	assert_bool(snap.has("pois")).is_true()
+
+	# Multi-chunk road clipping keeps all road points within [0, 200] per chunk
+	var c0: Dictionary = ctrl.provide_chunk_data(Vector2i.ZERO)
+	var c1: Dictionary = ctrl.provide_chunk_data(Vector2i(1, 0))
+	for r_v: Variant in (c0.get("roads", []) as Array):
+		var pts: PackedVector2Array = (r_v as Dictionary).get("points_enu", PackedVector2Array()) as PackedVector2Array
+		for p: Vector2 in pts:
+			assert_float(p.x).is_between(0.0, 200.0)
+			assert_float(p.y).is_between(0.0, 200.0)
+	for r_v: Variant in (c1.get("roads", []) as Array):
+		var pts: PackedVector2Array = (r_v as Dictionary).get("points_enu", PackedVector2Array()) as PackedVector2Array
+		for p: Vector2 in pts:
+			assert_float(p.x).is_between(0.0, 200.0)
+			assert_float(p.y).is_between(0.0, 200.0)
+
+	ctrl.free()
+
+
+func test_live_failure_does_not_generate_fake_grid() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl._apply_loaded_location({
+		"gen": ctrl._load_generation,
+		"is_live": false,
+		"is_error": true,
+		"buildings": {},
+		"roads": {},
+		"parks": {},
+		"water": {},
+		"pois": [],
+	})
+
+	assert_bool(ctrl.is_live_osm).is_false()
+	assert_bool(ctrl._chunk_roads.is_empty()).is_true()
+	assert_bool(ctrl.current_place_name.contains("Procedural District")).is_false()
+
+	ctrl.free()

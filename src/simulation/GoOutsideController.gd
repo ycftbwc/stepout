@@ -3,6 +3,8 @@ extends Node
 
 signal location_loading(label: String)
 signal location_ready(status_text: String, is_live_osm: bool)
+signal location_failed(error_title: String, detail_msg: String)
+signal chunks_streamed(chunks: Array)
 
 const DEFAULT_LAT: float = 48.8566
 const DEFAULT_LON: float = 2.3522
@@ -34,11 +36,17 @@ var _gps_ref_proj: GeoProjection
 var doorstep_local_pos: Vector3 = Vector3(96.3, 0.15, 106.0)
 var last_status_text: String = DEFAULT_LABEL
 var is_loading: bool = false
+var is_live_osm: bool = false
+var last_error_message: String = ""
 
 var _fixture_buildings: Array[Dictionary] = []
 var _fixture_roads: Array[Dictionary] = []
 var _chunk_buildings: Dictionary = {}
 var _chunk_roads: Dictionary = {}
+var _chunk_parks: Dictionary = {}
+var _chunk_water: Dictionary = {}
+var _fetched_osm_blocks: Dictionary = {}
+var _pending_osm_blocks: Dictionary = {}
 var _fixture_dem_img: Image = null
 var _dem_tiles: Dictionary = {}
 var _chunk_cache: Dictionary = {}
@@ -95,12 +103,18 @@ func configure_location(
 	_fixture_dem_img = new_dem_fix
 	_chunk_buildings.clear()
 	_chunk_roads.clear()
+	_chunk_parks.clear()
+	_chunk_water.clear()
+	_fetched_osm_blocks.clear()
+	_pending_osm_blocks.clear()
 	_dem_tiles.clear()
 	_chunk_cache.clear()
 	_base_elev_offset_m = 0.0
 	_plane_sx = 0.0
 	_plane_sz = 0.0
 	_cache_mutex.unlock()
+	is_live_osm = false
+	last_error_message = ""
 
 	current_astro = AstroSolver.solve(lat_deg, lon_deg, unix_utc)
 	_load_weather(lat_deg, unix_utc, p_use_fixture or p_offline)
@@ -181,9 +195,13 @@ func _worker_load_location(
 
 	var new_buildings: Dictionary = {}
 	var new_roads: Dictionary = {}
+	var new_parks: Dictionary = {}
+	var new_water: Dictionary = {}
 	var new_pois: Array[Dictionary] = []
 	var new_dem_tiles: Dictionary = {}
 	var is_live: bool = false
+	var is_error: bool = false
+	var osm_err_detail: String = ""
 	var status_msg: String = ""
 	var resolved_place: String = "%.4f°, %.4f°" % [lat_deg, lon_deg]
 	var resolved_street: String = ""
@@ -244,48 +262,74 @@ func _worker_load_location(
 		# 3) Overpass API tight 460m x 460m query centered on (lat_deg, lon_deg)
 		var d_lat: float = 230.0 / proj.lat_m_per_deg
 		var d_lon: float = 230.0 / maxf(1.0, proj.lon_m_per_deg)
-		var bbox: String = "%.6f,%.6f,%.6f,%.6f" % [lat_deg - d_lat, lon_deg - d_lon, lat_deg + d_lat, lon_deg + d_lon]
 		var osm_cache_key: String = "%.4f_%.4f" % [lat_deg, lon_deg]
 		var osm_cache_dir: String = XdgPaths.get_cache_dir().path_join("raw_osm")
 		DirAccess.make_dir_recursive_absolute(osm_cache_dir)
 		var osm_cache_path: String = osm_cache_dir.path_join("area_%s.json" % osm_cache_key)
 		var osm_text: String = ""
+		var osm_fetch_ok: bool = false
 		if FileAccess.file_exists(osm_cache_path):
 			osm_text = FileAccess.get_file_as_string(osm_cache_path)
-		else:
-			var query: String = "[out:json][timeout:14];(way[\"building\"](%s);way[\"highway\"](%s);node[\"amenity\"](%s);node[\"shop\"](%s););out body;>;out skel qt;" % [
-				bbox, bbox, bbox, bbox
-			]
+			var chk_cached: Variant = JSON.parse_string(osm_text)
+			if chk_cached is Dictionary and (chk_cached as Dictionary).has("elements"):
+				osm_fetch_ok = true
+			else:
+				osm_text = ""
+		if not osm_fetch_ok:
+			var query: String = OverpassClient.build_bbox_query(lat_deg - d_lat, lon_deg - d_lon, lat_deg + d_lat, lon_deg + d_lon)
 			var osm_headers: PackedStringArray = PackedStringArray(["Content-Type: application/x-www-form-urlencoded"])
 			var osm_body: String = "data=" + query.uri_encode()
-			var osm_resp: Dictionary = http.fetch_sync(OverpassClient.ENDPOINT, HTTPClient.METHOD_POST, osm_body, osm_headers, 16000)
-			if not bool(osm_resp.get("ok", false)) or (osm_resp.get("body", PackedByteArray()) as PackedByteArray).is_empty():
-				osm_resp = http.fetch_sync("https://overpass.kumi.systems/api/interpreter", HTTPClient.METHOD_POST, osm_body, osm_headers, 16000)
-			if bool(osm_resp.get("ok", false)):
-				osm_text = (osm_resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
-				if not osm_text.is_empty():
-					var f_osm: FileAccess = FileAccess.open(osm_cache_path, FileAccess.WRITE)
-					if f_osm != null:
-						f_osm.store_string(osm_text)
-						f_osm.close()
+			var endpoints: PackedStringArray = PackedStringArray([
+				"https://overpass-api.de/api/interpreter",
+				"https://overpass.kumi.systems/api/interpreter",
+				"https://overpass.openstreetmap.fr/api/interpreter",
+			])
+			for ep: String in endpoints:
+				var osm_resp: Dictionary = http.fetch_sync(ep, HTTPClient.METHOD_POST, osm_body, osm_headers, 16000)
+				if bool(osm_resp.get("ok", false)):
+					var candidate_text: String = (osm_resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
+					if not candidate_text.is_empty():
+						var parsed_chk: Variant = JSON.parse_string(candidate_text)
+						if parsed_chk is Dictionary and (parsed_chk as Dictionary).has("elements"):
+							osm_text = candidate_text
+							osm_fetch_ok = true
+							var f_osm: FileAccess = FileAccess.open(osm_cache_path, FileAccess.WRITE)
+							if f_osm != null:
+								f_osm.store_string(osm_text)
+								f_osm.close()
+							break
+						else:
+							osm_err_detail = "Invalid JSON from %s" % ep
+					else:
+						osm_err_detail = "Empty response from %s" % ep
+				else:
+					var st: int = int(osm_resp.get("status", 0))
+					var err_s: String = str(osm_resp.get("error", ""))
+					osm_err_detail = "HTTP %d (%s)" % [st, err_s] if not err_s.is_empty() else "HTTP %d" % st
 
-		if not osm_text.is_empty():
+		if osm_fetch_ok and not osm_text.is_empty():
 			var local_proj: GeoProjection = GeoProjection.new(lat_deg, lon_deg, 0.0)
 			var parsed: Dictionary = OverpassClient.parse_overpass_json(osm_text, local_proj, Vector2i.ZERO)
 			var raw_b: Array = parsed.get("buildings", []) as Array
 			var raw_r: Array = parsed.get("roads", []) as Array
+			var raw_pk: Array = parsed.get("parks", []) as Array
+			var raw_wt: Array = parsed.get("water_polys", []) as Array
 			var raw_p: Array = parsed.get("pois", []) as Array
 
-			if not raw_b.is_empty() or not raw_r.is_empty():
-				is_live = true
-				var center_shift: Vector2 = Vector2(100.0, 100.0)
-				_bucket_elements_into_chunks(raw_b, raw_r, center_shift, new_buildings, new_roads)
-				for p_v: Variant in raw_p:
-					var p: Dictionary = (p_v as Dictionary).duplicate()
-					var pos: Vector3 = p.get("pos_enu", Vector3.ZERO) as Vector3
-					p["pos_enu"] = pos + Vector3(center_shift.x, 0.0, center_shift.y)
-					new_pois.append(p)
-				status_msg = "Live OSM (%.4f, %.4f)" % [lat_deg, lon_deg]
+			is_live = true
+			var center_shift: Vector2 = Vector2(100.0, 100.0)
+			_bucket_elements_into_chunks(raw_b, raw_r, center_shift, new_buildings, new_roads, raw_pk, raw_wt, new_parks, new_water)
+			for p_v: Variant in raw_p:
+				var p: Dictionary = (p_v as Dictionary).duplicate()
+				var pos: Vector3 = p.get("pos_enu", Vector3.ZERO) as Vector3
+				p["pos_enu"] = pos + Vector3(center_shift.x, 0.0, center_shift.y)
+				new_pois.append(p)
+			status_msg = "Live OSM (%.4f, %.4f)" % [lat_deg, lon_deg]
+		else:
+			is_error = true
+			if osm_err_detail.is_empty():
+				osm_err_detail = "All Overpass endpoints failed"
+			status_msg = "OSM Error"
 
 		# 4) Nominatim reverse geocode (cached) so player always knows city/district/street
 		DirAccess.make_dir_recursive_absolute(XdgPaths.get_cache_dir())
@@ -321,7 +365,7 @@ func _worker_load_location(
 
 	var is_default_paris: bool = absf(lat_deg - DEFAULT_LAT) <= 0.01 and absf(lon_deg - DEFAULT_LON) <= 0.01
 	var fix_dem: Image = null
-	if not is_live:
+	if p_offline and not is_live:
 		if is_default_paris:
 			_build_procedural_district_into("paris_surround_488566", new_buildings, new_roads, true, 115.4, 100.0, true)
 			var paris_anchor: Vector2 = GeoProjection.snap_region_anchor(lat_deg, lon_deg)
@@ -391,6 +435,8 @@ func _worker_load_location(
 		"pois": new_pois,
 		"buildings": new_buildings,
 		"roads": new_roads,
+		"parks": new_parks,
+		"water": new_water,
 		"dem_tiles": new_dem_tiles,
 		"fix_dem": fix_dem,
 		"base_offset": base_offset,
@@ -399,6 +445,8 @@ func _worker_load_location(
 		"doorstep": doorstep,
 		"status_msg": status_msg,
 		"is_live": is_live,
+		"is_error": is_error,
+		"err_detail": osm_err_detail,
 	}
 	_apply_loaded_location.call_deferred(payload)
 
@@ -406,6 +454,8 @@ func _worker_load_location(
 func _apply_loaded_location(payload: Dictionary) -> void:
 	if int(payload.get("gen", -1)) != _load_generation:
 		return
+	var is_live_val: bool = bool(payload.get("is_live", false))
+	var is_err_val: bool = bool(payload.get("is_error", false))
 	_cache_mutex.lock()
 	geo_proj = payload.get("proj", geo_proj) as GeoProjection
 	current_astro = payload.get("astro", {}) as Dictionary
@@ -413,6 +463,12 @@ func _apply_loaded_location(payload: Dictionary) -> void:
 	current_pois.assign(payload.get("pois", []) as Array)
 	_chunk_buildings = payload.get("buildings", {}) as Dictionary
 	_chunk_roads = payload.get("roads", {}) as Dictionary
+	_chunk_parks = payload.get("parks", {}) as Dictionary
+	_chunk_water = payload.get("water", {}) as Dictionary
+	_fetched_osm_blocks.clear()
+	_pending_osm_blocks.clear()
+	if is_live_val:
+		_fetched_osm_blocks[Vector2i(0, 0)] = true
 	_dem_tiles = payload.get("dem_tiles", {}) as Dictionary
 	_fixture_dem_img = payload.get("fix_dem", null) as Image
 	_base_elev_offset_m = float(payload.get("base_offset", 0.0))
@@ -428,8 +484,15 @@ func _apply_loaded_location(payload: Dictionary) -> void:
 	_gps_ref_proj = GeoProjection.new(current_lat_deg, current_lon_deg, 0.0)
 	doorstep_local_pos = payload.get("doorstep", Vector3(96.3, 0.2, 106.0)) as Vector3
 	last_status_text = str(payload.get("status_msg", DEFAULT_LABEL))
+	is_live_osm = is_live_val
 	is_loading = false
-	location_ready.emit(last_status_text, bool(payload.get("is_live", false)))
+	if is_err_val:
+		last_error_message = str(payload.get("err_detail", "Unable to reach Overpass API"))
+		location_failed.emit("Live OpenStreetMap Unavailable", last_error_message)
+		location_ready.emit("OSM Error · Retry [Tab]", false)
+	else:
+		last_error_message = ""
+		location_ready.emit(last_status_text, is_live_osm)
 
 
 func provide_chunk_data(chunk: Vector2i) -> Dictionary:
@@ -441,6 +504,8 @@ func provide_chunk_data(chunk: Vector2i) -> Dictionary:
 	var dem_tiles_copy: Dictionary = _dem_tiles.duplicate()
 	var b_list: Array = _chunk_buildings.get(chunk, []) as Array
 	var r_list: Array = _chunk_roads.get(chunk, []) as Array
+	var p_list: Array = _chunk_parks.get(chunk, []) as Array
+	var w_list: Array = _chunk_water.get(chunk, []) as Array
 	var proj_ref: GeoProjection = geo_proj
 	var base_off: float = _base_elev_offset_m
 	var psx: float = _plane_sx
@@ -491,6 +556,8 @@ func provide_chunk_data(chunk: Vector2i) -> Dictionary:
 		"heights": heights,
 		"buildings": b_list.duplicate(),
 		"roads": r_list.duplicate(),
+		"parks": p_list.duplicate(),
+		"water_polys": w_list.duplicate(),
 		"weekday": weekday,
 		"minute_of_day": minute_of_day,
 		"is_holiday": false,
@@ -639,7 +706,11 @@ func _bucket_elements_into_chunks(
 	raw_r: Array,
 	shift: Vector2,
 	out_b: Dictionary,
-	out_r: Dictionary
+	out_r: Dictionary,
+	raw_parks: Array = [],
+	raw_water: Array = [],
+	out_parks: Dictionary = {},
+	out_water: Dictionary = {}
 ) -> void:
 	for b_v: Variant in raw_b:
 		var b: Dictionary = (b_v as Dictionary).duplicate()
@@ -650,8 +721,8 @@ func _bucket_elements_into_chunks(
 		for p: Vector2 in fp:
 			centroid += p + shift
 		centroid /= float(fp.size())
-		var cx: int = clampi(floori(centroid.x / GeoProjection.CHUNK_SIZE_M), -1, 1)
-		var cz: int = clampi(floori(centroid.y / GeoProjection.CHUNK_SIZE_M), -1, 1)
+		var cx: int = floori(centroid.x / GeoProjection.CHUNK_SIZE_M)
+		var cz: int = floori(centroid.y / GeoProjection.CHUNK_SIZE_M)
 		var key: Vector2i = Vector2i(cx, cz)
 		var chunk_origin: Vector2 = Vector2(float(cx) * GeoProjection.CHUNK_SIZE_M, float(cz) * GeoProjection.CHUNK_SIZE_M)
 		var local_fp: PackedVector2Array = PackedVector2Array()
@@ -664,23 +735,77 @@ func _bucket_elements_into_chunks(
 		(out_b[key] as Array).append(b)
 
 	for r_v: Variant in raw_r:
-		var r: Dictionary = (r_v as Dictionary).duplicate()
-		var pts: PackedVector2Array = r.get("points_enu", PackedVector2Array()) as PackedVector2Array
+		var r_orig: Dictionary = r_v as Dictionary
+		var pts: PackedVector2Array = r_orig.get("points_enu", PackedVector2Array()) as PackedVector2Array
 		if pts.size() < 2:
 			continue
-		var mid: Vector2 = pts[pts.size() / 2] + shift
-		var cx: int = clampi(floori(mid.x / GeoProjection.CHUNK_SIZE_M), -1, 1)
-		var cz: int = clampi(floori(mid.y / GeoProjection.CHUNK_SIZE_M), -1, 1)
+		var rmin: Vector2 = Vector2(INF, INF)
+		var rmax: Vector2 = Vector2(-INF, -INF)
+		for p: Vector2 in pts:
+			var wp: Vector2 = p + shift
+			rmin = rmin.min(wp)
+			rmax = rmax.max(wp)
+		var min_cx: int = floori((rmin.x - 12.0) / GeoProjection.CHUNK_SIZE_M)
+		var max_cx: int = floori((rmax.x + 12.0) / GeoProjection.CHUNK_SIZE_M)
+		var min_cz: int = floori((rmin.y - 12.0) / GeoProjection.CHUNK_SIZE_M)
+		var max_cz: int = floori((rmax.y + 12.0) / GeoProjection.CHUNK_SIZE_M)
+		for cz: int in range(min_cz, max_cz + 1):
+			for cx: int in range(min_cx, max_cx + 1):
+				var key: Vector2i = Vector2i(cx, cz)
+				var chunk_origin: Vector2 = Vector2(float(cx) * GeoProjection.CHUNK_SIZE_M, float(cz) * GeoProjection.CHUNK_SIZE_M)
+				var local_pts: PackedVector2Array = PackedVector2Array()
+				local_pts.resize(pts.size())
+				for i: int in range(pts.size()):
+					local_pts[i] = (pts[i] + shift) - chunk_origin
+				var r_copy: Dictionary = r_orig.duplicate()
+				r_copy["points_enu"] = local_pts
+				if not out_r.has(key):
+					out_r[key] = []
+				(out_r[key] as Array).append(r_copy)
+
+	for pk_v: Variant in raw_parks:
+		var pk: Dictionary = (pk_v as Dictionary).duplicate()
+		var fp: PackedVector2Array = pk.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
+		if fp.size() < 3:
+			continue
+		var centroid: Vector2 = Vector2.ZERO
+		for p: Vector2 in fp:
+			centroid += p + shift
+		centroid /= float(fp.size())
+		var cx: int = floori(centroid.x / GeoProjection.CHUNK_SIZE_M)
+		var cz: int = floori(centroid.y / GeoProjection.CHUNK_SIZE_M)
 		var key: Vector2i = Vector2i(cx, cz)
 		var chunk_origin: Vector2 = Vector2(float(cx) * GeoProjection.CHUNK_SIZE_M, float(cz) * GeoProjection.CHUNK_SIZE_M)
-		var local_pts: PackedVector2Array = PackedVector2Array()
-		local_pts.resize(pts.size())
-		for i: int in range(pts.size()):
-			local_pts[i] = (pts[i] + shift) - chunk_origin
-		r["points_enu"] = local_pts
-		if not out_r.has(key):
-			out_r[key] = []
-		(out_r[key] as Array).append(r)
+		var local_fp: PackedVector2Array = PackedVector2Array()
+		local_fp.resize(fp.size())
+		for i: int in range(fp.size()):
+			local_fp[i] = (fp[i] + shift) - chunk_origin
+		pk["footprint_enu"] = local_fp
+		if not out_parks.has(key):
+			out_parks[key] = []
+		(out_parks[key] as Array).append(pk)
+
+	for wt_v: Variant in raw_water:
+		var wt: Dictionary = (wt_v as Dictionary).duplicate()
+		var fp: PackedVector2Array = wt.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
+		if fp.size() < 3:
+			continue
+		var centroid: Vector2 = Vector2.ZERO
+		for p: Vector2 in fp:
+			centroid += p + shift
+		centroid /= float(fp.size())
+		var cx: int = floori(centroid.x / GeoProjection.CHUNK_SIZE_M)
+		var cz: int = floori(centroid.y / GeoProjection.CHUNK_SIZE_M)
+		var key: Vector2i = Vector2i(cx, cz)
+		var chunk_origin: Vector2 = Vector2(float(cx) * GeoProjection.CHUNK_SIZE_M, float(cz) * GeoProjection.CHUNK_SIZE_M)
+		var local_fp: PackedVector2Array = PackedVector2Array()
+		local_fp.resize(fp.size())
+		for i: int in range(fp.size()):
+			local_fp[i] = (fp[i] + shift) - chunk_origin
+		wt["footprint_enu"] = local_fp
+		if not out_water.has(key):
+			out_water[key] = []
+		(out_water[key] as Array).append(wt)
 
 
 func _generate_procedural_district(reg_id: String) -> void:
@@ -921,4 +1046,404 @@ func get_live_location_context(local_pos: Vector3, origin_offset: Vector2i = Vec
 		"near_poi": near_poi,
 		"tz_hours": tz_hours,
 		"local_unix": local_unix,
+	}
+
+
+static func _chunk_bounds_to_blocks(c: Vector2i) -> Array[Vector2i]:
+	var x0: float = float(c.x) * 200.0 + 10.0
+	var z0: float = float(c.y) * 200.0 + 10.0
+	var x1: float = float(c.x) * 200.0 + 190.0
+	var z1: float = float(c.y) * 200.0 + 190.0
+	var bx0: int = floori((x0 + 100.0) / 400.0)
+	var bz0: int = floori((z0 + 100.0) / 400.0)
+	var bx1: int = floori((x1 + 100.0) / 400.0)
+	var bz1: int = floori((z1 + 100.0) / 400.0)
+	var out: Array[Vector2i] = []
+	for bz: int in range(bz0, bz1 + 1):
+		for bx: int in range(bx0, bx1 + 1):
+			var b: Vector2i = Vector2i(bx, bz)
+			if not out.has(b):
+				out.append(b)
+	return out
+
+
+func request_stream_around_chunk(center_chunk: Vector2i) -> void:
+	if not is_live_osm or offline_mode or use_ci_fixture or geo_proj == null:
+		return
+	var missing: Array[Vector2i] = []
+	_cache_mutex.lock()
+	for dz: int in [-1, 0, 1]:
+		for dx: int in [-1, 0, 1]:
+			var c: Vector2i = center_chunk + Vector2i(dx, dz)
+			var blocks: Array[Vector2i] = _chunk_bounds_to_blocks(c)
+			for b: Vector2i in blocks:
+				if not _fetched_osm_blocks.has(b) and not _pending_osm_blocks.has(b) and not missing.has(b):
+					missing.append(b)
+					if missing.size() >= 2:
+						break
+			if missing.size() >= 2:
+				break
+		if missing.size() >= 2:
+			break
+	for b: Vector2i in missing:
+		_pending_osm_blocks[b] = true
+	var gen: int = _load_generation
+	var proj: GeoProjection = geo_proj
+	var lat0: float = current_lat_deg
+	var lon0: float = current_lon_deg
+	_cache_mutex.unlock()
+
+	for b: Vector2i in missing:
+		WorkerThreadPool.add_task(_worker_stream_osm_block.bind(b, gen, proj, lat0, lon0))
+
+
+func _worker_stream_osm_block(b: Vector2i, gen: int, proj: GeoProjection, lat0: float, lon0: float) -> void:
+	var min_x: float = float(b.x) * 400.0 - 100.0 - 20.0
+	var max_x: float = float(b.x) * 400.0 + 300.0 + 20.0
+	var min_z: float = float(b.y) * 400.0 - 100.0 - 20.0
+	var max_z: float = float(b.y) * 400.0 + 300.0 + 20.0
+
+	var sw: Dictionary = proj.enu_to_wgs84(Vector3(min_x - 100.0, 0.0, max_z - 100.0))
+	var ne: Dictionary = proj.enu_to_wgs84(Vector3(max_x - 100.0, 0.0, min_z - 100.0))
+	var south: float = float(sw.get("lat", lat0))
+	var west: float = float(sw.get("lon", lon0))
+	var north: float = float(ne.get("lat", lat0))
+	var east: float = float(ne.get("lon", lon0))
+
+	var http: RateLimitedHttp = RateLimitedHttp.new()
+	http.min_interval_ms = 1200
+
+	var osm_cache_dir: String = XdgPaths.get_cache_dir().path_join("raw_osm")
+	var cache_path: String = osm_cache_dir.path_join("stream_%.4f_%.4f_%d_%d.json" % [lat0, lon0, b.x, b.y])
+	var osm_text: String = ""
+	var osm_ok: bool = false
+	if FileAccess.file_exists(cache_path):
+		osm_text = FileAccess.get_file_as_string(cache_path)
+		var chk_cached: Variant = JSON.parse_string(osm_text)
+		if chk_cached is Dictionary and (chk_cached as Dictionary).has("elements"):
+			osm_ok = true
+		else:
+			osm_text = ""
+	if not osm_ok:
+		var query: String = OverpassClient.build_bbox_query(south, west, north, east)
+		var osm_headers: PackedStringArray = PackedStringArray(["Content-Type: application/x-www-form-urlencoded"])
+		var osm_body: String = "data=" + query.uri_encode()
+		var endpoints: PackedStringArray = PackedStringArray([
+			"https://overpass-api.de/api/interpreter",
+			"https://overpass.kumi.systems/api/interpreter",
+			"https://overpass.openstreetmap.fr/api/interpreter",
+		])
+		for ep: String in endpoints:
+			var resp: Dictionary = http.fetch_sync(ep, HTTPClient.METHOD_POST, osm_body, osm_headers, 15000)
+			if bool(resp.get("ok", false)):
+				var candidate: String = (resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
+				if not candidate.is_empty():
+					var parsed_chk: Variant = JSON.parse_string(candidate)
+					if parsed_chk is Dictionary and (parsed_chk as Dictionary).has("elements"):
+						osm_text = candidate
+						osm_ok = true
+						DirAccess.make_dir_recursive_absolute(osm_cache_dir)
+						var f: FileAccess = FileAccess.open(cache_path, FileAccess.WRITE)
+						if f != null:
+							f.store_string(osm_text)
+							f.close()
+						break
+
+	var new_dem_tiles: Dictionary = {}
+	var raw_dem_dir: String = XdgPaths.get_cache_dir().path_join("raw_dem")
+	var s_nw: PackedFloat64Array = GeoProjection.latlon_to_slippy_f64(north, west, TerrariumDemClient.TILE_ZOOM)
+	var s_se: PackedFloat64Array = GeoProjection.latlon_to_slippy_f64(south, east, TerrariumDemClient.TILE_ZOOM)
+	var tx_min: int = floori(minf(s_nw[0], s_se[0]))
+	var tx_max: int = floori(maxf(s_nw[0], s_se[0]))
+	var ty_min: int = floori(minf(s_nw[1], s_se[1]))
+	var ty_max: int = floori(maxf(s_nw[1], s_se[1]))
+	for ty: int in range(ty_min, ty_max + 1):
+		for tx: int in range(tx_min, tx_max + 1):
+			var tkey: Vector2i = Vector2i(tx, ty)
+			_cache_mutex.lock()
+			var has_tile: bool = _dem_tiles.has(tkey)
+			_cache_mutex.unlock()
+			if has_tile:
+				continue
+			var dem_cache_path: String = raw_dem_dir.path_join("15_%d_%d.png" % [tx, ty])
+			var dem_bytes: PackedByteArray = PackedByteArray()
+			if FileAccess.file_exists(dem_cache_path):
+				dem_bytes = FileAccess.get_file_as_bytes(dem_cache_path)
+			else:
+				var dem_url: String = TerrariumDemClient.TILE_URL_TEMPLATE % [tx, ty]
+				var dresp: Dictionary = http.fetch_sync(dem_url, HTTPClient.METHOD_GET, "", PackedStringArray(), 8000)
+				if bool(dresp.get("ok", false)):
+					dem_bytes = dresp.get("body", PackedByteArray()) as PackedByteArray
+					if not dem_bytes.is_empty():
+						DirAccess.make_dir_recursive_absolute(raw_dem_dir)
+						var df: FileAccess = FileAccess.open(dem_cache_path, FileAccess.WRITE)
+						if df != null:
+							df.store_buffer(dem_bytes)
+							df.close()
+			if not dem_bytes.is_empty():
+				var img: Image = TerrariumDemClient.decode_png_buffer(dem_bytes)
+				if img != null:
+					new_dem_tiles[tkey] = img
+
+	var out_b: Dictionary = {}
+	var out_r: Dictionary = {}
+	var out_parks: Dictionary = {}
+	var out_water: Dictionary = {}
+	var new_pois: Array[Dictionary] = []
+	if osm_ok and not osm_text.is_empty():
+		var parsed: Dictionary = OverpassClient.parse_overpass_json(osm_text, proj, Vector2i.ZERO)
+		var raw_b: Array = parsed.get("buildings", []) as Array
+		var raw_r: Array = parsed.get("roads", []) as Array
+		var raw_pk: Array = parsed.get("parks", []) as Array
+		var raw_wt: Array = parsed.get("water_polys", []) as Array
+		var raw_p: Array = parsed.get("pois", []) as Array
+		_bucket_elements_into_chunks(raw_b, raw_r, Vector2(100.0, 100.0), out_b, out_r, raw_pk, raw_wt, out_parks, out_water)
+		for pv: Variant in raw_p:
+			if pv is Dictionary:
+				var pd: Dictionary = (pv as Dictionary).duplicate()
+				var pos: Vector3 = pd.get("pos_enu", Vector3.ZERO) as Vector3
+				pd["pos_enu"] = pos + Vector3(100.0, 0.0, 100.0)
+				new_pois.append(pd)
+
+	_on_stream_block_ready.call_deferred({
+		"block": b,
+		"gen": gen,
+		"buildings": out_b,
+		"roads": out_r,
+		"parks": out_parks,
+		"water": out_water,
+		"pois": new_pois,
+		"dem_tiles": new_dem_tiles,
+	})
+
+
+func _on_stream_block_ready(payload: Dictionary) -> void:
+	var b: Vector2i = payload.get("block", Vector2i.ZERO) as Vector2i
+	if int(payload.get("gen", -1)) != _load_generation:
+		return
+
+	var affected_map: Dictionary = {}
+	_cache_mutex.lock()
+	_pending_osm_blocks.erase(b)
+	_fetched_osm_blocks[b] = true
+
+	var new_dem: Dictionary = payload.get("dem_tiles", {}) as Dictionary
+	for tkey: Variant in new_dem.keys():
+		if not _dem_tiles.has(tkey):
+			_dem_tiles[tkey] = new_dem[tkey]
+
+	var b_in: Dictionary = payload.get("buildings", {}) as Dictionary
+	for ck: Variant in b_in.keys():
+		affected_map[ck] = true
+		if not _chunk_buildings.has(ck):
+			_chunk_buildings[ck] = []
+		var dst: Array = _chunk_buildings[ck] as Array
+		var existing_ids: Dictionary = {}
+		for item: Variant in dst:
+			if item is Dictionary:
+				existing_ids[(item as Dictionary).get("id", -1)] = true
+		for item: Variant in (b_in[ck] as Array):
+			if item is Dictionary:
+				var eid: Variant = (item as Dictionary).get("id", -1)
+				if not existing_ids.has(eid):
+					existing_ids[eid] = true
+					dst.append(item)
+
+	var r_in: Dictionary = payload.get("roads", {}) as Dictionary
+	for ck: Variant in r_in.keys():
+		affected_map[ck] = true
+		if not _chunk_roads.has(ck):
+			_chunk_roads[ck] = []
+		var dst_r: Array = _chunk_roads[ck] as Array
+		var existing_r_ids: Dictionary = {}
+		for item: Variant in dst_r:
+			if item is Dictionary:
+				existing_r_ids[(item as Dictionary).get("id", -1)] = true
+		for item: Variant in (r_in[ck] as Array):
+			if item is Dictionary:
+				var eid_r: Variant = (item as Dictionary).get("id", -1)
+				if not existing_r_ids.has(eid_r):
+					existing_r_ids[eid_r] = true
+					dst_r.append(item)
+
+	var pk_in: Dictionary = payload.get("parks", {}) as Dictionary
+	for ck: Variant in pk_in.keys():
+		affected_map[ck] = true
+		if not _chunk_parks.has(ck):
+			_chunk_parks[ck] = []
+		var dst_pk: Array = _chunk_parks[ck] as Array
+		var existing_pk_ids: Dictionary = {}
+		for item: Variant in dst_pk:
+			if item is Dictionary:
+				existing_pk_ids[(item as Dictionary).get("id", -1)] = true
+		for item: Variant in (pk_in[ck] as Array):
+			if item is Dictionary:
+				var eid_pk: Variant = (item as Dictionary).get("id", -1)
+				if not existing_pk_ids.has(eid_pk):
+					existing_pk_ids[eid_pk] = true
+					dst_pk.append(item)
+
+	var wt_in: Dictionary = payload.get("water", {}) as Dictionary
+	for ck: Variant in wt_in.keys():
+		affected_map[ck] = true
+		if not _chunk_water.has(ck):
+			_chunk_water[ck] = []
+		var dst_wt: Array = _chunk_water[ck] as Array
+		var existing_wt_ids: Dictionary = {}
+		for item: Variant in dst_wt:
+			if item is Dictionary:
+				existing_wt_ids[(item as Dictionary).get("id", -1)] = true
+		for item: Variant in (wt_in[ck] as Array):
+			if item is Dictionary:
+				var eid_wt: Variant = (item as Dictionary).get("id", -1)
+				if not existing_wt_ids.has(eid_wt):
+					existing_wt_ids[eid_wt] = true
+					dst_wt.append(item)
+
+	for ck: Variant in affected_map.keys():
+		_chunk_cache.erase(ck)
+	_cache_mutex.unlock()
+
+	var existing_poi_ids: Dictionary = {}
+	for p_v: Variant in current_pois:
+		if p_v is Dictionary:
+			existing_poi_ids[(p_v as Dictionary).get("id", -1)] = true
+	var new_pois: Array = payload.get("pois", []) as Array
+	for p_v: Variant in new_pois:
+		if p_v is Dictionary:
+			var pid: Variant = (p_v as Dictionary).get("id", -1)
+			if not existing_poi_ids.has(pid):
+				existing_poi_ids[pid] = true
+				current_pois.append(p_v as Dictionary)
+
+	var affected_chunks: Array = affected_map.keys()
+	if not affected_chunks.is_empty():
+		chunks_streamed.emit(affected_chunks)
+
+
+func get_nearby_interactables(local_pos: Vector3, origin_offset: Vector2i = Vector2i.ZERO, radius_m: float = 16.0) -> Array[Dictionary]:
+	var dt: Dictionary = Time.get_datetime_dict_from_unix_time(target_unix_utc)
+	var wd: int = (int(dt.get("weekday", 0)) + 6) % 7
+	var min_of_day: int = int(dt.get("hour", 12)) * 60 + int(dt.get("minute", 0))
+	var off_xz: Vector3 = Vector3(float(origin_offset.x) * 200.0, 0.0, float(origin_offset.y) * 200.0)
+	var out: Array[Dictionary] = []
+	for p_v: Variant in current_pois:
+		if not (p_v is Dictionary):
+			continue
+		var pd: Dictionary = p_v as Dictionary
+		var pos_enu: Vector3 = pd.get("pos_enu", Vector3.ZERO) as Vector3
+		var pos_local: Vector3 = pos_enu - off_xz
+		var dist_m: float = Vector2(local_pos.x, local_pos.z).distance_to(Vector2(pos_local.x, pos_local.z))
+		if dist_m > radius_m:
+			continue
+		var oh: String = str(pd.get("opening_hours", ""))
+		var eval_res: Dictionary = OpeningHoursParser.evaluate(oh, wd, min_of_day, false)
+		var open_state: String = str(eval_res.get("state", "unknown"))
+		var is_open: bool = open_state != "closed"
+		out.append({
+			"id": pd.get("id", 0),
+			"name": str(pd.get("name", "")),
+			"poi_type": str(pd.get("poi_type", pd.get("amenity", "poi"))),
+			"pos_local": pos_local,
+			"dist_m": dist_m,
+			"open_state": open_state,
+			"is_open": is_open,
+			"opening_hours": oh,
+		})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.get("dist_m", 0.0)) < float(b.get("dist_m", 0.0)))
+	return out
+
+
+func get_minimap_snapshot(local_pos: Vector3, origin_offset: Vector2i = Vector2i.ZERO, radius_m: float = 110.0) -> Dictionary:
+	var player_abs_xz: Vector2 = Vector2(
+		local_pos.x + float(origin_offset.x) * 200.0,
+		local_pos.z + float(origin_offset.y) * 200.0
+	)
+	var center_cx: int = floori(player_abs_xz.x / 200.0)
+	var center_cz: int = floori(player_abs_xz.y / 200.0)
+	var r_sq: float = radius_m * radius_m
+
+	var roads_out: Array[Dictionary] = []
+	var buildings_out: Array[Dictionary] = []
+	var parks_out: Array[Dictionary] = []
+	var water_out: Array[Dictionary] = []
+	var pois_out: Array[Dictionary] = []
+
+	_cache_mutex.lock()
+	for dz: int in [-1, 0, 1]:
+		for dx: int in [-1, 0, 1]:
+			var ck: Vector2i = Vector2i(center_cx + dx, center_cz + dz)
+			var c_origin: Vector2 = Vector2(float(ck.x) * 200.0, float(ck.y) * 200.0)
+
+			for r_v: Variant in (_chunk_roads.get(ck, []) as Array):
+				if r_v is Dictionary:
+					var rd: Dictionary = r_v as Dictionary
+					var pts: PackedVector2Array = rd.get("points_enu", PackedVector2Array()) as PackedVector2Array
+					if pts.size() >= 2:
+						var rel: PackedVector2Array = PackedVector2Array()
+						rel.resize(pts.size())
+						for i: int in range(pts.size()):
+							rel[i] = (pts[i] + c_origin) - player_abs_xz
+						roads_out.append({"pts": rel, "width": float(rd.get("width_m", 4.0))})
+
+			for b_v: Variant in (_chunk_buildings.get(ck, []) as Array):
+				if b_v is Dictionary:
+					var bd: Dictionary = b_v as Dictionary
+					var fp: PackedVector2Array = bd.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
+					if fp.size() >= 3:
+						var rel_b: PackedVector2Array = PackedVector2Array()
+						rel_b.resize(fp.size())
+						for i: int in range(fp.size()):
+							rel_b[i] = (fp[i] + c_origin) - player_abs_xz
+						buildings_out.append({"pts": rel_b})
+
+			for pk_v: Variant in (_chunk_parks.get(ck, []) as Array):
+				if pk_v is Dictionary:
+					var pkd: Dictionary = pk_v as Dictionary
+					var fp_pk: PackedVector2Array = pkd.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
+					if fp_pk.size() >= 3:
+						var rel_pk: PackedVector2Array = PackedVector2Array()
+						rel_pk.resize(fp_pk.size())
+						for i: int in range(fp_pk.size()):
+							rel_pk[i] = (fp_pk[i] + c_origin) - player_abs_xz
+						parks_out.append({"pts": rel_pk})
+
+			for wt_v: Variant in (_chunk_water.get(ck, []) as Array):
+				if wt_v is Dictionary:
+					var wtd: Dictionary = wt_v as Dictionary
+					var fp_wt: PackedVector2Array = wtd.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
+					if fp_wt.size() >= 3:
+						var rel_wt: PackedVector2Array = PackedVector2Array()
+						rel_wt.resize(fp_wt.size())
+						for i: int in range(fp_wt.size()):
+							rel_wt[i] = (fp_wt[i] + c_origin) - player_abs_xz
+						water_out.append({"pts": rel_wt})
+	_cache_mutex.unlock()
+
+	var dt: Dictionary = Time.get_datetime_dict_from_unix_time(target_unix_utc)
+	var wd: int = (int(dt.get("weekday", 0)) + 6) % 7
+	var min_of_day: int = int(dt.get("hour", 12)) * 60 + int(dt.get("minute", 0))
+	for p_v: Variant in current_pois:
+		if not (p_v is Dictionary):
+			continue
+		var pd: Dictionary = p_v as Dictionary
+		var ppos: Vector3 = pd.get("pos_enu", Vector3.ZERO) as Vector3
+		var rel_p: Vector2 = Vector2(ppos.x, ppos.z) - player_abs_xz
+		if rel_p.length_squared() <= r_sq:
+			var oh: String = str(pd.get("opening_hours", ""))
+			var eval_res: Dictionary = OpeningHoursParser.evaluate(oh, wd, min_of_day, false)
+			var is_open: bool = str(eval_res.get("state", "unknown")) != "closed"
+			pois_out.append({
+				"pos": rel_p,
+				"is_open": is_open,
+				"name": str(pd.get("name", "")),
+				"type": str(pd.get("poi_type", pd.get("amenity", "poi"))),
+			})
+
+	return {
+		"roads": roads_out,
+		"buildings": buildings_out,
+		"parks": parks_out,
+		"water": water_out,
+		"pois": pois_out,
 	}

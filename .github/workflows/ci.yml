@@ -35,6 +35,15 @@ jobs:
             libxkbcommon0 \
             libfontconfig1
 
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Cache Godot 4.7.2-stable, export templates, gdUnit4 v6.2.3, and appimagetool 1.9.1
         id: cache-toolchain
         uses: actions/cache@v4
@@ -304,6 +313,46 @@ jobs:
             ./build/StepOut-x86_64.AppImage --appimage-extract-and-run \
             --audio-driver Dummy -- --ci-switch-test --out-dir="${PWD}/ci_artifacts/appimage_check"
 
+      - name: Export and verify Android debug APK
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.android" "${HOME}/.config/godot" build
+          if [ ! -f "${HOME}/.android/debug.keystore" ]; then
+            keytool -genkey -v -keystore "${HOME}/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" -noprompt
+          fi
+          cat > "${HOME}/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/debug_keystore = "${HOME}/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+          cp "${HOME}/.config/godot/editor_settings-4.tres" "${HOME}/.config/godot/editor_settings-4.7.tres"
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey \
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android \
+            godot --headless --path . --export-debug "Android" build/StepOut-android.apk
+          python3 - <<'PY'
+          import pathlib
+          import sys
+          import zipfile
+
+          apk = pathlib.Path("build/StepOut-android.apk")
+          assert apk.is_file(), f"Missing APK: {apk}"
+          sz = apk.stat().st_size
+          print(f"Android APK size: {sz} bytes")
+          assert sz > 5 * 1024 * 1024, f"APK too small: {sz} bytes"
+          with zipfile.ZipFile(apk, "r") as zf:
+              names = set(zf.namelist())
+              assert "AndroidManifest.xml" in names, "APK missing AndroidManifest.xml"
+              assert "classes.dex" in names, "APK missing classes.dex"
+          print("Android APK verified successfully.")
+          PY
 
       - name: Upload CI artifacts and Linux packages
         if: always()
@@ -315,3 +364,4 @@ jobs:
             reports/
             build/StepOut-linux-x86_64.tar.xz
             build/StepOut-x86_64.AppImage
+            build/StepOut-android.apk

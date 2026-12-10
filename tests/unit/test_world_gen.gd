@@ -84,3 +84,36 @@ func test_chunk_streamer_rings_rebase_and_zero_orphans() -> void:
 
 	streamer.shutdown()
 	streamer.free()
+
+
+func test_building_hillside_foundation_no_floating_gap() -> void:
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	heights.resize(33 * 33)
+	for gz: int in range(33):
+		for gx: int in range(33):
+			# Sloped terrain dropping 4.0m across X (from 10.0m at x=0 to 6.0m at x=200)
+			var t: float = float(gx) / 32.0
+			heights[gz * 33 + gx] = 10.0 - 4.0 * t
+
+	var bldg: Dictionary = {
+		"footprint_enu": PackedVector2Array([
+			Vector2(90.0, 90.0),
+			Vector2(110.0, 90.0),
+			Vector2(110.0, 110.0),
+			Vector2(90.0, 110.0),
+		]),
+		"height_m": 12.0,
+		"levels": 4,
+	}
+	var bldg_res: Dictionary = BuildingMeshBuilder.build_chunk_buildings_buffers([bldg], heights, Vector3.ZERO)
+	var bldg_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(bldg_res.get("mesh_buffers", {}), true)
+	var verts: PackedVector3Array = bldg_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	assert_int(verts.size()).is_greater(0)
+
+	var min_vert_y: float = INF
+	for v: Vector3 in verts:
+		min_vert_y = minf(min_vert_y, v.y)
+
+	# Terrain at x=110 (t = 110/200 = 0.55) is 10.0 - 4.0*0.55 = 7.8m
+	var min_corner_y: float = 10.0 - 4.0 * (110.0 / 200.0)
+	assert_float(min_vert_y).is_less_equal(min_corner_y - 1.0)

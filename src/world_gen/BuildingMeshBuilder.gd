@@ -157,9 +157,18 @@ static func build_chunk_buildings_buffers(
 		var half_ext: Vector2 = obb["half_extents"]
 		var yaw: float = float(obb["yaw"])
 
-		var base_y: float = TerrainMeshBuilder.sample_heightgrid_bilinear(
+		var center_y: float = TerrainMeshBuilder.sample_heightgrid_bilinear(
 			heights, center_xz.x, center_xz.y, chunk_origin_local, chunk_size_m
 		)
+		var min_base_y: float = center_y
+		var max_base_y: float = center_y
+		for p: Vector2 in fp:
+			var py: float = TerrainMeshBuilder.sample_heightgrid_bilinear(
+				heights, p.x, p.y, chunk_origin_local, chunk_size_m
+			)
+			min_base_y = minf(min_base_y, py)
+			max_base_y = maxf(max_base_y, py)
+		var wall_base_y: float = max_base_y
 		var height_m: float = clampf(float(b.get("height_m", 6.2)), 2.5, 160.0)
 		var roof_shape: String = String(b.get("roof_shape", "flat")).to_lower()
 		var osm_id: int = int(b.get("id", b.get("osm_id", 0)))
@@ -180,14 +189,16 @@ static func build_chunk_buildings_buffers(
 		var base_rgb: Color = _resolve_building_color(b, osm_id)
 		var bay_width_m: float = 2.6 + (float(abs(osm_id) % 13) / 12.0) * 1.2
 
-		_append_building_walls(fp, base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices, bay_width_m)
+		_append_building_walls(fp, wall_base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices, bay_width_m)
 
-		# Deep grounded foundation plinth (-2.4m skirt, +0.34m sill so slopes never float & cafe doors stay clear)
-		if height_m >= 3.5:
+		# Deep grounded foundation plinth (min_base_y - 2.2 up to wall_base_y + 0.40 so slopes never float)
+		if height_m >= 3.5 or (max_base_y - min_base_y) > 0.15:
 			var plinth_fp: PackedVector2Array = _offset_polygon_outward(fp, 0.10)
 			var plinth_col: Color = Color(base_rgb.r * 0.76, base_rgb.g * 0.76, base_rgb.b * 0.76, 0.78)
+			var plinth_bottom_y: float = min_base_y - 2.2
+			var plinth_h: float = (wall_base_y + 0.40) - plinth_bottom_y
 			_append_extruded_band(
-				plinth_fp, base_y - 2.4, 2.74, plinth_col, roof_uv2,
+				plinth_fp, plinth_bottom_y, plinth_h, plinth_col, roof_uv2,
 				verts, normals, uvs, uv2s, colors, indices, false
 			)
 
@@ -195,12 +206,12 @@ static func build_chunk_buildings_buffers(
 		var cornice_fp: PackedVector2Array = _offset_polygon_outward(fp, 0.26)
 		var cornice_col: Color = Color(base_rgb.r * 0.88, base_rgb.g * 0.88, base_rgb.b * 0.88, 0.90)
 		_append_extruded_band(
-			cornice_fp, base_y + height_m - 0.32, 0.32, cornice_col, roof_uv2,
+			cornice_fp, wall_base_y + height_m - 0.32, 0.32, cornice_col, roof_uv2,
 			verts, normals, uvs, uv2s, colors, indices
 		)
 
 		if roof_shape == "gabled" and fp.size() <= 8:
-			_append_gabled_roof(obb, base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
+			_append_gabled_roof(obb, wall_base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
 		else:
 			# Rooftop Mechanical HVAC Box on flat roofs >= 8.0m (cornice already caps flat roof)
 			if height_m >= 8.0 and half_ext.x >= 2.0 and half_ext.y >= 2.0:
@@ -209,7 +220,7 @@ static func build_chunk_buildings_buffers(
 				var uy: Vector2 = Vector2(-ux.y, ux.x)
 				var hvac_offset: Vector2 = ux * (half_ext.x * 0.35) + uy * (half_ext.y * 0.25)
 				_append_oriented_box(
-					Vector3(center_xz.x + hvac_offset.x, base_y + height_m + 0.60, center_xz.y + hvac_offset.y),
+					Vector3(center_xz.x + hvac_offset.x, wall_base_y + height_m + 0.60, center_xz.y + hvac_offset.y),
 					Vector3(1.8, 1.2, 2.2),
 					yaw,
 					hvac_col,
@@ -226,7 +237,7 @@ static func build_chunk_buildings_buffers(
 			var awning_pos: Vector2 = center_xz + uy_a * (half_ext.y + 0.60)
 			var awning_w: float = maxf(2.2, minf(half_ext.x * 1.4, 8.0))
 			_append_oriented_box(
-				Vector3(awning_pos.x, base_y + 3.0, awning_pos.y),
+				Vector3(awning_pos.x, wall_base_y + 3.0, awning_pos.y),
 				Vector3(awning_w, 0.25, 1.2),
 				yaw,
 				awning_col,
@@ -234,11 +245,13 @@ static func build_chunk_buildings_buffers(
 				verts, normals, uvs, uv2s, colors, indices
 			)
 
-		_append_impostor_prism(center_xz, half_ext, yaw, base_y, height_m, base_rgb, imp_verts, imp_normals, imp_uvs, imp_colors, imp_indices)
+		_append_impostor_prism(center_xz, half_ext, yaw, wall_base_y, height_m, base_rgb, imp_verts, imp_normals, imp_uvs, imp_colors, imp_indices)
 
+		var col_min_y: float = min_base_y - 1.0
+		var col_max_y: float = wall_base_y + height_m
 		colliders.append({
-			"center": Vector3(center_xz.x, base_y + height_m * 0.5, center_xz.y),
-			"size": Vector3(half_ext.x * 2.0, height_m, half_ext.y * 2.0),
+			"center": Vector3(center_xz.x, (col_min_y + col_max_y) * 0.5, center_xz.y),
+			"size": Vector3(half_ext.x * 2.0, maxf(col_max_y - col_min_y, 1.0), half_ext.y * 2.0),
 			"yaw": yaw,
 		})
 

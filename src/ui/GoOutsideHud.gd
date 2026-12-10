@@ -3,6 +3,10 @@ extends CanvasLayer
 
 signal step_out_requested(lat: float, lon: float, unix_utc: int, offline: bool, preset_idx: int)
 signal modal_toggled(is_open: bool)
+signal retry_live_osm_requested
+signal fallback_offline_requested
+signal interact_pressed
+signal touch_mode_toggled(enabled: bool)
 
 @export var default_lat: float = 48.8566
 @export var default_lon: float = 2.3522
@@ -15,6 +19,7 @@ var _theme: Theme
 var _top_left_panel: PanelContainer
 var _street_label: Label
 var _place_gps_label: Label
+var _explorer_label: Label
 
 # Top-center compass & weather pill
 var _top_center_panel: PanelContainer
@@ -36,8 +41,18 @@ var _controls_user_forced: bool = false
 var _stamina_panel: PanelContainer
 var _stamina_bar: ProgressBar
 
-# Bottom-right attribution watermark
+# Bottom-center interactive prompt pill
+var _interact_panel: PanelContainer
+var _interact_button: Button
+
+# Bottom-right minimap & attribution watermark
+var _minimap: MinimapWidget
 var _attribution_label: Label
+
+# Top-center honest OSM error banner
+var _error_banner: PanelContainer
+var _error_title_label: Label
+var _error_detail_label: Label
 
 # Full-screen reveal fade & location toast
 var _fade_rect: ColorRect
@@ -59,6 +74,7 @@ var _yesterday_button: Button
 var _date_edit: LineEdit
 var _hour_spin: SpinBox
 var _offline_check: CheckButton
+var _touch_check: CheckButton
 var _preset_option: OptionButton
 var _step_out_button: Button
 var _close_button: Button
@@ -210,6 +226,52 @@ func set_stamina(pct: float) -> void:
 	_stamina_bar.value = clamped
 	var should_show: bool = clamped < 99.0
 	_stamina_panel.visible = should_show
+
+
+func update_minimap(snap: Dictionary, yaw_rad: float) -> void:
+	if _minimap != null:
+		_minimap.update_snapshot(snap, yaw_rad)
+
+
+func set_interact_prompt(text_str: String) -> void:
+	if _interact_panel == null or _interact_button == null:
+		return
+	var clean: String = text_str.strip_edges()
+	if clean.is_empty():
+		_interact_panel.visible = false
+	else:
+		_interact_button.text = "[E] %s" % clean
+		_interact_panel.visible = true
+
+
+func set_explorer_stats(places_count: int, distance_m: float) -> void:
+	if _explorer_label == null:
+		return
+	if distance_m < 5.0 and places_count <= 0:
+		_explorer_label.visible = false
+		return
+	_explorer_label.visible = true
+	_explorer_label.text = "Explored: %d places · %.0f m" % [places_count, distance_m]
+
+
+func show_osm_error(title: String, detail: String) -> void:
+	if _error_banner == null:
+		return
+	if _error_title_label != null:
+		_error_title_label.text = title
+	if _error_detail_label != null:
+		_error_detail_label.text = detail
+	_error_banner.visible = true
+
+
+func hide_osm_error() -> void:
+	if _error_banner != null:
+		_error_banner.visible = false
+
+
+func set_offline_default(is_off: bool) -> void:
+	if _offline_check != null:
+		_offline_check.button_pressed = is_off
 
 
 func play_reveal_fade() -> void:
@@ -475,6 +537,13 @@ func _build_ui() -> void:
 	_place_gps_label.modulate = Color(0.84, 0.87, 0.91, 0.90)
 	tl_vbox.add_child(_place_gps_label)
 
+	_explorer_label = Label.new()
+	_explorer_label.visible = false
+	_explorer_label.text = ""
+	_explorer_label.add_theme_font_size_override("font_size", 11)
+	_explorer_label.modulate = Color(0.72, 0.88, 0.78, 0.92)
+	tl_vbox.add_child(_explorer_label)
+
 	# Top-center compass + weather pill
 	_top_center_panel = PanelContainer.new()
 	_top_center_panel.theme = _theme
@@ -576,6 +645,39 @@ func _build_ui() -> void:
 	_stamina_bar.add_theme_stylebox_override("background", bg_bar_sb)
 	_stamina_panel.add_child(_stamina_bar)
 
+	# Bottom-center interactive [E] prompt pill
+	_interact_panel = PanelContainer.new()
+	_interact_panel.theme = _theme
+	_interact_panel.visible = false
+	_interact_panel.anchor_left = 0.5
+	_interact_panel.anchor_right = 0.5
+	_interact_panel.anchor_top = 1.0
+	_interact_panel.anchor_bottom = 1.0
+	_interact_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_interact_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_interact_panel.offset_bottom = -42.0
+	add_child(_interact_panel)
+
+	_interact_button = Button.new()
+	_interact_button.text = "[E] Use"
+	_interact_button.focus_mode = Control.FOCUS_NONE
+	_interact_button.pressed.connect(func() -> void: interact_pressed.emit())
+	_interact_panel.add_child(_interact_button)
+
+	# Bottom-right minimap above attribution watermark
+	_minimap = MinimapWidget.new()
+	_minimap.anchor_left = 1.0
+	_minimap.anchor_right = 1.0
+	_minimap.anchor_top = 1.0
+	_minimap.anchor_bottom = 1.0
+	_minimap.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_minimap.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_minimap.offset_right = -12.0
+	_minimap.offset_bottom = -30.0
+	_minimap.offset_left = -162.0
+	_minimap.offset_top = -180.0
+	add_child(_minimap)
+
 	# Bottom-right low-opacity attribution watermark
 	_attribution_label = Label.new()
 	_attribution_label.text = "© OpenStreetMap · Open-Meteo CC BY 4.0"
@@ -606,6 +708,57 @@ func _build_ui() -> void:
 	_toast_label = Label.new()
 	_toast_label.add_theme_font_size_override("font_size", 14)
 	_toast_panel.add_child(_toast_label)
+
+	# Top-center honest OSM error banner (below compass)
+	_error_banner = PanelContainer.new()
+	_error_banner.theme = _theme
+	_error_banner.visible = false
+	_error_banner.anchor_left = 0.5
+	_error_banner.anchor_right = 0.5
+	_error_banner.anchor_top = 0.0
+	_error_banner.anchor_bottom = 0.0
+	_error_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_error_banner.offset_top = 56.0
+	_error_banner.add_theme_stylebox_override("panel", _make_glass_style(Color(0.16, 0.07, 0.07, 0.90), Color(0.95, 0.42, 0.38, 0.55), 6, 12, 8))
+	add_child(_error_banner)
+
+	var err_vbox: VBoxContainer = VBoxContainer.new()
+	err_vbox.add_theme_constant_override("separation", 4)
+	_error_banner.add_child(err_vbox)
+
+	_error_title_label = Label.new()
+	_error_title_label.text = "Live OSM Error"
+	_error_title_label.add_theme_font_size_override("font_size", 13)
+	_error_title_label.modulate = Color(1.0, 0.78, 0.72, 1.0)
+	err_vbox.add_child(_error_title_label)
+
+	_error_detail_label = Label.new()
+	_error_detail_label.text = ""
+	_error_detail_label.add_theme_font_size_override("font_size", 11)
+	_error_detail_label.modulate = Color(0.92, 0.88, 0.88, 0.92)
+	err_vbox.add_child(_error_detail_label)
+
+	var err_btn_row: HBoxContainer = HBoxContainer.new()
+	err_btn_row.add_theme_constant_override("separation", 8)
+	err_vbox.add_child(err_btn_row)
+
+	var retry_btn: Button = Button.new()
+	retry_btn.text = "Retry Live OSM"
+	retry_btn.focus_mode = Control.FOCUS_NONE
+	retry_btn.pressed.connect(func() -> void: retry_live_osm_requested.emit())
+	err_btn_row.add_child(retry_btn)
+
+	var offline_btn: Button = Button.new()
+	offline_btn.text = "Offline Sample"
+	offline_btn.focus_mode = Control.FOCUS_NONE
+	offline_btn.pressed.connect(func() -> void: fallback_offline_requested.emit())
+	err_btn_row.add_child(offline_btn)
+
+	var setup_err_btn: Button = Button.new()
+	setup_err_btn.text = "Setup [Tab]"
+	setup_err_btn.focus_mode = Control.FOCUS_NONE
+	setup_err_btn.pressed.connect(func() -> void: set_modal_visible(true))
+	err_btn_row.add_child(setup_err_btn)
 
 	# Center setup modal panel
 	_modal_panel = PanelContainer.new()
@@ -712,8 +865,14 @@ func _build_ui() -> void:
 
 	_offline_check = CheckButton.new()
 	_offline_check.text = "Offline Mode"
-	_offline_check.button_pressed = true
+	_offline_check.button_pressed = false
 	opts_row.add_child(_offline_check)
+
+	_touch_check = CheckButton.new()
+	_touch_check.text = "Touch Controls"
+	_touch_check.button_pressed = DisplayServer.is_touchscreen_available() or OS.has_feature("android")
+	_touch_check.toggled.connect(func(on: bool) -> void: touch_mode_toggled.emit(on))
+	opts_row.add_child(_touch_check)
 
 	var preset_lbl: Label = Label.new()
 	preset_lbl.text = "Quality:"

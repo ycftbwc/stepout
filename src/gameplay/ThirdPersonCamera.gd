@@ -39,6 +39,14 @@ func cycle_camera_distance() -> void:
 	_target_spring_len = CAMERA_DIST_PRESETS[_cam_preset_idx]
 
 
+func add_look_delta(dx_px: float, dy_px: float) -> void:
+	if not orbit_enabled:
+		return
+	yaw_rad -= dx_px * mouse_sensitivity
+	pitch_rad = clampf(pitch_rad - dy_px * mouse_sensitivity, -1.18, 0.62)
+	_idle_mouse_timer = 0.0
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not orbit_enabled:
 		return

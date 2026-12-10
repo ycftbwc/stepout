@@ -100,6 +100,18 @@ var _scripted_sprint: bool = false
 var _scripted_jump: bool = false
 var _scripted_crouch: bool = false
 
+var _touch_move: Vector2 = Vector2.ZERO
+var _touch_sprint: bool = false
+var _touch_crouch: bool = false
+var _touch_jump_queued: bool = false
+
+var _flashlight: SpotLight3D
+var speed_multiplier: float = 1.0
+var _boost_timer_s: float = 0.0
+var is_sitting: bool = false
+var _stand_return_pos: Vector3 = Vector3.ZERO
+var total_distance_m: float = 0.0
+
 
 func _get_pos() -> Vector3:
 	return global_position if is_inside_tree() else position
@@ -171,6 +183,11 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 		return
 	_ensure_children()
 
+	if _boost_timer_s > 0.0:
+		_boost_timer_s = maxf(0.0, _boost_timer_s - delta)
+		if _boost_timer_s <= 0.0:
+			speed_multiplier = 1.0
+
 	var move_input: Vector2 = Vector2.ZERO
 	var want_sprint: bool = false
 	var want_jump: bool = false
@@ -189,14 +206,31 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 		if not typing_ui:
 			var ix: float = Input.get_action_strength(&"move_right") - Input.get_action_strength(&"move_left")
 			var iy: float = Input.get_action_strength(&"move_back") - Input.get_action_strength(&"move_forward")
-			move_input = Vector2(ix, iy)
-			want_sprint = Input.is_action_pressed(&"sprint")
-			want_jump = Input.is_action_just_pressed(&"jump")
-			want_crouch = Input.is_action_pressed(&"crouch")
+			move_input = Vector2(ix, iy) + _touch_move
+			want_sprint = Input.is_action_pressed(&"sprint") or _touch_sprint
+			want_jump = Input.is_action_just_pressed(&"jump") or _touch_jump_queued
+			want_crouch = Input.is_action_pressed(&"crouch") or _touch_crouch
 			want_walk_mod = Input.is_key_pressed(KEY_ALT)
+		else:
+			move_input = _touch_move
+			want_sprint = _touch_sprint
+			want_jump = _touch_jump_queued
+			want_crouch = _touch_crouch
+		_touch_jump_queued = false
 
 	if move_input.length() > 1.0:
 		move_input = move_input.normalized()
+
+	if is_sitting:
+		if move_input.length() > 0.15 or want_jump:
+			toggle_sit(Vector3.ZERO, 0.0)
+		else:
+			velocity = Vector3.ZERO
+			state = MoveState.CROUCH
+			stamina = minf(max_stamina, stamina + 36.0 * delta)
+			if stamina >= 20.0:
+				exhausted = false
+			return
 
 	if state == MoveState.STUMBLE_RAGDOLL:
 		_stumble_timer -= delta
@@ -269,6 +303,7 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 			target_speed = RUN_SPEED
 		else:
 			target_speed = WALK_SPEED
+	target_speed *= speed_multiplier
 
 	var accel: float = (26.0 if target_speed > 0.05 else 32.0) if on_floor_now else 5.5
 	velocity.x = move_toward(velocity.x, move_dir.x * target_speed, accel * delta)
@@ -424,7 +459,10 @@ func _update_stamina(is_sprinting: bool, delta: float) -> void:
 
 func _apply_motion(delta: float) -> void:
 	if is_inside_tree():
+		var prev_pos: Vector3 = global_position
 		move_and_slide()
+		var dp: Vector3 = global_position - prev_pos
+		total_distance_m += Vector2(dp.x, dp.z).length()
 	else:
 		position += velocity * delta
 		if position.y < 0.0 and not water_enabled:
@@ -737,6 +775,20 @@ func _ensure_children() -> void:
 	if _visual_root == null:
 		_build_articulated_rig()
 
+	if _flashlight == null and _visual_root != null:
+		_flashlight = _visual_root.get_node_or_null("Flashlight") as SpotLight3D
+	if _flashlight == null and _visual_root != null:
+		_flashlight = SpotLight3D.new()
+		_flashlight.name = "Flashlight"
+		_flashlight.visible = false
+		_flashlight.position = Vector3(0.0, 1.38, -0.25)
+		_flashlight.spot_range = 24.0
+		_flashlight.spot_angle = 36.0
+		_flashlight.light_energy = 2.6
+		_flashlight.light_color = Color(1.0, 0.96, 0.88)
+		_flashlight.shadow_enabled = false
+		_visual_root.add_child(_flashlight)
+
 	if _blob_shadow == null:
 		_blob_shadow = get_node_or_null("BlobShadow") as MeshInstance3D
 	if _blob_shadow == null:
@@ -1011,3 +1063,81 @@ static func _add_sphere_part(parent: Node3D, part_name: String, radius: float, p
 	mi.scale = part_scale
 	mi.material_override = mat
 	parent.add_child(mi)
+
+
+func set_touch_move(v: Vector2) -> void:
+	_touch_move = v
+
+
+func set_touch_sprint(on: bool) -> void:
+	_touch_sprint = on
+
+
+func set_touch_crouch(on: bool) -> void:
+	_touch_crouch = on
+
+
+func trigger_touch_jump() -> void:
+	_touch_jump_queued = true
+
+
+func toggle_flashlight() -> void:
+	_ensure_children()
+	if _flashlight != null:
+		_flashlight.visible = not _flashlight.visible
+
+
+func apply_speed_boost(mult: float, duration_s: float) -> void:
+	speed_multiplier = maxf(1.0, mult)
+	_boost_timer_s = maxf(0.0, duration_s)
+
+
+func toggle_sit(seat_pos: Vector3, seat_yaw: float) -> void:
+	_ensure_children()
+	if not is_sitting:
+		_stand_return_pos = _get_pos()
+		is_sitting = true
+		velocity = Vector3.ZERO
+		state = MoveState.CROUCH
+		_set_pos(seat_pos)
+		if _visual_root != null:
+			_visual_root.rotation.y = seat_yaw
+		if _capsule != null and _collision_shape != null:
+			_capsule.height = CROUCH_HEIGHT
+			_collision_shape.position.y = CROUCH_HEIGHT * 0.5
+	else:
+		is_sitting = false
+		if _stand_return_pos.length_squared() > 0.001:
+			_set_pos(_stand_return_pos)
+		state = MoveState.IDLE
+		if _capsule != null and _collision_shape != null:
+			_capsule.height = STAND_HEIGHT
+			_collision_shape.position.y = STAND_HEIGHT * 0.5
+
+
+static func create_chime_wav(freq_hz: float = 660.0) -> AudioStreamWAV:
+	var sample_rate: int = 22050
+	var duration_s: float = 0.18
+	var num_samples: int = int(sample_rate * duration_s)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(num_samples)
+	var mean_acc: float = 0.0
+	for i: int in range(num_samples):
+		var t: float = float(i) / float(sample_rate)
+		var env: float = sin(PI * clampf(t / duration_s, 0.0, 1.0)) * exp(-t * 10.0)
+		var s: float = (sin(TAU * freq_hz * t) * 0.65 + sin(TAU * freq_hz * 1.5 * t) * 0.35) * env * 0.45
+		samples[i] = s
+		mean_acc += s
+	var dc: float = mean_acc / float(maxi(1, num_samples))
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(num_samples * 2)
+	for i: int in range(num_samples):
+		var v: int = clampi(int(roundf((samples[i] - dc) * 32767.0)), -32768, 32767)
+		pcm[i * 2] = v & 0xFF
+		pcm[i * 2 + 1] = (v >> 8) & 0xFF
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = false
+	wav.data = pcm
+	return wav

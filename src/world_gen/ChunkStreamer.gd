@@ -390,6 +390,7 @@ static func _empty_chunk_entry(ring: int) -> Dictionary:
 		"building_colliders": [],
 		"road_slabs": [],
 		"road_trimesh_faces": PackedVector3Array(),
+		"roads": [],
 		"tree_transforms": [],
 		"lamp_transforms": [],
 		"bench_transforms": [],
@@ -408,6 +409,7 @@ static func _apply_built_payload(d: Dictionary, built: Dictionary) -> void:
 	d["terrain_arrays"] = built["terrain_arrays"]
 	d["road_slabs"] = built["road_slabs"]
 	d["road_trimesh_faces"] = built.get("road_trimesh_faces", PackedVector3Array())
+	d["roads"] = built.get("roads", [])
 	d["building_arrays"] = built["building_arrays"]
 	d["impostor_arrays"] = built["impostor_arrays"]
 	d["building_colliders"] = built["building_colliders"]
@@ -592,8 +594,11 @@ func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
 	var minute_of_day: int = int(data.get("minute_of_day", 720))
 	var is_holiday: bool = bool(data.get("is_holiday", false))
 
+	var parks: Array = data.get("parks", []) as Array
+	var water_polys: Array = data.get("water_polys", []) as Array
+
 	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(
-		heights, roads, Vector3.ZERO, GeoProjection.CHUNK_SIZE_M, buildings
+		heights, roads, Vector3.ZERO, GeoProjection.CHUNK_SIZE_M, buildings, parks, water_polys
 	)
 	var terrain_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("mesh_buffers", {}), false)
 	var road_slabs: Array = terrain_res.get("road_slabs", [])
@@ -615,6 +620,7 @@ func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
 		"terrain_arrays": terrain_arrays,
 		"road_slabs": road_slabs,
 		"road_trimesh_faces": road_trimesh_faces,
+		"roads": roads,
 		"building_arrays": building_arrays,
 		"impostor_arrays": impostor_arrays,
 		"building_colliders": bldg_cols,
@@ -1614,3 +1620,92 @@ static func _bake_cc0_lamp_mesh(path: String, target_height_m: float, pole_mat: 
 	if has_glow:
 		st_glow.commit(out_mesh)
 	return out_mesh
+
+
+func invalidate_chunks(chunks: Array) -> void:
+	for c_v: Variant in chunks:
+		var c: Vector2i = c_v as Vector2i
+		if _chunks.has(c):
+			var ring: int = int(_chunks[c].get("ring", 0))
+			_unload_chunk(c)
+			_ensure_chunk_ring(c, ring)
+			_ring_dirty = true
+			_global_props_dirty = true
+			_collider_bubble_dirty = true
+
+
+func get_player_chunk() -> Vector2i:
+	return _player_chunk
+
+
+func get_car_mesh_and_mat() -> Dictionary:
+	_ensure_shared_prop_meshes()
+	return {"mesh": _car_mesh, "mat": _car_mat}
+
+
+func get_active_road_segments_near(local_pos: Vector3, max_dist_m: float = 240.0) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var max_dist_sq: float = max_dist_m * max_dist_m
+	for c_v: Variant in _chunks.keys():
+		var c: Vector2i = c_v as Vector2i
+		var d: Dictionary = _chunks[c]
+		if int(d.get("state", ChunkState.UNLOADED)) != ChunkState.ACTIVE:
+			continue
+		if int(d.get("ring", 1)) != 0:
+			continue
+		var roads: Array = d.get("roads", []) as Array
+		if roads.is_empty():
+			continue
+		var heights: PackedFloat32Array = d.get("heights", PackedFloat32Array()) as PackedFloat32Array
+		var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
+		for r_v: Variant in roads:
+			if not (r_v is Dictionary):
+				continue
+			var r: Dictionary = r_v as Dictionary
+			var r_class: String = str(r.get("road_class", r.get("highway", ""))).to_lower()
+			if r_class == "footway" or r_class == "path" or r_class == "steps" or r_class == "cycleway":
+				continue
+			var pts: PackedVector2Array = r.get("points_enu", PackedVector2Array()) as PackedVector2Array
+			if pts.size() < 2:
+				continue
+			var half_w: float = maxf(1.5, float(r.get("width_m", 6.0)) * 0.5)
+			for i: int in range(pts.size() - 1):
+				var a2: Vector2 = pts[i]
+				var b2: Vector2 = pts[i + 1]
+				var ay: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, a2.x, a2.y, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M
+				var by: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, b2.x, b2.y, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M
+				var p0: Vector3 = c_origin + Vector3(a2.x, ay, a2.y)
+				var p1: Vector3 = c_origin + Vector3(b2.x, by, b2.y)
+				var dx0: float = p0.x - local_pos.x
+				var dz0: float = p0.z - local_pos.z
+				var dx1: float = p1.x - local_pos.x
+				var dz1: float = p1.z - local_pos.z
+				if (dx0 * dx0 + dz0 * dz0) <= max_dist_sq or (dx1 * dx1 + dz1 * dz1) <= max_dist_sq:
+					out.append({"p0": p0, "p1": p1, "half_w": half_w})
+	return out
+
+
+func get_nearest_bench_transform(local_pos: Vector3, max_dist_m: float = 3.2) -> Dictionary:
+	var best_dist: float = max_dist_m
+	var best_xf: Transform3D = Transform3D.IDENTITY
+	var found: bool = false
+	for c_v: Variant in _chunks.keys():
+		var c: Vector2i = c_v as Vector2i
+		var d: Dictionary = _chunks[c]
+		if int(d.get("state", ChunkState.UNLOADED)) != ChunkState.ACTIVE:
+			continue
+		var benches: Array = d.get("bench_transforms", []) as Array
+		if benches.is_empty():
+			continue
+		var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
+		for xf_v: Variant in benches:
+			if not (xf_v is Transform3D):
+				continue
+			var xf: Transform3D = xf_v as Transform3D
+			xf.origin += c_origin
+			var dist: float = Vector2(xf.origin.x - local_pos.x, xf.origin.z - local_pos.z).length()
+			if dist < best_dist:
+				best_dist = dist
+				best_xf = xf
+				found = true
+	return {"found": found, "xform": best_xf, "dist_m": best_dist}

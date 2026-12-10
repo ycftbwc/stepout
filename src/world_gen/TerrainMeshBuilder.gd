@@ -52,7 +52,9 @@ static func build_chunk_terrain_buffers(
 	roads: Array[Dictionary],
 	chunk_origin_local: Vector3,
 	chunk_size_m: float = 200.0,
-	buildings: Array = []
+	buildings: Array = [],
+	parks: Array = [],
+	water_polys: Array = []
 ) -> Dictionary:
 	var verts: PackedVector3Array = PackedVector3Array()
 	var normals: PackedVector3Array = PackedVector3Array()
@@ -62,6 +64,8 @@ static func build_chunk_terrain_buffers(
 
 	var bldg_aabbs: Array[Rect2] = _collect_building_aabbs(buildings, 14.0)
 	var road_aabbs: Array[Rect2] = _collect_road_aabbs(roads, 9.0)
+	var park_aabbs: Array[Rect2] = _collect_poly_aabbs(parks)
+	var water_aabbs: Array[Rect2] = _collect_poly_aabbs(water_polys)
 
 	_append_terrain_grid(
 		heights,
@@ -74,7 +78,9 @@ static func build_chunk_terrain_buffers(
 		normals,
 		uvs,
 		colors,
-		indices
+		indices,
+		park_aabbs,
+		water_aabbs
 	)
 
 	var road_slabs: Array[Dictionary] = []
@@ -218,6 +224,35 @@ static func _collect_road_aabbs(roads: Array[Dictionary], pad_m: float) -> Array
 	return out
 
 
+static func _collect_poly_aabbs(polys: Array) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for item: Variant in polys:
+		var pts: PackedVector2Array = PackedVector2Array()
+		if item is PackedVector2Array:
+			pts = item as PackedVector2Array
+		elif item is Dictionary:
+			var d: Dictionary = item as Dictionary
+			pts = d.get("footprint_enu", d.get("points_enu", d.get("footprint", d.get("points", PackedVector2Array()))))
+		if pts.is_empty():
+			continue
+		var min_p: Vector2 = pts[0]
+		var max_p: Vector2 = pts[0]
+		for p: Vector2 in pts:
+			min_p.x = minf(min_p.x, p.x)
+			min_p.y = minf(min_p.y, p.y)
+			max_p.x = maxf(max_p.x, p.x)
+			max_p.y = maxf(max_p.y, p.y)
+		out.append(Rect2(min_p, max_p - min_p))
+	return out
+
+
+static func _point_in_poly_aabbs(pt: Vector2, aabbs: Array[Rect2]) -> bool:
+	for rect: Rect2 in aabbs:
+		if rect.has_point(pt):
+			return true
+	return false
+
+
 static func _is_urban_courtyard(pt: Vector2, bldg_aabbs: Array[Rect2], road_aabbs: Array[Rect2]) -> bool:
 	for rect: Rect2 in bldg_aabbs:
 		if rect.has_point(pt):
@@ -239,13 +274,19 @@ static func _append_terrain_grid(
 	normals: PackedVector3Array,
 	uvs: PackedVector2Array,
 	colors: PackedColorArray,
-	indices: PackedInt32Array
+	indices: PackedInt32Array,
+	park_aabbs: Array[Rect2] = [],
+	water_aabbs: Array[Rect2] = []
 ) -> void:
 	var base_idx: int = verts.size()
 	var step: float = chunk_size_m / float(res - 1)
 	var grass_col: Color = Color(0.86, 0.90, 0.84, 1.0)
+	var park_col: Color = Color(0.74, 0.92, 0.70, 1.0)
+	var water_col: Color = Color(0.20, 0.44, 0.58, 0.96)
 	var courtyard_col: Color = Color(0.86, 0.84, 0.80, 1.0)
 	var check_urban: bool = not bldg_aabbs.is_empty()
+	var check_parks: bool = not park_aabbs.is_empty()
+	var check_water: bool = not water_aabbs.is_empty()
 
 	var direct_grid: bool = (res == GRID_RES and heights.size() == GRID_RES * GRID_RES)
 
@@ -271,10 +312,20 @@ static func _append_terrain_grid(
 				h_d = sample_heightgrid_bilinear(heights, lx, lz - step, chunk_origin_local, chunk_size_m)
 				h_u = sample_heightgrid_bilinear(heights, lx, lz + step, chunk_origin_local, chunk_size_m)
 			var n: Vector3 = Vector3(h_l - h_r, 2.0 * step, h_d - h_u).normalized()
+			var pt2: Vector2 = Vector2(lx, lz)
+			var is_water: bool = check_water and _point_in_poly_aabbs(pt2, water_aabbs)
+			if is_water:
+				ly -= 0.50
 
 			verts.append(Vector3(lx, ly, lz))
 			normals.append(n)
-			if check_urban and _is_urban_courtyard(Vector2(lx, lz), bldg_aabbs, road_aabbs):
+			if is_water:
+				uvs.append(Vector2(0.76, 0.76))
+				colors.append(water_col)
+			elif check_parks and _point_in_poly_aabbs(pt2, park_aabbs):
+				uvs.append(Vector2(0.24, 0.76))
+				colors.append(park_col)
+			elif check_urban and _is_urban_courtyard(pt2, bldg_aabbs, road_aabbs):
 				uvs.append(Vector2(0.76, 0.76))
 				colors.append(courtyard_col)
 			else:

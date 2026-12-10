@@ -131,3 +131,28 @@ func test_rate_limited_http_offline_and_home_location_roundtrip() -> void:
 	assert_float(float(loaded.get("lat", 0.0))).is_equal_approx(48.8566, 0.0001)
 	assert_float(float(loaded.get("lon", 0.0))).is_equal_approx(2.3522, 0.0001)
 	assert_str(str(loaded.get("label", ""))).is_equal("Paris")
+
+
+func test_overpass_parses_parks_and_waterways() -> void:
+	var synthetic_json: String = JSON.stringify({
+		"elements": [
+			{"type": "node", "id": 1, "lat": 48.8566, "lon": 2.3522},
+			{"type": "node", "id": 2, "lat": 48.8569, "lon": 2.3522},
+			{"type": "node", "id": 3, "lat": 48.8569, "lon": 2.3527},
+			{"type": "node", "id": 4, "lat": 48.8566, "lon": 2.3527},
+			{"type": "node", "id": 10, "lat": 48.8572, "lon": 2.3518},
+			{"type": "node", "id": 11, "lat": 48.8574, "lon": 2.3529},
+			{"type": "way", "id": 100, "nodes": [1, 2, 3, 4, 1], "tags": {"leisure": "park", "name": "Parc Test"}},
+			{"type": "way", "id": 101, "nodes": [10, 11], "tags": {"waterway": "river", "name": "Seine Test"}}
+		]
+	})
+	var proj: GeoProjection = GeoProjection.new(48.8566, 2.3522, 0.0)
+	var parsed: Dictionary = OverpassClient.parse_overpass_json(synthetic_json, proj)
+	var parks: Array = parsed.get("parks", []) as Array
+	var water_polys: Array = parsed.get("water_polys", []) as Array
+
+	assert_int(parks.size()).is_equal(1)
+	assert_int(water_polys.size()).is_equal(1)
+	var wp: Dictionary = water_polys[0] as Dictionary
+	var fp: PackedVector2Array = wp.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
+	assert_int(fp.size()).is_greater_equal(4)
