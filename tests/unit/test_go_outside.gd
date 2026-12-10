@@ -159,7 +159,7 @@ func test_live_failure_does_not_generate_fake_grid() -> void:
 
 func test_load_adana_offline_populates_state_cleanly() -> void:
 	var ctrl: GoOutsideController = GoOutsideController.new()
-	ctrl.load_adana_offline()
+	ctrl.load_adana_offline(GoOutsideController.ADANA_LAT, GoOutsideController.ADANA_LON, 1718452800, false)
 
 	assert_object(ctrl.geo_proj).is_not_null()
 	assert_object(ctrl.feature_registry).is_not_null()

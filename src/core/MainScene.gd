@@ -121,7 +121,7 @@ func _process(delta: float) -> void:
 				gig_text = "%s (%dm)" % [str(_sandbox_systems.active_gig.get("title", "Gig")), d_m]
 			hud_node.set_player_sandbox_stats(player.health, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, gig_text)
 			if hud_node.has_method(&"set_player_gta_vitals"):
-				hud_node.set_player_gta_vitals(player.health, player.armor, player.weapon_name, player.ammo)
+				hud_node.set_player_gta_vitals(player.health, player.armor, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, player.get_weapon_name(), gig_text)
 			if _active_vehicle != null and is_instance_valid(_active_vehicle):
 				hud_node.set_vehicle_hud(true, VehicleMeshFactory.type_name(_active_vehicle.vehicle_type), _active_vehicle.speed_kmh, _sandbox_systems.get_radio_station_name())
 			else:
@@ -133,6 +133,17 @@ func _process(delta: float) -> void:
 			_traffic_dirty = false
 			_rebuild_traffic_from_active_chunks()
 		traffic_sim.step(delta, player.position)
+		if _active_vehicle != null and is_instance_valid(_active_vehicle):
+			var veh_hit: Dictionary = traffic_sim.interact_with_world(_active_vehicle, player.position, Vector3.ZERO, Vector3.FORWARD, 0.0, 0.0)
+			var veh_cash: int = int(veh_hit.get("cash_drop", 0))
+			if veh_cash > 0:
+				player.cash += veh_cash
+			var bump: float = float(veh_hit.get("car_bump", 0.0))
+			if bump > 0.0 and third_person_cam != null:
+				third_person_cam.add_trauma(clampf(bump * 0.35, 0.12, 0.55))
+			var veh_sev: int = int(veh_hit.get("crime_severity", 0))
+			if veh_sev > 0 and _sandbox_systems != null:
+				_sandbox_systems.report_crime(veh_sev, player.position, chunk_streamer)
 	_interact_hud_accum += maxf(0.0, delta)
 	if _interact_hud_accum >= 0.16:
 		_interact_hud_accum = 0.0
@@ -608,6 +619,8 @@ func _build_scene_tree() -> void:
 	touch_hud.interact_pressed.connect(_handle_interact)
 	touch_hud.vehicle_pressed.connect(_toggle_vehicle)
 	touch_hud.flashlight_pressed.connect(player.toggle_flashlight)
+	if touch_hud.has_signal(&"attack_pressed"):
+		touch_hud.attack_pressed.connect(_handle_attack)
 
 	_sandbox_systems = SandboxSystems.new()
 	_sandbox_systems.name = "SandboxSystems"
@@ -1001,14 +1014,30 @@ func _on_optional_weather_toggled(enabled: bool) -> void:
 		go_outside.load_adana_offline(go_outside.current_lat_deg, go_outside.current_lon_deg, now_unix, _optional_weather_enabled)
 
 
-func _on_player_wasted() -> void:
+func _on_player_wasted(fine: int = 100, _hospital_pos: Vector3 = Vector3.ZERO) -> void:
+	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		_active_vehicle.set_driver_active(false)
+		_active_vehicle = null
+	if third_person_cam != null and player != null:
+		third_person_cam.set_target_node(player, false)
+		third_person_cam.snap_to_target()
+	if _sandbox_systems != null:
+		_sandbox_systems.set_in_vehicle(false)
 	if hud_node != null and hud_node.has_method(&"show_state_banner"):
-		hud_node.show_state_banner("WASTED", Color(0.9, 0.2, 0.2, 1.0))
+		hud_node.show_state_banner("WASTED", "Adana Şehir Hastanesi (-₺%d)" % fine)
 
 
-func _on_player_busted() -> void:
+func _on_player_busted(fine: int = 120, _police_pos: Vector3 = Vector3.ZERO) -> void:
+	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		_active_vehicle.set_driver_active(false)
+		_active_vehicle = null
+	if third_person_cam != null and player != null:
+		third_person_cam.set_target_node(player, false)
+		third_person_cam.snap_to_target()
+	if _sandbox_systems != null:
+		_sandbox_systems.set_in_vehicle(false)
 	if hud_node != null and hud_node.has_method(&"show_state_banner"):
-		hud_node.show_state_banner("BUSTED", Color(0.25, 0.55, 0.95, 1.0))
+		hud_node.show_state_banner("BUSTED", "Seyhan Emniyet (-₺%d)" % fine)
 
 
 func _handle_attack() -> void:
@@ -1020,6 +1049,8 @@ func _handle_attack() -> void:
 	if traffic_sim != null:
 		var fwd: Vector3 = -player.global_transform.basis.z
 		var hit: Dictionary = traffic_sim.interact_with_world(
+			null,
+			player.position,
 			player.position,
 			fwd,
 			float(atk.get("range", 2.5)),
@@ -1028,9 +1059,9 @@ func _handle_attack() -> void:
 		var cash_drop: int = int(hit.get("cash_drop", 0))
 		if cash_drop > 0:
 			player.cash += cash_drop
-		if bool(hit.get("hit_ped", false)) or bool(hit.get("hit_car", false)):
-			if _sandbox_systems != null:
-				_sandbox_systems.report_crime(1, player.position, chunk_streamer)
+		var atk_sev: int = int(hit.get("crime_severity", 0))
+		if (atk_sev > 0 or int(hit.get("ped_hits", 0)) > 0) and _sandbox_systems != null:
+			_sandbox_systems.report_crime(maxi(1, atk_sev), player.position, chunk_streamer)
 
 
 func _spawn_starter_vehicle_if_needed() -> void:
