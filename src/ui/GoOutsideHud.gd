@@ -10,9 +10,13 @@ signal touch_mode_toggled(enabled: bool)
 signal adana_district_selected(idx: int)
 signal start_gig_pressed
 signal optional_weather_toggled(enabled: bool)
+signal time_changed_requested(unix_utc: int)
 
-@export var default_lat: float = 48.8566
-@export var default_lon: float = 2.3522
+@export var default_lat: float = 36.9914
+@export var default_lon: float = 35.3308
+
+var _active_lat: float = 36.9914
+var _active_lon: float = 35.3308
 
 var _http: RateLimitedHttp
 var _search_gen: int = 0
@@ -78,13 +82,28 @@ var _toast_panel: PanelContainer
 var _toast_label: Label
 var _toast_tween: Tween
 
-# Adana Map / Pause Menu modal
+# World Travel / Adana Map / Pause Menu modal
 var _modal_panel: PanelContainer
+var _world_map: OsmWorldMapWidget
+var _address_edit: LineEdit
+var _search_btn: Button
+var _search_status_label: Label
+var _lat_edit: LineEdit
+var _lon_edit: LineEdit
+var _offline_check: CheckButton
+var _date_edit: LineEdit
+var _hour_spin: SpinBox
+var _minute_spin: SpinBox
 var _weather_check: CheckButton
 var _touch_check: CheckButton
 var _preset_option: OptionButton
 var _district_option: OptionButton
 var _close_button: Button
+
+# Honest OSM error banner
+var _osm_error_panel: PanelContainer
+var _osm_error_title: Label
+var _osm_error_detail: Label
 
 var _current_unix_utc: int = 0
 var _current_weather_label: String = "Clear"
@@ -167,6 +186,11 @@ func toggle_modal() -> void:
 func set_modal_visible(show_modal: bool) -> void:
 	if _modal_panel != null:
 		_modal_panel.visible = show_modal
+		if show_modal and _world_map != null:
+			_world_map.tiles_enabled = not (_offline_check != null and _offline_check.button_pressed)
+			_world_map.center_on(_active_lat, _active_lon)
+			_world_map.set_pin(_active_lat, _active_lon)
+			_world_map.request_visible_tiles()
 		if not show_modal and is_inside_tree() and get_viewport() != null:
 			var focus_owner: Control = get_viewport().gui_get_focus_owner()
 			if focus_owner != null:
@@ -192,9 +216,12 @@ func set_live_location(ctx: Dictionary) -> void:
 		return
 	var street: String = str(ctx.get("street", "")).strip_edges()
 	var near_poi: String = str(ctx.get("near_poi", "")).strip_edges()
-	var place: String = str(ctx.get("place", "Châtelet · Paris, FR")).strip_edges()
-	var lat: float = float(ctx.get("lat", default_lat))
-	var lon: float = float(ctx.get("lon", default_lon))
+	var place: String = str(ctx.get("place", "Merkez · Adana, TR")).strip_edges()
+	var lat: float = float(ctx.get("lat", _active_lat))
+	var lon: float = float(ctx.get("lon", _active_lon))
+	_active_lat = lat
+	_active_lon = lon
+	set_current_coordinates(lat, lon)
 	var local_unix: int = int(ctx.get("local_unix", _current_unix_utc))
 	var tz_h: int = int(ctx.get("tz_hours", 0))
 
@@ -334,17 +361,35 @@ func populate_adana_districts(districts: Array) -> void:
 		_district_option.selected = 0
 
 
-func show_osm_error(_title: String, _detail: String) -> void:
-	pass
+func set_current_coordinates(lat: float, lon: float) -> void:
+	_active_lat = lat
+	_active_lon = lon
+	if _lat_edit != null and not _lat_edit.has_focus():
+		_lat_edit.text = "%.4f" % lat
+	if _lon_edit != null and not _lon_edit.has_focus():
+		_lon_edit.text = "%.4f" % lon
+	if _world_map != null:
+		_world_map.set_player_location(lat, lon)
+
+
+func show_osm_error(title: String, detail: String) -> void:
+	if _osm_error_panel == null:
+		return
+	if _osm_error_title != null:
+		_osm_error_title.text = title if not title.is_empty() else "Live OSM Unavailable"
+	if _osm_error_detail != null:
+		_osm_error_detail.text = detail
+	_osm_error_panel.visible = true
 
 
 func hide_osm_error() -> void:
-	pass
+	if _osm_error_panel != null:
+		_osm_error_panel.visible = false
 
 
 func set_offline_default(is_off: bool) -> void:
-	if _weather_check != null:
-		_weather_check.button_pressed = not is_off
+	if _offline_check != null:
+		_offline_check.button_pressed = is_off
 
 
 func play_reveal_fade() -> void:
@@ -419,29 +464,139 @@ func show_state_banner(title: String, subtitle: String) -> void:
 
 
 func _refresh_corner_bar() -> void:
-	var dt_trt: Dictionary = Time.get_datetime_dict_from_unix_time(_current_unix_utc + 3 * 3600)
-	var trt_str: String = "%02d:%02d" % [
-		int(dt_trt.get("hour", 12)),
-		int(dt_trt.get("minute", 0)),
+	var tz_h: int = clampi(int(roundf(_active_lon / 15.0)), -12, 14)
+	var tz_label: String = "TRT" if (_active_lon >= 26.0 and _active_lon <= 45.0 and _active_lat >= 36.0 and _active_lat <= 42.5) else ("UTC" if tz_h == 0 else ("UTC+%d" % tz_h if tz_h > 0 else "UTC%d" % tz_h))
+	var dt_local: Dictionary = Time.get_datetime_dict_from_unix_time(_current_unix_utc + tz_h * 3600)
+	var local_str: String = "%02d:%02d" % [
+		int(dt_local.get("hour", 12)),
+		int(dt_local.get("minute", 0)),
 	]
 	if _clock_label != null:
-		_clock_label.text = trt_str
+		_clock_label.text = local_str
 	if _weather_pill_label != null:
-		_weather_pill_label.text = "%s TRT · %.1f°C %s" % [trt_str, _current_temp_c, _current_weather_label]
+		_weather_pill_label.text = "%s %s · %.1f°C %s" % [local_str, tz_label, _current_temp_c, _current_weather_label]
 	if _badge_label != null:
 		_badge_label.text = _current_status_badge
 
 
-func _apply_time_preset(hour_trt: int) -> void:
-	var dt: Dictionary = Time.get_datetime_dict_from_unix_time(_current_unix_utc + 3 * 3600)
-	dt["hour"] = clampi(hour_trt, 0, 23)
-	dt["minute"] = 0
-	dt["second"] = 0
-	var new_unix_utc: int = int(Time.get_unix_time_from_datetime_dict(dt)) - 3 * 3600
+func _sync_time_inputs_from_unix(unix_utc: int) -> void:
+	var dt: Dictionary = Time.get_datetime_dict_from_unix_time(unix_utc)
+	if _date_edit != null and not _date_edit.has_focus():
+		_date_edit.text = "%04d-%02d-%02d" % [int(dt.get("year", 2026)), int(dt.get("month", 1)), int(dt.get("day", 1))]
+	if _hour_spin != null:
+		_hour_spin.value = float(int(dt.get("hour", 12)))
+	if _minute_spin != null:
+		_minute_spin.value = float(int(dt.get("minute", 0)))
+
+
+func _compute_modal_unix_utc() -> int:
+	var base_dt: Dictionary = Time.get_datetime_dict_from_unix_time(_current_unix_utc)
+	if _date_edit != null:
+		var parts: PackedStringArray = _date_edit.text.strip_edges().split("-")
+		if parts.size() == 3 and parts[0].is_valid_int() and parts[1].is_valid_int() and parts[2].is_valid_int():
+			base_dt["year"] = clampi(int(parts[0]), 1970, 2100)
+			base_dt["month"] = clampi(int(parts[1]), 1, 12)
+			base_dt["day"] = clampi(int(parts[2]), 1, 31)
+	if _hour_spin != null:
+		base_dt["hour"] = clampi(int(_hour_spin.value), 0, 23)
+	if _minute_spin != null:
+		base_dt["minute"] = clampi(int(_minute_spin.value), 0, 59)
+	base_dt["second"] = 0
+	return int(Time.get_unix_time_from_datetime_dict(base_dt))
+
+
+func _apply_time_preset(hour_local: int, minute_local: int = 0, use_now: bool = false) -> void:
+	var new_unix_utc: int = int(Time.get_unix_time_from_system())
+	if not use_now:
+		var tz_h: int = clampi(int(roundf(_active_lon / 15.0)), -12, 14)
+		var dt: Dictionary = Time.get_datetime_dict_from_unix_time(_current_unix_utc + tz_h * 3600)
+		dt["hour"] = clampi(hour_local, 0, 23)
+		dt["minute"] = clampi(minute_local, 0, 59)
+		dt["second"] = 0
+		new_unix_utc = int(Time.get_unix_time_from_datetime_dict(dt)) - tz_h * 3600
+	_sync_time_inputs_from_unix(new_unix_utc)
 	set_status_full(new_unix_utc, _current_weather_label, _current_temp_c, _current_status_badge)
-	var offline: bool = not (_weather_check != null and _weather_check.button_pressed)
+	time_changed_requested.emit(new_unix_utc)
+
+
+func _apply_custom_time() -> void:
+	var new_unix_utc: int = _compute_modal_unix_utc()
+	set_status_full(new_unix_utc, _current_weather_label, _current_temp_c, _current_status_badge)
+	time_changed_requested.emit(new_unix_utc)
+
+
+func _on_search_address_pressed() -> void:
+	if _address_edit == null:
+		return
+	var query: String = _address_edit.text.strip_edges()
+	if query.is_empty():
+		if _search_status_label != null:
+			_search_status_label.text = "Enter a city, street, or landmark."
+		return
+	if _http == null:
+		_http = RateLimitedHttp.new()
+	_search_gen += 1
+	var my_gen: int = _search_gen
+	if _search_status_label != null:
+		_search_status_label.text = "Searching OpenStreetMap..."
+	if _search_btn != null:
+		_search_btn.disabled = true
+	var http_ref: RateLimitedHttp = _http
+	WorkerThreadPool.add_task(func() -> void:
+		var results: Array[Dictionary] = NominatimClient.search(http_ref, query, 3)
+		call_deferred(&"_on_search_address_done", my_gen, results)
+	)
+
+
+func _on_search_address_done(gen: int, results: Array) -> void:
+	if gen != _search_gen:
+		return
+	if _search_btn != null:
+		_search_btn.disabled = false
+	if results.is_empty():
+		if _search_status_label != null:
+			_search_status_label.text = "No OSM results found. Try Lat/Lon or check network."
+		return
+	var first: Dictionary = results[0] as Dictionary
+	var lat: float = float(first.get("lat", _active_lat))
+	var lon: float = float(first.get("lon", _active_lon))
+	var disp: String = str(first.get("display_name", "%.4f, %.4f" % [lat, lon]))
+	if disp.length() > 54:
+		disp = disp.substr(0, 51) + "..."
+	if _lat_edit != null:
+		_lat_edit.text = "%.4f" % lat
+	if _lon_edit != null:
+		_lon_edit.text = "%.4f" % lon
+	if _search_status_label != null:
+		_search_status_label.text = "Found: %s" % disp
+	if _world_map != null:
+		_world_map.set_pin(lat, lon)
+		_world_map.center_on(lat, lon, 13)
+	if _offline_check != null:
+		_offline_check.button_pressed = false
+
+
+func _sync_pin_to_edits(lat: float, lon: float) -> void:
+	if _lat_edit != null:
+		_lat_edit.text = "%.4f" % lat
+	if _lon_edit != null:
+		_lon_edit.text = "%.4f" % lon
+	if _search_status_label != null:
+		_search_status_label.text = "Map Pin: %.4f, %.4f (double-click map or click Teleport to Pin)" % [lat, lon]
+
+
+func _on_go_to_place_pressed() -> void:
+	var lat: float = _active_lat
+	var lon: float = _active_lon
+	if _lat_edit != null and _lat_edit.text.strip_edges().is_valid_float():
+		lat = clampf(float(_lat_edit.text.strip_edges()), -85.0, 85.0)
+	if _lon_edit != null and _lon_edit.text.strip_edges().is_valid_float():
+		lon = clampf(float(_lon_edit.text.strip_edges()), -180.0, 180.0)
+	var unix_utc: int = _compute_modal_unix_utc()
+	var offline: bool = _offline_check.button_pressed if _offline_check != null else true
 	var preset_idx: int = _preset_option.selected if _preset_option != null else 0
-	step_out_requested.emit(default_lat, default_lon, new_unix_utc, offline, preset_idx)
+	set_modal_visible(false)
+	step_out_requested.emit(lat, lon, unix_utc, offline, preset_idx)
 
 
 func _make_glass_style(bg_col: Color, border_col: Color, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
@@ -841,7 +996,7 @@ func _build_ui() -> void:
 	_state_subtitle_label.modulate = Color(0.92, 0.90, 0.90, 0.95)
 	state_vbox.add_child(_state_subtitle_label)
 
-	# Adana Map / Pause Menu modal
+	# World Travel / Adana Map / Pause Menu modal
 	_modal_panel = PanelContainer.new()
 	_modal_panel.theme = _theme
 	_modal_panel.visible = false
@@ -849,27 +1004,27 @@ func _build_ui() -> void:
 	_modal_panel.anchor_right = 0.5
 	_modal_panel.anchor_top = 0.5
 	_modal_panel.anchor_bottom = 0.5
-	_modal_panel.offset_left = -240.0
-	_modal_panel.offset_right = 240.0
-	_modal_panel.offset_top = -170.0
-	_modal_panel.offset_bottom = 170.0
+	_modal_panel.offset_left = -310.0
+	_modal_panel.offset_right = 310.0
+	_modal_panel.offset_top = -282.0
+	_modal_panel.offset_bottom = 282.0
 	add_child(_modal_panel)
 
 	var modal_vbox: VBoxContainer = VBoxContainer.new()
-	modal_vbox.add_theme_constant_override("separation", 10)
+	modal_vbox.add_theme_constant_override("separation", 8)
 	_modal_panel.add_child(modal_vbox)
 
 	var title_lbl: Label = Label.new()
-	title_lbl.text = "Adana Map / Pause Menu"
+	title_lbl.text = "World Map (OpenStreetMap) & Time Controls"
 	title_lbl.add_theme_font_size_override("font_size", 16)
 	modal_vbox.add_child(title_lbl)
 
 	var adana_row: HBoxContainer = HBoxContainer.new()
-	adana_row.add_theme_constant_override("separation", 8)
+	adana_row.add_theme_constant_override("separation", 6)
 	modal_vbox.add_child(adana_row)
 
 	var adana_lbl: Label = Label.new()
-	adana_lbl.text = "District:"
+	adana_lbl.text = "Adana:"
 	adana_row.add_child(adana_lbl)
 
 	_district_option = OptionButton.new()
@@ -877,7 +1032,7 @@ func _build_ui() -> void:
 	adana_row.add_child(_district_option)
 
 	var adana_go_btn: Button = Button.new()
-	adana_go_btn.text = "Go"
+	adana_go_btn.text = "Go Adana"
 	adana_go_btn.pressed.connect(func() -> void:
 		adana_district_selected.emit(_district_option.selected)
 		set_modal_visible(false)
@@ -885,44 +1040,212 @@ func _build_ui() -> void:
 	adana_row.add_child(adana_go_btn)
 
 	var gig_btn: Button = Button.new()
-	gig_btn.text = "Start Courier Gig"
+	gig_btn.text = "Courier Gig"
 	gig_btn.pressed.connect(func() -> void:
 		start_gig_pressed.emit()
 		set_modal_visible(false)
 	)
-	modal_vbox.add_child(gig_btn)
+	adana_row.add_child(gig_btn)
 
+	# Interactive OpenStreetMap World Map
+	_world_map = OsmWorldMapWidget.new()
+	_world_map.custom_minimum_size = Vector2(580.0, 195.0)
+	_world_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_world_map.coordinate_picked.connect(_sync_pin_to_edits)
+	_world_map.teleport_requested.connect(func(lat: float, lon: float) -> void:
+		if _lat_edit != null:
+			_lat_edit.text = "%.4f" % lat
+		if _lon_edit != null:
+			_lon_edit.text = "%.4f" % lon
+		_on_go_to_place_pressed()
+	)
+	modal_vbox.add_child(_world_map)
+
+	var map_bar: HBoxContainer = HBoxContainer.new()
+	map_bar.add_theme_constant_override("separation", 6)
+	modal_vbox.add_child(map_bar)
+
+	var zoom_in_btn: Button = Button.new()
+	zoom_in_btn.text = "+"
+	zoom_in_btn.pressed.connect(func() -> void: _world_map.zoom_by(1))
+	map_bar.add_child(zoom_in_btn)
+
+	var zoom_out_btn: Button = Button.new()
+	zoom_out_btn.text = "-"
+	zoom_out_btn.pressed.connect(func() -> void: _world_map.zoom_by(-1))
+	map_bar.add_child(zoom_out_btn)
+
+	var world_btn: Button = Button.new()
+	world_btn.text = "World"
+	world_btn.pressed.connect(func() -> void: _world_map.center_on(28.0, 15.0, 2))
+	map_bar.add_child(world_btn)
+
+	var adana_pin_btn: Button = Button.new()
+	adana_pin_btn.text = "Adana"
+	adana_pin_btn.pressed.connect(func() -> void:
+		_world_map.set_pin(36.9914, 35.3308)
+		_world_map.center_on(36.9914, 35.3308, 12)
+		_sync_pin_to_edits(36.9914, 35.3308)
+	)
+	map_bar.add_child(adana_pin_btn)
+
+	var teleport_pin_btn: Button = Button.new()
+	teleport_pin_btn.text = "Teleport to Pin"
+	teleport_pin_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var tp_norm: StyleBoxFlat = _make_glass_style(Color(0.91, 0.659, 0.353, 0.92), Color(1.0, 1.0, 1.0, 0.25), 6, 10, 5)
+	var tp_hover: StyleBoxFlat = _make_glass_style(Color(0.95, 0.72, 0.42, 1.0), Color(1.0, 1.0, 1.0, 0.4), 6, 10, 5)
+	teleport_pin_btn.add_theme_stylebox_override("normal", tp_norm)
+	teleport_pin_btn.add_theme_stylebox_override("hover", tp_hover)
+	teleport_pin_btn.add_theme_color_override("font_color", Color(0.06, 0.07, 0.09, 1.0))
+	teleport_pin_btn.add_theme_color_override("font_hover_color", Color(0.04, 0.05, 0.06, 1.0))
+	teleport_pin_btn.pressed.connect(_on_go_to_place_pressed)
+	map_bar.add_child(teleport_pin_btn)
+
+	# OpenStreetMap World Search
+	var search_row: HBoxContainer = HBoxContainer.new()
+	search_row.add_theme_constant_override("separation", 6)
+	modal_vbox.add_child(search_row)
+
+	_address_edit = LineEdit.new()
+	_address_edit.placeholder_text = "Search any city, street, or landmark (OSM)..."
+	_address_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_address_edit.text_submitted.connect(func(_t: String) -> void: _on_search_address_pressed())
+	search_row.add_child(_address_edit)
+
+	_search_btn = Button.new()
+	_search_btn.text = "Search Address"
+	_search_btn.pressed.connect(_on_search_address_pressed)
+	search_row.add_child(_search_btn)
+
+	_search_status_label = Label.new()
+	_search_status_label.text = ""
+	_search_status_label.add_theme_font_size_override("font_size", 11)
+	_search_status_label.modulate = Color(0.76, 0.86, 0.94, 0.92)
+	modal_vbox.add_child(_search_status_label)
+
+	# Lat / Lon + Offline + Go to Place
+	var coord_row: HBoxContainer = HBoxContainer.new()
+	coord_row.add_theme_constant_override("separation", 6)
+	modal_vbox.add_child(coord_row)
+
+	var lat_lbl: Label = Label.new()
+	lat_lbl.text = "Lat:"
+	coord_row.add_child(lat_lbl)
+
+	_lat_edit = LineEdit.new()
+	_lat_edit.text = "%.4f" % _active_lat
+	_lat_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	coord_row.add_child(_lat_edit)
+
+	var lon_lbl: Label = Label.new()
+	lon_lbl.text = "Lon:"
+	coord_row.add_child(lon_lbl)
+
+	_lon_edit = LineEdit.new()
+	_lon_edit.text = "%.4f" % _active_lon
+	_lon_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	coord_row.add_child(_lon_edit)
+
+	var go_place_btn: Button = Button.new()
+	go_place_btn.text = "Go to Place"
+	go_place_btn.pressed.connect(_on_go_to_place_pressed)
+	coord_row.add_child(go_place_btn)
+
+	var net_row: HBoxContainer = HBoxContainer.new()
+	net_row.add_theme_constant_override("separation", 10)
+	modal_vbox.add_child(net_row)
+
+	_offline_check = CheckButton.new()
+	_offline_check.text = "Offline World Only"
+	_offline_check.button_pressed = false
+	_offline_check.toggled.connect(func(on: bool) -> void:
+		if _world_map != null:
+			_world_map.tiles_enabled = not on
+			_world_map.request_visible_tiles()
+	)
+	net_row.add_child(_offline_check)
+
+	_weather_check = CheckButton.new()
+	_weather_check.text = "Optional Weather"
+	_weather_check.button_pressed = false
+	_weather_check.toggled.connect(func(on: bool) -> void: optional_weather_toggled.emit(on))
+	net_row.add_child(_weather_check)
+
+	# Quick Time-of-Day presets (apply instantly at current location!)
 	var time_row: HBoxContainer = HBoxContainer.new()
-	time_row.add_theme_constant_override("separation", 8)
+	time_row.add_theme_constant_override("separation", 6)
 	modal_vbox.add_child(time_row)
 
-	var time_lbl: Label = Label.new()
-	time_lbl.text = "Time:"
-	time_row.add_child(time_lbl)
+	var now_btn: Button = Button.new()
+	now_btn.text = "Now"
+	now_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	now_btn.pressed.connect(func() -> void: _apply_time_preset(0, 0, true))
+	time_row.add_child(now_btn)
 
 	var morning_btn: Button = Button.new()
-	morning_btn.text = "Morning"
+	morning_btn.text = "Morning 08:00"
 	morning_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	morning_btn.pressed.connect(func() -> void: _apply_time_preset(8))
+	morning_btn.pressed.connect(func() -> void: _apply_time_preset(8, 0))
 	time_row.add_child(morning_btn)
 
+	var noon_btn: Button = Button.new()
+	noon_btn.text = "Noon"
+	noon_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	noon_btn.pressed.connect(func() -> void: _apply_time_preset(12, 0))
+	time_row.add_child(noon_btn)
+
 	var sunset_btn: Button = Button.new()
-	sunset_btn.text = "Sunset"
+	sunset_btn.text = "Sunset 18:30"
 	sunset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sunset_btn.pressed.connect(func() -> void: _apply_time_preset(18))
+	sunset_btn.pressed.connect(func() -> void: _apply_time_preset(18, 30))
 	time_row.add_child(sunset_btn)
 
 	var night_btn: Button = Button.new()
-	night_btn.text = "Night"
+	night_btn.text = "Night 23:00"
 	night_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	night_btn.pressed.connect(func() -> void: _apply_time_preset(22))
+	night_btn.pressed.connect(func() -> void: _apply_time_preset(23, 0))
 	time_row.add_child(night_btn)
 
-	_weather_check = CheckButton.new()
-	_weather_check.text = "Optional Live Weather (Open-Meteo)"
-	_weather_check.button_pressed = false
-	_weather_check.toggled.connect(func(on: bool) -> void: optional_weather_toggled.emit(on))
-	modal_vbox.add_child(_weather_check)
+	# Custom UTC Date / Hour / Minute + Apply Time Here
+	var custom_time_row: HBoxContainer = HBoxContainer.new()
+	custom_time_row.add_theme_constant_override("separation", 6)
+	modal_vbox.add_child(custom_time_row)
+
+	var date_lbl: Label = Label.new()
+	date_lbl.text = "UTC Date:"
+	custom_time_row.add_child(date_lbl)
+
+	_date_edit = LineEdit.new()
+	_date_edit.placeholder_text = "YYYY-MM-DD"
+	_date_edit.custom_minimum_size = Vector2(105.0, 0.0)
+	custom_time_row.add_child(_date_edit)
+
+	var hr_lbl: Label = Label.new()
+	hr_lbl.text = "H:"
+	custom_time_row.add_child(hr_lbl)
+
+	_hour_spin = SpinBox.new()
+	_hour_spin.min_value = 0
+	_hour_spin.max_value = 23
+	_hour_spin.step = 1
+	custom_time_row.add_child(_hour_spin)
+
+	var min_lbl: Label = Label.new()
+	min_lbl.text = "M:"
+	custom_time_row.add_child(min_lbl)
+
+	_minute_spin = SpinBox.new()
+	_minute_spin.min_value = 0
+	_minute_spin.max_value = 59
+	_minute_spin.step = 1
+	custom_time_row.add_child(_minute_spin)
+
+	var apply_time_btn: Button = Button.new()
+	apply_time_btn.text = "Apply Time Here"
+	apply_time_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	apply_time_btn.pressed.connect(_apply_custom_time)
+	custom_time_row.add_child(apply_time_btn)
+	_sync_time_inputs_from_unix(_current_unix_utc)
 
 	var opts_row: HBoxContainer = HBoxContainer.new()
 	opts_row.add_theme_constant_override("separation", 8)
@@ -957,6 +1280,48 @@ func _build_ui() -> void:
 	_close_button.add_theme_color_override("font_color", Color(0.06, 0.07, 0.09, 1.0))
 	_close_button.add_theme_color_override("font_hover_color", Color(0.04, 0.05, 0.06, 1.0))
 	modal_vbox.add_child(_close_button)
+
+	# Honest Live OSM error banner with Retry / Offline Fallback
+	_osm_error_panel = PanelContainer.new()
+	_osm_error_panel.theme = _theme
+	_osm_error_panel.visible = false
+	_osm_error_panel.anchor_left = 0.5
+	_osm_error_panel.anchor_right = 0.5
+	_osm_error_panel.anchor_top = 0.0
+	_osm_error_panel.anchor_bottom = 0.0
+	_osm_error_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_osm_error_panel.offset_top = 58.0
+	_osm_error_panel.add_theme_stylebox_override("panel", _make_glass_style(Color(0.18, 0.06, 0.06, 0.92), Color(0.95, 0.36, 0.32, 0.65), 8, 16, 10))
+	add_child(_osm_error_panel)
+
+	var err_vbox: VBoxContainer = VBoxContainer.new()
+	err_vbox.add_theme_constant_override("separation", 6)
+	_osm_error_panel.add_child(err_vbox)
+
+	_osm_error_title = Label.new()
+	_osm_error_title.text = "Live OSM Unavailable"
+	_osm_error_title.add_theme_font_size_override("font_size", 14)
+	_osm_error_title.modulate = Color(1.0, 0.62, 0.56, 1.0)
+	err_vbox.add_child(_osm_error_title)
+
+	_osm_error_detail = Label.new()
+	_osm_error_detail.text = ""
+	_osm_error_detail.add_theme_font_size_override("font_size", 11)
+	err_vbox.add_child(_osm_error_detail)
+
+	var err_btns: HBoxContainer = HBoxContainer.new()
+	err_btns.add_theme_constant_override("separation", 8)
+	err_vbox.add_child(err_btns)
+
+	var retry_btn: Button = Button.new()
+	retry_btn.text = "Retry Live OSM"
+	retry_btn.pressed.connect(func() -> void: retry_live_osm_requested.emit())
+	err_btns.add_child(retry_btn)
+
+	var fallback_btn: Button = Button.new()
+	fallback_btn.text = "Use Offline Fallback"
+	fallback_btn.pressed.connect(func() -> void: fallback_offline_requested.emit())
+	err_btns.add_child(fallback_btn)
 
 	# Full-screen reveal fade overlay
 	_fade_rect = ColorRect.new()

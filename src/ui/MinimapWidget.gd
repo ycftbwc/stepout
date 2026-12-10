@@ -23,6 +23,9 @@ const NORTH_COLOR: Color = Color(0.95, 0.72, 0.36, 0.98)
 
 var _snapshot: Dictionary = {}
 var _camera_yaw_rad: float = 0.0
+var _last_draw_ms: int = 0
+var _last_draw_yaw: float = 0.0
+var _last_draw_pos: Vector2 = Vector2.ZERO
 
 
 func _init() -> void:
@@ -35,7 +38,19 @@ func _init() -> void:
 func update_snapshot(snap: Dictionary, camera_yaw_rad: float) -> void:
 	_snapshot = snap
 	_camera_yaw_rad = camera_yaw_rad
-	queue_redraw()
+	var now_ms: int = Time.get_ticks_msec()
+	var player_pos: Vector2 = snap.get("player_xz", Vector2.ZERO) as Vector2 if snap.has("player_xz") else Vector2.ZERO
+	var should_redraw: bool = (
+		_last_draw_ms == 0
+		or absf(angle_difference(_last_draw_yaw, camera_yaw_rad)) >= 0.03
+		or _last_draw_pos.distance_squared_to(player_pos) >= 0.36
+		or (now_ms - _last_draw_ms) >= 140
+	)
+	if should_redraw:
+		_last_draw_ms = now_ms
+		_last_draw_yaw = camera_yaw_rad
+		_last_draw_pos = player_pos
+		queue_redraw()
 
 
 func _world_to_minimap(rel_xz: Vector2, center: Vector2, cos_y: float, sin_y: float) -> Vector2:

@@ -171,3 +171,29 @@ func test_load_adana_offline_populates_state_cleanly() -> void:
 	assert_int((data.get("roads", []) as Array).size()).is_greater(0)
 
 	ctrl.free()
+
+
+func test_set_time_utc_and_hud_defaults() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	ctrl.configure_location(36.9914, 35.3308, 1718452800, true, false)
+
+	var lat_before: float = ctrl.current_lat_deg
+	var lon_before: float = ctrl.current_lon_deg
+	var new_unix: int = 1718492400
+
+	ctrl.set_time_utc(new_unix)
+
+	assert_int(ctrl.target_unix_utc).is_equal(new_unix)
+	assert_float(ctrl.current_lat_deg).is_equal_approx(lat_before, 0.0001)
+	assert_float(ctrl.current_lon_deg).is_equal_approx(lon_before, 0.0001)
+	assert_bool(ctrl.current_astro.has("sun_elevation_deg")).is_true()
+	assert_float(float(ctrl.current_astro.get("night_factor", 0.0))).is_greater(0.5)
+
+	ctrl.free()
+
+	var hud: GoOutsideHud = GoOutsideHud.new()
+	assert_float(hud.default_lat).is_equal_approx(36.9914, 0.0001)
+	assert_float(hud.default_lon).is_equal_approx(35.3308, 0.0001)
+	assert_bool(hud.has_signal("time_changed_requested")).is_true()
+
+	hud.free()

@@ -299,5 +299,5 @@ func _ensure_children() -> void:
 		_camera.name = "Camera3D"
 		_camera.fov = 65.0
 		_camera.near = 0.2
-		_camera.far = 420.0
+		_camera.far = 360.0
 		_spring_arm.add_child(_camera)

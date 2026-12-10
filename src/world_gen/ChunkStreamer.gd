@@ -17,7 +17,7 @@ enum ChunkState {
 
 @export var use_threads: bool = true
 @export var active_collider_radius_m: float = 80.0
-@export var commit_budget_usec: int = 4000
+@export var commit_budget_usec: int = 2200
 @export var ring1_enabled: bool = true
 
 var material_library: MaterialLibrary
@@ -55,7 +55,10 @@ var _omni_pool: Array[OmniLight3D] = []
 var _night_factor: float = 0.0
 var _last_lamp_xforms: Array[Transform3D] = []
 
-const MAX_LAMP_LIGHTS: int = 6
+const MAX_LAMP_LIGHTS: int = 2
+
+var _cached_surface_pos: Vector3 = Vector3(1e9, 0.0, 1e9)
+var _cached_surface_type: int = 0
 
 var _global_trees_mmi: MultiMeshInstance3D
 var _global_palms_mmi: MultiMeshInstance3D
@@ -199,6 +202,8 @@ func reset_for_new_location(player_pos: Vector3) -> void:
 	_ring_dirty = true
 	_collider_bubble_dirty = true
 	_last_omni_night_factor = -1.0
+	_cached_surface_pos = Vector3(1e9, 0.0, 1e9)
+	_cached_surface_type = 0
 	if _mutex != null:
 		_mutex.lock()
 		_worker_provider = chunk_data_provider
@@ -1334,14 +1339,19 @@ func _ensure_shared_prop_meshes() -> void:
 
 	if _global_trees_mmi == null:
 		_global_trees_mmi = _create_global_mmi("GlobalTrees", _tree_mesh, fallback_tree_mat, false, true, MAX_GLOBAL_TREES)
+		_global_trees_mmi.visibility_range_end = 175.0
 	if _global_palms_mmi == null:
 		_global_palms_mmi = _create_global_mmi("GlobalPalmTrees", _palm_mesh, _prop_mat, false, true, MAX_GLOBAL_PALMS)
+		_global_palms_mmi.visibility_range_end = 175.0
 	if _global_lamps_mmi == null:
 		_global_lamps_mmi = _create_global_mmi("GlobalStreetLamps", _lamp_mesh, null, false, true, MAX_GLOBAL_LAMPS)
+		_global_lamps_mmi.visibility_range_end = 175.0
 	if _global_signals_mmi == null:
 		_global_signals_mmi = _create_global_mmi("GlobalStreetSignals", _signal_mesh, _prop_mat, false, true, MAX_GLOBAL_SIGNALS)
+		_global_signals_mmi.visibility_range_end = 175.0
 	if _global_benches_mmi == null:
 		_global_benches_mmi = _create_global_mmi("GlobalStreetFurniture", _bench_mesh, fallback_bench_mat, false, true, MAX_GLOBAL_BENCHES)
+		_global_benches_mmi.visibility_range_end = 175.0
 	if _global_cars_mmi == null:
 		_global_cars_mmi = _create_global_mmi("GlobalParkedCars", _car_mesh, _car_mat, true, true, MAX_GLOBAL_CARS)
 	if _global_pools_mmi == null:
@@ -1983,33 +1993,47 @@ func get_parked_car_blips_relative(local_pos: Vector3, max_radius_m: float = 105
 
 func get_surface_type_at(local_pos: Vector3) -> int:
 	# Returns PlayerController.SurfaceType enum values (0 = CONCRETE, 1 = GRASS, 2 = WATER).
-	for c_v: Variant in _chunks.keys():
-		var c: Vector2i = c_v as Vector2i
-		var d: Dictionary = _chunks[c]
-		if int(d.get("state", ChunkState.UNLOADED)) != ChunkState.ACTIVE:
+	var dx: float = local_pos.x - _cached_surface_pos.x
+	var dz: float = local_pos.z - _cached_surface_pos.z
+	if dx * dx + dz * dz <= 0.49:
+		return _cached_surface_type
+
+	var c: Vector2i = GeoProjection.enu_to_chunk(local_pos, origin_chunk_offset)
+	if not _chunks.has(c):
+		return 0
+	var d: Dictionary = _chunks[c]
+	if int(d.get("state", ChunkState.UNLOADED)) != ChunkState.ACTIVE:
+		return 0
+
+	var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
+	var rel: Vector2 = Vector2(local_pos.x - c_origin.x, local_pos.z - c_origin.z)
+	var result: int = 1
+	var found_road: bool = false
+
+	var roads: Array = d.get("roads", []) as Array
+	for r_v: Variant in roads:
+		if not (r_v is Dictionary):
 			continue
-		var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
-		var rel: Vector2 = Vector2(local_pos.x - c_origin.x, local_pos.z - c_origin.z)
-		if rel.x < -2.0 or rel.y < -2.0 or rel.x > GeoProjection.CHUNK_SIZE_M + 2.0 or rel.y > GeoProjection.CHUNK_SIZE_M + 2.0:
-			continue
-		var roads: Array = d.get("roads", []) as Array
-		for r_v: Variant in roads:
-			if not (r_v is Dictionary):
+		var r: Dictionary = r_v as Dictionary
+		var half_w: float = maxf(1.4, float(r.get("width_m", 6.0)) * 0.5) + 1.5
+		var half_w_sq: float = half_w * half_w
+		var pts: PackedVector2Array = r.get("points_enu", r.get("points", PackedVector2Array())) as PackedVector2Array
+		for i: int in range(pts.size() - 1):
+			var p0: Vector2 = pts[i]
+			var p1: Vector2 = pts[i + 1]
+			var seg: Vector2 = p1 - p0
+			var l2: float = seg.length_squared()
+			if l2 < 1e-4:
 				continue
-			var r: Dictionary = r_v as Dictionary
-			var half_w: float = maxf(1.4, float(r.get("width_m", 6.0)) * 0.5) + 1.5
-			var half_w_sq: float = half_w * half_w
-			var pts: PackedVector2Array = r.get("points_enu", r.get("points", PackedVector2Array())) as PackedVector2Array
-			for i: int in range(pts.size() - 1):
-				var p0: Vector2 = pts[i]
-				var p1: Vector2 = pts[i + 1]
-				var seg: Vector2 = p1 - p0
-				var l2: float = seg.length_squared()
-				if l2 < 1e-4:
-					continue
-				var t: float = clampf((rel - p0).dot(seg) / l2, 0.0, 1.0)
-				if rel.distance_squared_to(p0 + seg * t) <= half_w_sq:
-					return 0
+			var t: float = clampf((rel - p0).dot(seg) / l2, 0.0, 1.0)
+			if rel.distance_squared_to(p0 + seg * t) <= half_w_sq:
+				result = 0
+				found_road = true
+				break
+		if found_road:
+			break
+
+	if not found_road:
 		var water_entries: Array = d.get("water_entries", []) as Array
 		for w_v: Variant in water_entries:
 			if w_v is Dictionary:
@@ -2018,6 +2042,9 @@ func get_surface_type_at(local_pos: Vector3) -> int:
 				if rect.has_point(rel):
 					var poly: PackedVector2Array = w_dict["poly"] as PackedVector2Array
 					if Geometry2D.is_point_in_polygon(rel, poly):
-						return 2
-		return 1
-	return 0
+						result = 2
+						break
+
+	_cached_surface_pos = local_pos
+	_cached_surface_type = result
+	return result

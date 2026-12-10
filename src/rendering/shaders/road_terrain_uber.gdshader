@@ -45,7 +45,9 @@ void fragment() {
 			vec2 as_uv2 = vec2(0.02, 0.02) + fract(v_wpos_xz * 0.073 + vec2(0.37, 0.61)) * 0.46;
 			tex = mix(tex, textureGrad(tex_albedo, as_uv2, wpos_dx * 0.03358, wpos_dy * 0.03358), 0.36);
 		}
-		vec4 orm = textureGrad(tex_orm, as_uv, as_dx, as_dy);
+		vec4 orm = (u_detail_level > 0.5 || u_wetness > 0.02)
+			? textureGrad(tex_orm, as_uv, as_dx, as_dy)
+			: vec4(1.0, 0.86, 0.0, 1.0);
 		if (u_detail_level > 0.5) {
 			NORMAL_MAP = textureGrad(tex_normal, as_uv, as_dx, as_dy).rgb;
 			NORMAL_MAP_DEPTH = 0.70;
@@ -74,7 +76,9 @@ void fragment() {
 			spec = 0.18;
 		} else if (urban_blend > 0.98) {
 			vec4 tex_c = textureGrad(tex_albedo, cy_uv, cy_dx, cy_dy);
-			vec4 orm_c = textureGrad(tex_orm, cy_uv, cy_dx, cy_dy);
+			vec4 orm_c = (u_detail_level > 0.5 || u_wetness > 0.02)
+				? textureGrad(tex_orm, cy_uv, cy_dx, cy_dy)
+				: vec4(1.0, 0.78, 0.0, 1.0);
 			if (u_detail_level > 0.5) {
 				NORMAL_MAP = textureGrad(tex_normal, cy_uv, cy_dx, cy_dy).rgb;
 				NORMAL_MAP_DEPTH = 0.70;
@@ -97,7 +101,9 @@ void fragment() {
 		vec2 sw_dx = wpos_dx * 0.1288;
 		vec2 sw_dy = wpos_dy * 0.1288;
 		vec4 tex = textureGrad(tex_albedo, sw_uv, sw_dx, sw_dy);
-		vec4 orm = textureGrad(tex_orm, sw_uv, sw_dx, sw_dy);
+		vec4 orm = (u_detail_level > 0.5 || u_wetness > 0.02)
+			? textureGrad(tex_orm, sw_uv, sw_dx, sw_dy)
+			: vec4(1.0, 0.82, 0.0, 1.0);
 		if (u_detail_level > 0.5) {
 			NORMAL_MAP = textureGrad(tex_normal, sw_uv, sw_dx, sw_dy).rgb;
 			NORMAL_MAP_DEPTH = 0.65;

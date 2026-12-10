@@ -65,8 +65,10 @@ void fragment() {
 	vec2 uv_dy = dFdy(UV) * 0.242;
 	vec4 tex = textureGrad(tex_albedo, tile_uv, uv_dx, uv_dy);
 	vec4 orm = textureGrad(tex_orm, tile_uv, uv_dx, uv_dy);
-	NORMAL_MAP = textureGrad(tex_normal, tile_uv, uv_dx, uv_dy).rgb;
-	NORMAL_MAP_DEPTH = mix(0.42, 0.78, u_detail_level);
+	if (u_detail_level > 0.5) {
+		NORMAL_MAP = textureGrad(tex_normal, tile_uv, uv_dx, uv_dy).rgb;
+		NORMAL_MAP_DEPTH = mix(0.42, 0.78, u_detail_level);
+	}
 
 	float win_mask = orm.b * (1.0 - is_roof);
 
@@ -74,7 +76,10 @@ void fragment() {
 	float eave_ao = 1.0 - smoothstep(0.93, 1.0, COLOR.a) * 0.18 * (1.0 - is_roof);
 	float base_plinth = is_ground * (1.0 - is_door_bay) * (1.0 - is_roof) * (1.0 - win_mask) * (1.0 - smoothstep(0.08, 0.18, UV.y));
 	vec3 warm_tint = mix(vec3(1.05, 0.99, 0.90), vec3(0.96, 0.92, 0.86), v_bldg_seed);
-	float micro_contrast = 0.97 + 0.06 * fract(sin(dot(floor(UV * 10.0), vec2(12.9898, 78.233))) * 43758.5453);
+	float micro_contrast = 1.0;
+	if (u_detail_level > 0.5) {
+		micro_contrast = 0.97 + 0.06 * fract(sin(dot(floor(UV * 10.0), vec2(12.9898, 78.233))) * 43758.5453);
+	}
 	vec3 base_albedo = tex.rgb * mix(vec3(1.0), COLOR.rgb, 0.55) * mix(1.0, 0.92, v_wear) * height_ao * eave_ao * micro_contrast;
 	base_albedo *= mix(vec3(1.0), warm_tint, (1.0 - is_roof) * (1.0 - win_mask) * 0.65);
 	base_albedo = mix(base_albedo, vec3(0.30, 0.29, 0.28), base_plinth * 0.65);

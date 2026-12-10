@@ -385,3 +385,59 @@ func test_traffic_step_and_interact_with_world_zero_orphans() -> void:
 	assert_bool(res is Dictionary).is_true()
 	sim.shutdown()
 	sim.free()
+
+
+func test_osm_world_map_widget_pick_zoom_and_zero_orphans() -> void:
+	var w: OsmWorldMapWidget = OsmWorldMapWidget.new()
+	w.size = Vector2(560.0, 200.0)
+	w.tiles_enabled = false
+
+	# Roundtrip accuracy at zoom = 2 (world) and zoom = 12 (Adana & Tokyo)
+	var samples: Array[Dictionary] = [
+		{"lat": 36.9914, "lon": 35.3308, "zoom": 2},
+		{"lat": 35.6762, "lon": 139.6503, "zoom": 2},
+		{"lat": 36.9914, "lon": 35.3308, "zoom": 12},
+		{"lat": 35.6762, "lon": 139.6503, "zoom": 12},
+	]
+	for s in samples:
+		var lat: float = float(s["lat"])
+		var lon: float = float(s["lon"])
+		var z: int = int(s["zoom"])
+		var px: Vector2 = OsmWorldMapWidget.latlon_to_pixel_f64(lat, lon, z)
+		var back: Vector2 = OsmWorldMapWidget.pixel_to_latlon(px.x, px.y, z)
+		assert_float(back.x).is_equal_approx(lat, 0.01)
+		assert_float(back.y).is_equal_approx(lon, 0.01)
+
+	# center_on + zoom_by(-5) stays clamped [MIN_ZOOM, MAX_ZOOM]
+	w.center_on(35.6762, 139.6503, 12)
+	w.zoom_by(-5)
+	assert_int(w.zoom).is_between(OsmWorldMapWidget.MIN_ZOOM, OsmWorldMapWidget.MAX_ZOOM)
+
+	# screen_to_latlon at widget center matches (center_lat, center_lon)
+	var center_ll: Vector2 = w.screen_to_latlon(Vector2(280.0, 100.0))
+	assert_float(center_ll.x).is_equal_approx(w.center_lat, 0.01)
+	assert_float(center_ll.y).is_equal_approx(w.center_lon, 0.01)
+
+	# Clicking/picking updates pin + emits coordinate_picked
+	var picked: Dictionary = {"count": 0, "lat": 0.0, "lon": 0.0}
+	w.coordinate_picked.connect(func(lat: float, lon: float) -> void:
+		picked["count"] = int(picked["count"]) + 1
+		picked["lat"] = lat
+		picked["lon"] = lon
+	)
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	ev.position = Vector2(280.0, 100.0)
+	w._gui_input(ev)
+	var ev_rel := InputEventMouseButton.new()
+	ev_rel.button_index = MOUSE_BUTTON_LEFT
+	ev_rel.pressed = false
+	ev_rel.position = Vector2(280.0, 100.0)
+	w._gui_input(ev_rel)
+
+	assert_int(int(picked["count"])).is_greater_equal(1)
+	assert_float(float(picked["lat"])).is_equal_approx(w.pin_lat, 0.01)
+	assert_float(float(picked["lon"])).is_equal_approx(w.pin_lon, 0.01)
+
+	w.free()

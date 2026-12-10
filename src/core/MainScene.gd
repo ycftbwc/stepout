@@ -30,6 +30,9 @@ var _last_origin_offset: Vector2i = Vector2i.ZERO
 var _discovered_places: Dictionary = {}
 var _optional_weather_enabled: bool = false
 var _last_district_name: String = ""
+var _cached_minimap_base_snap: Dictionary = {}
+var _cached_minimap_pos: Vector3 = Vector3.ZERO
+var _cached_minimap_chunk: Vector2i = Vector2i.ZERO
 var _ci_phase1: bool = false
 var _ci_smoke: bool = false
 var _ci_switch_test: bool = false
@@ -81,7 +84,9 @@ func _ready() -> void:
 		_start_ambient_audio()
 		_set_mouse_capture(true)
 		if hud_node != null:
-			hud_node.set_offline_default(true)
+			hud_node.set_offline_default(false)
+			if go_outside != null and hud_node.has_method(&"set_current_coordinates"):
+				hud_node.set_current_coordinates(go_outside.current_lat_deg, go_outside.current_lon_deg)
 			hud_node.play_reveal_fade()
 			hud_node.show_location_toast("Adana · Offline Sandbox")
 
@@ -145,7 +150,7 @@ func _process(delta: float) -> void:
 			if veh_sev > 0 and _sandbox_systems != null:
 				_sandbox_systems.report_crime(veh_sev, player.position, chunk_streamer)
 	_interact_hud_accum += maxf(0.0, delta)
-	if _interact_hud_accum >= 0.16:
+	if _interact_hud_accum >= 0.18:
 		_interact_hud_accum = 0.0
 		_sync_interactive_hud()
 	_env_sync_accum += maxf(0.0, delta)
@@ -208,6 +213,7 @@ func _on_location_loading(_label: String) -> void:
 
 
 func _on_location_ready(status_text: String, _is_live_osm: bool) -> void:
+	_cached_minimap_base_snap.clear()
 	if player != null and go_outside != null:
 		player.position = go_outside.doorstep_local_pos
 		player.floor_safety_y = go_outside.doorstep_local_pos.y - 0.5
@@ -220,6 +226,8 @@ func _on_location_ready(status_text: String, _is_live_osm: bool) -> void:
 	_traffic_dirty = true
 	_sync_environment()
 	_sync_hud_status()
+	if hud_node != null and go_outside != null and hud_node.has_method(&"set_current_coordinates"):
+		hud_node.set_current_coordinates(go_outside.current_lat_deg, go_outside.current_lon_deg)
 	if not (_ci_phase1 or _ci_smoke or _ci_switch_test) and hud_node != null:
 		if go_outside.last_error_message.is_empty():
 			hud_node.hide_osm_error()
@@ -230,6 +238,14 @@ func _on_location_ready(status_text: String, _is_live_osm: bool) -> void:
 func _on_location_failed(err_title: String, detail: String) -> void:
 	if hud_node != null:
 		hud_node.show_osm_error(err_title, detail)
+
+
+func _on_time_changed_requested(unix_utc: int) -> void:
+	if go_outside == null:
+		return
+	go_outside.set_time_utc(unix_utc)
+	_sync_environment()
+	_sync_hud_status()
 
 
 func _on_retry_live_osm_requested() -> void:
@@ -354,7 +370,12 @@ func _sync_interactive_hud() -> void:
 	if hud_node == null or go_outside == null or player == null or chunk_streamer == null:
 		return
 	var yaw: float = third_person_cam.yaw_rad if third_person_cam != null else 0.0
-	var snap: Dictionary = go_outside.get_minimap_snapshot(player.position, chunk_streamer.origin_chunk_offset)
+	if _cached_minimap_base_snap.is_empty() or _cached_minimap_chunk != chunk_streamer.origin_chunk_offset or player.position.distance_squared_to(_cached_minimap_pos) >= 6.25:
+		_cached_minimap_base_snap = go_outside.get_minimap_snapshot(player.position, chunk_streamer.origin_chunk_offset)
+		_cached_minimap_pos = player.position
+		_cached_minimap_chunk = chunk_streamer.origin_chunk_offset
+	var snap: Dictionary = _cached_minimap_base_snap.duplicate(false)
+	snap["player_xz"] = Vector2(player.position.x, player.position.z)
 	if traffic_sim != null:
 		snap["cars"] = traffic_sim.get_car_blips_relative(player.position)
 	if _sandbox_systems != null:
@@ -596,6 +617,8 @@ func _build_scene_tree() -> void:
 	hud_node.interact_pressed.connect(_handle_interact)
 	if hud_node.has_signal(&"optional_weather_toggled"):
 		hud_node.optional_weather_toggled.connect(_on_optional_weather_toggled)
+	if hud_node.has_signal(&"time_changed_requested"):
+		hud_node.time_changed_requested.connect(_on_time_changed_requested)
 	hud_node.touch_mode_toggled.connect(func(enabled: bool) -> void:
 		if touch_hud != null:
 			touch_hud.force_visible = enabled

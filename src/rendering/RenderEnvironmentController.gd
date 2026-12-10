@@ -9,7 +9,7 @@ var material_library: MaterialLibrary
 var _sky_material: ShaderMaterial
 var _rain_mesh: MeshInstance3D
 var _rain_mat: ShaderMaterial
-var _base_fog_end: float = 260.0
+var _base_fog_end: float = 180.0
 var _shadows_allowed: bool = true
 var _preset_wants_shadows: bool = false
 
@@ -47,9 +47,9 @@ func _setup_environment() -> void:
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_depth_begin = 140.0
-	env.fog_depth_end = 260.0
-	env.fog_sky_affect = 0.62
+	env.fog_depth_begin = 58.0
+	env.fog_depth_end = 180.0
+	env.fog_sky_affect = 0.78
 
 	var lut_tex: ImageTexture3D = _load_lut_3d(lut_path)
 	if lut_tex != null:
@@ -113,14 +113,14 @@ func apply_preset(preset_index: int) -> void:
 		var env: Environment = world_environment.environment
 		env.adjustment_enabled = true
 		if preset_index <= 0:
-			env.fog_depth_begin = 140.0
-			_base_fog_end = 260.0
+			env.fog_depth_begin = 58.0
+			_base_fog_end = 180.0
 		elif preset_index == 1:
-			env.fog_depth_begin = 220.0
-			_base_fog_end = 400.0
+			env.fog_depth_begin = 72.0
+			_base_fog_end = 220.0
 		else:
-			env.fog_depth_begin = 300.0
-			_base_fog_end = 550.0
+			env.fog_depth_begin = 85.0
+			_base_fog_end = 260.0
 		env.fog_depth_end = _base_fog_end
 
 

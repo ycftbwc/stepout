@@ -82,6 +82,11 @@ func get_adana_districts() -> Array[Dictionary]:
 	return []
 
 
+func set_time_utc(unix_utc: int) -> void:
+	target_unix_utc = unix_utc
+	current_astro = AstroSolver.solve(current_lat_deg, current_lon_deg, unix_utc)
+
+
 func _resolve_adana_district_name(lat_deg: float, lon_deg: float) -> String:
 	if ensure_regional_pack_loaded() and not _regional_pack.districts.is_empty():
 		var best_name: String = "Merkez · Adana, TR"
