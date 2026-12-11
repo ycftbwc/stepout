@@ -75,6 +75,7 @@ func _ready() -> void:
 	third_person_cam.snap_to_target()
 	_sync_environment()
 	_sync_hud_status()
+	_sync_radio_context()
 	_rebuild_traffic_from_active_chunks()
 
 	if _ci_switch_test:
@@ -141,9 +142,9 @@ func _process(delta: float) -> void:
 				if hud_node.has_method(&"set_player_gta_vitals"):
 					hud_node.set_player_gta_vitals(player.health, player.armor, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, player.get_weapon_name(), gig_text)
 				if _active_vehicle != null and is_instance_valid(_active_vehicle):
-					hud_node.set_vehicle_hud(true, VehicleMeshFactory.type_name(_active_vehicle.vehicle_type), _active_vehicle.speed_kmh, _sandbox_systems.get_radio_station_name())
+					hud_node.set_vehicle_hud(true, VehicleMeshFactory.type_name(_active_vehicle.vehicle_type), _active_vehicle.speed_kmh, _sandbox_systems.get_radio_display_text())
 				else:
-					hud_node.set_vehicle_hud(false, "", 0.0, "")
+					hud_node.set_vehicle_hud(false, "", 0.0, _sandbox_systems.get_radio_display_text())
 		if touch_hud != null:
 			touch_hud.set_vehicle_button(_active_vehicle != null or _has_nearby_vehicle(), _active_vehicle != null)
 	if traffic_sim != null and player != null:
@@ -243,6 +244,7 @@ func _on_location_ready(status_text: String, _is_live_osm: bool) -> void:
 	_traffic_dirty = true
 	_sync_environment()
 	_sync_hud_status()
+	_sync_radio_context()
 	if hud_node != null and go_outside != null and hud_node.has_method(&"set_current_coordinates"):
 		hud_node.set_current_coordinates(go_outside.current_lat_deg, go_outside.current_lon_deg)
 	if hud_node != null and go_outside != null and hud_node.has_method(&"set_weather_mode_ui"):
@@ -339,6 +341,8 @@ func _on_map_vectors_ready(vec_data: Dictionary) -> void:
 	_map_vectors_loaded = true
 	if hud_node != null and is_instance_valid(hud_node):
 		hud_node.set_offline_adana_vectors(vec_data)
+		if hud_node.is_modal_open():
+			hud_node.queue_redraw()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -349,7 +353,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_vehicle()
 			return
 	if event.is_action_pressed(&"radio_next"):
-		if _active_vehicle != null and _sandbox_systems != null and (hud_node == null or not hud_node.is_modal_open()):
+		if _sandbox_systems != null and (hud_node == null or not hud_node.is_modal_open()):
 			_sandbox_systems.cycle_radio()
 			return
 	if event.is_action_pressed(&"interact"):
@@ -662,6 +666,10 @@ func _build_scene_tree() -> void:
 		hud_node.weather_preset_requested.connect(_on_weather_preset_requested)
 	if hud_node.has_signal(&"time_changed_requested"):
 		hud_node.time_changed_requested.connect(_on_time_changed_requested)
+	if hud_node.has_signal(&"radio_station_selected"):
+		hud_node.radio_station_selected.connect(_on_radio_station_selected)
+	if _sandbox_systems != null and _sandbox_systems.has_signal(&"radio_metadata_changed"):
+		_sandbox_systems.radio_metadata_changed.connect(_on_radio_metadata_changed)
 	hud_node.touch_mode_toggled.connect(func(enabled: bool) -> void:
 		if touch_hud != null:
 			touch_hud.force_visible = enabled
@@ -1080,6 +1088,29 @@ func _on_weather_preset_requested(mode: String) -> void:
 	_optional_weather_enabled = (mode == "auto")
 	_sync_environment()
 	_sync_hud_status()
+	_sync_radio_context()
+
+
+func _sync_radio_context() -> void:
+	if _sandbox_systems == null or go_outside == null:
+		return
+	_sandbox_systems.set_radio_offline_mode(go_outside.offline_mode or _ci_phase1 or _ci_smoke or _ci_switch_test)
+	var ctx: String = "%s · %s %.0f°C" % [
+		go_outside.current_place_name,
+		str(go_outside.current_weather.get("weather_label", "Clear")),
+		float(go_outside.current_weather.get("temperature_c", 22.0))
+	]
+	_sandbox_systems.set_radio_context(ctx)
+
+
+func _on_radio_station_selected(idx: int) -> void:
+	if _sandbox_systems != null:
+		_sandbox_systems.select_radio_station(idx)
+
+
+func _on_radio_metadata_changed(display_text: String) -> void:
+	if hud_node != null and _sandbox_systems != null and hud_node.has_method(&"set_radio_status_ui"):
+		hud_node.set_radio_status_ui(_sandbox_systems.current_station_idx, display_text)
 
 
 func _on_optional_weather_toggled(enabled: bool) -> void:

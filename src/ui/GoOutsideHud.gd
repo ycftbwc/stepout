@@ -12,6 +12,7 @@ signal start_gig_pressed
 signal optional_weather_toggled(enabled: bool)
 signal time_changed_requested(unix_utc: int)
 signal weather_preset_requested(mode: String)
+signal radio_station_selected(idx: int)
 
 const WEATHER_PRESETS: Array[Array] = [
 	["sunny", "Weather: Sunny / Clear"],
@@ -55,6 +56,11 @@ var _health_bar: ProgressBar
 var _armor_bar: ProgressBar
 var _wanted_label: Label
 var _wanted_evading: bool = false
+
+# Radio Tuner & Live RDS
+var _radio_select: OptionButton
+var _radio_rds_label: Label
+var _current_radio_display: String = ""
 
 # Bottom-center auto-fading controls hint
 var _controls_panel: PanelContainer
@@ -364,11 +370,23 @@ func set_vehicle_hud(in_vehicle: bool, vehicle_name: String, speed_kmh: float, s
 	if _vehicle_panel == null or _vehicle_label == null:
 		return
 	if not in_vehicle:
-		_vehicle_panel.visible = false
+		if not station_name.is_empty() and station_name != "Radio Off":
+			_vehicle_panel.visible = true
+			_vehicle_label.text = "♪ " + station_name
+		else:
+			_vehicle_panel.visible = false
 		return
 	_vehicle_panel.visible = true
 	var radio_txt: String = station_name if not station_name.is_empty() else "Radio Off"
 	_vehicle_label.text = "%s · %d km/h · ♪ %s" % [vehicle_name, int(roundf(speed_kmh)), radio_txt]
+
+
+func set_radio_status_ui(station_idx: int, display_text: String) -> void:
+	if _radio_select != null and station_idx >= 0 and station_idx < _radio_select.item_count:
+		_radio_select.select(station_idx)
+	_current_radio_display = display_text
+	if _radio_rds_label != null:
+		_radio_rds_label.text = ("♪ " + display_text) if not display_text.is_empty() else "♪ Radio Off"
 
 
 func populate_adana_districts(districts: Array) -> void:
@@ -1235,6 +1253,33 @@ func _build_ui() -> void:
 			weather_preset_requested.emit(str(WEATHER_PRESETS[idx][0]))
 	)
 	weather_row.add_child(_weather_select)
+
+	# Radio Tuner & Live RDS
+	var radio_row: HBoxContainer = HBoxContainer.new()
+	radio_row.add_theme_constant_override("separation", 6)
+	right_vbox.add_child(radio_row)
+
+	var radio_lbl: Label = Label.new()
+	radio_lbl.text = "Radio:"
+	radio_row.add_child(radio_lbl)
+
+	_radio_select = OptionButton.new()
+	_radio_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var radio_stations: Array[String] = ["Radio Off", "Barış Radyo 104.8 (Adana)", "JoyTurk FM", "Metro FM", "Anadolu Türkü FM"]
+	for i: int in range(radio_stations.size()):
+		_radio_select.add_item(radio_stations[i], i)
+	_radio_select.selected = 0
+	_radio_select.item_selected.connect(func(idx: int) -> void:
+		radio_station_selected.emit(idx)
+	)
+	radio_row.add_child(_radio_select)
+
+	_radio_rds_label = Label.new()
+	_radio_rds_label.text = "♪ Off (Press R in car or on foot)"
+	_radio_rds_label.add_theme_color_override("font_color", Color(0.68, 0.86, 0.96))
+	_radio_rds_label.add_theme_font_size_override("font_size", 12)
+	_radio_rds_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	right_vbox.add_child(_radio_rds_label)
 
 	# Quick Time-of-Day presets
 	var time_row: HBoxContainer = HBoxContainer.new()

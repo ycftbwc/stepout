@@ -377,7 +377,7 @@ func update_player_position(local_pos: Vector3) -> void:
 
 	_last_player_local_pos = rebased_pos
 	_update_horizon_skirt()
-	var sort_cell: Vector2i = Vector2i(int(floor(_last_player_local_pos.x / 25.0)), int(floor(_last_player_local_pos.z / 25.0)))
+	var sort_cell: Vector2i = Vector2i(int(floor(_last_player_local_pos.x / 45.0)), int(floor(_last_player_local_pos.z / 45.0)))
 	if sort_cell != _last_prop_sort_cell:
 		_last_prop_sort_cell = sort_cell
 		_global_props_dirty = true
@@ -702,7 +702,8 @@ func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
 	var impostor_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(merged_imp, true)
 
 	var bldg_cols: Array = bldg_res.get("colliders", [])
-	var props: Dictionary = _sample_street_props(roads, bldg_cols, heights)
+	var water_entries: Array[Dictionary] = TerrainMeshBuilder._collect_poly_entries(water_polys)
+	var props: Dictionary = _sample_street_props(roads, bldg_cols, heights, water_entries)
 
 	return {
 		"heights": heights,
@@ -710,7 +711,7 @@ func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
 		"road_slabs": road_slabs,
 		"road_trimesh_faces": road_trimesh_faces,
 		"roads": roads,
-		"water_entries": TerrainMeshBuilder._collect_poly_entries(water_polys),
+		"water_entries": water_entries,
 		"building_arrays": building_arrays,
 		"impostor_arrays": impostor_arrays,
 		"building_colliders": bldg_cols,
@@ -722,7 +723,7 @@ func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
 	}
 
 
-static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, heights: PackedFloat32Array) -> Dictionary:
+static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, heights: PackedFloat32Array, water_entries: Array[Dictionary] = []) -> Dictionary:
 	var tree_xforms: Array[Transform3D] = []
 	var lamp_xforms: Array[Transform3D] = []
 	var bench_xforms: Array[Transform3D] = []
@@ -766,7 +767,7 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 				# Street lamp seated cleanly on outer sidewalk clear of junctions & buildings
 				if lamp_xforms.size() < 12:
 					var lp: Vector2 = along + perp * side_sign * (half_w + 0.95)
-					if lp.x > 4.0 and lp.x < 196.0 and lp.y > 4.0 and lp.y < 196.0 and not _near_building(lp, bldg_cols, 1.4) and not _near_other_road(lp, roads, r_idx, half_w + 2.8) and not _near_any_road(lp, roads, half_w + 0.5):
+					if lp.x > 4.0 and lp.x < 196.0 and lp.y > 4.0 and lp.y < 196.0 and not _near_building(lp, bldg_cols, 1.4) and not _near_other_road(lp, roads, r_idx, half_w + 2.8) and not _near_any_road(lp, roads, half_w + 0.5) and not _prop_site_blocked(lp, heights, water_entries):
 						var ly: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, lp.x, lp.y, Vector3.ZERO) + TerrainMeshBuilder.SIDEWALK_Y_OFFSET_M - 0.01
 						var inward_yaw: float = yaw + (PI if side_sign > 0.0 else 0.0)
 						var l_basis: Basis = Basis(Vector3.UP, inward_yaw)
@@ -778,7 +779,7 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 				# Boulevard tree set back past sidewalk
 				if tree_xforms.size() < 12 and (toggle % 2 == 1 or seg_len > 36.0):
 					var tp: Vector2 = along - perp * side_sign * (half_w + 2.65)
-					if tp.x > 6.0 and tp.x < 194.0 and tp.y > 6.0 and tp.y < 194.0 and not _near_building(tp, bldg_cols, 2.2) and not _near_any_road(tp, roads, half_w + 1.45):
+					if tp.x > 6.0 and tp.x < 194.0 and tp.y > 6.0 and tp.y < 194.0 and not _near_building(tp, bldg_cols, 2.2) and not _near_any_road(tp, roads, half_w + 1.45) and not _prop_site_blocked(tp, heights, water_entries):
 						var ty: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, tp.x, tp.y, Vector3.ZERO) - 0.02
 						var sc: float = 0.88 + float((int(tp.x * 7.0 + tp.y * 13.0) % 4)) * 0.10
 						var t_basis: Basis = Basis(Vector3.UP, float(toggle) * 1.15).scaled(Vector3(sc, sc, sc))
@@ -787,7 +788,7 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 				# Street bench tucked neatly on sidewalk facing toward roadway (+Z forward -> -perp * side_sign)
 				if bench_xforms.size() < 8 and (toggle % 2 == 0) and (d + 8.0) < (seg_len - 10.0):
 					var bp: Vector2 = (p0 + dir * (d + 8.0)) + perp * side_sign * (half_w + 1.18)
-					if bp.x > 5.0 and bp.x < 195.0 and bp.y > 5.0 and bp.y < 195.0 and not _near_building(bp, bldg_cols, 1.1) and not _near_other_road(bp, roads, r_idx, half_w + 3.0) and not _near_any_road(bp, roads, half_w + 0.55):
+					if bp.x > 5.0 and bp.x < 195.0 and bp.y > 5.0 and bp.y < 195.0 and not _near_building(bp, bldg_cols, 1.1) and not _near_other_road(bp, roads, r_idx, half_w + 3.0) and not _near_any_road(bp, roads, half_w + 0.55) and not _prop_site_blocked(bp, heights, water_entries):
 						var by: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, bp.x, bp.y, Vector3.ZERO) + TerrainMeshBuilder.SIDEWALK_Y_OFFSET_M - 0.005
 						var face_street: Vector2 = -perp * side_sign
 						var b_yaw: float = atan2(face_street.x, face_street.y)
@@ -797,7 +798,7 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 				if can_park and car_xforms.size() < 4 and seg_len >= 24.0:
 					var car_d: float = clampf(d + 5.5, 11.0, seg_len - 11.0)
 					var cp: Vector2 = (p0 + dir * car_d) + perp * side_sign * (half_w - 1.28)
-					if cp.x > 6.0 and cp.x < 194.0 and cp.y > 6.0 and cp.y < 194.0 and not _near_building(cp, bldg_cols, 1.6) and not _near_other_road(cp, roads, r_idx, half_w + 4.8):
+					if cp.x > 6.0 and cp.x < 194.0 and cp.y > 6.0 and cp.y < 194.0 and not _near_building(cp, bldg_cols, 1.6) and not _near_other_road(cp, roads, r_idx, half_w + 4.8) and not _prop_site_blocked(cp, heights, water_entries):
 						var cy: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, cp.x, cp.y, Vector3.ZERO) + TerrainMeshBuilder.ROAD_Y_OFFSET_M - 0.005
 						var c_yaw: float = yaw + (0.0 if side_sign > 0.0 else PI)
 						car_xforms.append(Transform3D(Basis(Vector3.UP, c_yaw), Vector3(cp.x, cy, cp.y)))
@@ -812,6 +813,16 @@ static func _sample_street_props(roads: Array[Dictionary], bldg_cols: Array, hei
 		"cars": car_xforms,
 		"pools": pool_xforms,
 	}
+
+
+static func _prop_site_blocked(pt: Vector2, heights: PackedFloat32Array, water_entries: Array[Dictionary]) -> bool:
+	if not water_entries.is_empty() and TerrainMeshBuilder._point_in_poly_entries(pt, water_entries):
+		return true
+	var h_l: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, pt.x - 1.5, pt.y, Vector3.ZERO)
+	var h_r: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, pt.x + 1.5, pt.y, Vector3.ZERO)
+	var h_d: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, pt.x, pt.y - 1.5, Vector3.ZERO)
+	var h_u: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, pt.x, pt.y + 1.5, Vector3.ZERO)
+	return maxf(absf(h_r - h_l), absf(h_u - h_d)) > 1.1
 
 
 static func _near_building(pt: Vector2, bldg_cols: Array, margin: float) -> bool:
@@ -870,6 +881,7 @@ func _commit_chunk(chunk: Vector2i) -> void:
 		t_inst.name = "Terrain"
 		t_inst.mesh = t_mesh
 		t_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		t_inst.visibility_range_end = 310.0
 		if material_library != null and material_library.road_terrain_mat != null:
 			t_inst.material_override = material_library.road_terrain_mat
 		root.add_child(t_inst)
@@ -882,6 +894,7 @@ func _commit_chunk(chunk: Vector2i) -> void:
 		var b_inst: MeshInstance3D = MeshInstance3D.new()
 		b_inst.name = "Buildings"
 		b_inst.mesh = b_mesh
+		b_inst.visibility_range_end = 310.0
 		if material_library != null and material_library.building_mat != null:
 			b_inst.material_override = material_library.building_mat
 		root.add_child(b_inst)
@@ -895,6 +908,7 @@ func _commit_chunk(chunk: Vector2i) -> void:
 		i_inst.name = "Impostor"
 		i_inst.mesh = i_mesh
 		i_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		i_inst.visibility_range_end = 460.0
 		if material_library != null and material_library.impostor_mat != null:
 			i_inst.material_override = material_library.impostor_mat
 		root.add_child(i_inst)
@@ -1840,11 +1854,13 @@ func _ensure_hero_landmarks() -> void:
 			_st_append_box(st, Vector3(0.0, 2.8, 0.0), Vector3(110.0, 1.8, 9.0), stone)
 			for px: float in [-44.0, -22.0, 0.0, 22.0, 44.0]:
 				_st_append_box(st, Vector3(px, 1.0, 0.0), Vector3(5.0, 4.0, 9.4), stone)
+				_st_append_box(st, Vector3(px, -1.75, 0.0), Vector3(5.0, 3.5, 9.4), stone)
 		elif kind == 1:
 			var marble: Color = Color(0.88, 0.86, 0.82, 1.0)
 			var dome: Color = Color(0.62, 0.66, 0.70, 1.0)
 			var radial_segments: int = 10
 			_st_append_box(st, Vector3(0.0, 7.0, 0.0), Vector3(44.0, 14.0, 44.0), marble)
+			_st_append_box(st, Vector3(0.0, -1.75, 0.0), Vector3(44.0, 3.5, 44.0), marble)
 			var dome_base_y: float = 14.0
 			var dome_r: float = 12.5
 			var dome_h: float = 11.0
@@ -1881,6 +1897,7 @@ func _ensure_hero_landmarks() -> void:
 			var brick: Color = Color(0.66, 0.45, 0.34, 1.0)
 			var clock_c: Color = Color(0.92, 0.90, 0.82, 1.0)
 			_st_append_box(st, Vector3(0.0, 16.0, 0.0), Vector3(4.8, 32.0, 4.8), brick)
+			_st_append_box(st, Vector3(0.0, -1.75, 0.0), Vector3(4.8, 3.5, 4.8), brick)
 			_st_append_box(st, Vector3(0.0, 28.0, 2.45), Vector3(2.4, 2.4, 0.2), clock_c)
 			_st_append_box(st, Vector3(0.0, 28.0, -2.45), Vector3(2.4, 2.4, 0.2), clock_c)
 			_st_append_octa(st, Vector3(0.0, 34.5, 0.0), Vector3(3.0, 4.0, 3.0), Color(0.28, 0.30, 0.34, 1.0))
@@ -1908,9 +1925,15 @@ func _update_hero_landmarks() -> void:
 		if mi == null or not is_instance_valid(mi):
 			continue
 		var ll: Vector2 = _hero_landmark_anchors[i]
-		var wx: float = (ll.y - anchor_lon) * m_per_lon - off_x
-		var wz: float = -(ll.x - anchor_lat) * m_per_lat - off_z
-		mi.position = Vector3(wx, 0.0, wz)
+		var wx: float = (ll.y - anchor_lon) * m_per_lon + 100.0 - off_x
+		var wz: float = -(ll.x - anchor_lat) * m_per_lat + 100.0 - off_z
+		var pos_xz: Vector3 = Vector3(wx, 0.0, wz)
+		var lm_chunk: Vector2i = GeoProjection.enu_to_chunk(pos_xz, origin_chunk_offset)
+		if not _chunks.has(lm_chunk):
+			mi.visible = false
+			continue
+		var wy: float = get_chunk_height_at(pos_xz)
+		mi.position = Vector3(wx, wy, wz)
 		var dx: float = wx - _last_player_local_pos.x
 		var dz: float = wz - _last_player_local_pos.z
 		mi.visible = (dx * dx + dz * dz) <= max_dist_sq
@@ -2162,7 +2185,7 @@ func get_surface_type_at(local_pos: Vector3) -> int:
 	# Returns PlayerController.SurfaceType enum values (0 = CONCRETE, 1 = GRASS, 2 = WATER).
 	var dx: float = local_pos.x - _cached_surface_pos.x
 	var dz: float = local_pos.z - _cached_surface_pos.z
-	if dx * dx + dz * dz <= 0.49:
+	if dx * dx + dz * dz <= 1.44:
 		return _cached_surface_type
 
 	var c: Vector2i = GeoProjection.enu_to_chunk(local_pos, origin_chunk_offset)

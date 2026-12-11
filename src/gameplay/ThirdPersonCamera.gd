@@ -32,6 +32,11 @@ var _cur_spring_len: float = 5.2
 var _trauma: float = 0.0
 var _shake_time: float = 0.0
 var _excluded_target_rid: RID = RID()
+var _ray_accum_s: float = 0.05
+var _last_ray_origin: Vector3 = Vector3(1e9, 0.0, 1e9)
+var _last_ray_yaw: float = 999.0
+var _last_ray_pitch: float = 999.0
+var _cached_clamped_len: float = 5.2
 
 
 func add_trauma(amount: float) -> void:
@@ -122,24 +127,31 @@ func _process(delta: float) -> void:
 				_idle_mouse_timer = 0.0
 
 	if _spring_arm != null and delta > 0.0:
-		var clamped_len: float = _target_spring_len
-		if is_inside_tree():
-			var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-			if space != null:
-				var eff_yaw: float = yaw_rad + (PI if look_back else 0.0)
-				var look_dir: Vector3 = (Basis(Vector3.UP, eff_yaw) * Basis(Vector3.RIGHT, pitch_rad)) * Vector3(0.0, 0.0, 1.0)
-				var origin_p: Vector3 = global_position
-				var end_p: Vector3 = origin_p + look_dir * _target_spring_len
-				var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin_p, end_p)
-				q.collision_mask = 1
-				if _excluded_target_rid.is_valid():
-					q.exclude = [_excluded_target_rid]
-				var hit: Dictionary = space.intersect_ray(q)
-				if not hit.is_empty():
-					var hit_d: float = origin_p.distance_to(hit.position as Vector3) - 0.35
-					clamped_len = clampf(hit_d, 1.1, _target_spring_len)
-		var len_rate: float = 22.0 if clamped_len < _cur_spring_len else 5.2
-		_cur_spring_len = lerpf(_cur_spring_len, clamped_len, clampf(len_rate * delta, 0.0, 1.0))
+		_ray_accum_s += delta
+		if _ray_accum_s >= 0.05 and (global_position.distance_squared_to(_last_ray_origin) > 0.002 or absf(yaw_rad - _last_ray_yaw) > 0.002 or absf(pitch_rad - _last_ray_pitch) > 0.002 or absf(_target_spring_len - _cached_clamped_len) > 0.05):
+			var clamped_len: float = _target_spring_len
+			if is_inside_tree():
+				var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+				if space != null:
+					var eff_yaw: float = yaw_rad + (PI if look_back else 0.0)
+					var look_dir: Vector3 = (Basis(Vector3.UP, eff_yaw) * Basis(Vector3.RIGHT, pitch_rad)) * Vector3(0.0, 0.0, 1.0)
+					var origin_p: Vector3 = global_position
+					var end_p: Vector3 = origin_p + look_dir * _target_spring_len
+					var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin_p, end_p)
+					q.collision_mask = 1
+					if _excluded_target_rid.is_valid():
+						q.exclude = [_excluded_target_rid]
+					var hit: Dictionary = space.intersect_ray(q)
+					if not hit.is_empty():
+						var hit_d: float = origin_p.distance_to(hit.position as Vector3) - 0.35
+						clamped_len = clampf(hit_d, 1.1, _target_spring_len)
+			_ray_accum_s = 0.0
+			_last_ray_origin = global_position
+			_last_ray_yaw = yaw_rad
+			_last_ray_pitch = pitch_rad
+			_cached_clamped_len = clamped_len
+		var len_rate: float = 22.0 if _cached_clamped_len < _cur_spring_len else 5.2
+		_cur_spring_len = lerpf(_cur_spring_len, _cached_clamped_len, clampf(len_rate * delta, 0.0, 1.0))
 		_spring_arm.spring_length = _cur_spring_len
 
 	if target != null and is_instance_valid(target):
@@ -211,6 +223,8 @@ func snap_to_target() -> void:
 		_set_pos(_get_target_pivot_pos(0.0))
 		_snapped_once = true
 	rotation = Vector3(pitch_rad, yaw_rad, 0.0)
+	_ray_accum_s = 0.05
+	_last_ray_origin = Vector3(1e9, 0.0, 1e9)
 
 
 func set_scripted_angles(p_yaw_rad: float, p_pitch_rad: float, p_dist: float = 4.5) -> void:

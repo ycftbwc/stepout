@@ -8,7 +8,7 @@ const CHUNK_SIZE_M: float = 200.0
 const DEM_STEP_M: float = 6.25
 const LAT_M_PER_DEG: float = 111320.0
 const MAX_CACHED_SUPERBLOCKS: int = 12
-const MAP_VECTOR_CACHE_PATH: String = "user://adana_map_vectors_v2.json"
+const MAP_VECTOR_CACHE_PATH: String = "user://adana_map_vectors_v3.json"
 
 var loaded: bool = false
 var pack_path: String = DEFAULT_PACK_PATH
@@ -537,7 +537,15 @@ func extract_offline_map_vectors() -> Dictionary:
 		var sb_dict: Dictionary = _decode_superblock_nocache(sb_v as Vector2i)
 		if sb_dict.is_empty():
 			continue
-		for chunk_v: Variant in sb_dict.values():
+		for key_v: Variant in sb_dict.keys():
+			var ckey: String = str(key_v)
+			var parts: PackedStringArray = ckey.split("_")
+			if parts.size() != 2:
+				continue
+			var cx: int = int(parts[0])
+			var cz: int = int(parts[1])
+			var chunk_world_off: Vector2 = Vector2(float(cx) * CHUNK_SIZE_M, float(cz) * CHUNK_SIZE_M)
+			var chunk_v: Variant = sb_dict[key_v]
 			if not (chunk_v is Dictionary):
 				continue
 			var cd: Dictionary = chunk_v as Dictionary
@@ -556,6 +564,8 @@ func extract_offline_map_vectors() -> Dictionary:
 				var pts_enu: PackedVector2Array = _decode_vec2_list(rarr[6] as Array)
 				if pts_enu.size() < 2:
 					continue
+				for idx: int in range(pts_enu.size()):
+					pts_enu[idx] += chunk_world_off
 				var pts_ll: PackedVector2Array = _decimate_polyline(_world_pts_to_latlon(pts_enu))
 				var entry: Dictionary = {
 					"pts": pts_ll,
@@ -575,6 +585,8 @@ func extract_offline_map_vectors() -> Dictionary:
 					continue
 				var fp_wt: PackedVector2Array = _decode_vec2_list(wtarr[1] as Array)
 				if fp_wt.size() >= 3:
+					for idx: int in range(fp_wt.size()):
+						fp_wt[idx] += chunk_world_off
 					var wt_ll: PackedVector2Array = _world_pts_to_latlon(fp_wt)
 					if _is_valid_polygon(wt_ll):
 						water.append(wt_ll)
@@ -587,6 +599,8 @@ func extract_offline_map_vectors() -> Dictionary:
 					continue
 				var fp_pk: PackedVector2Array = _decode_vec2_list(pkarr[1] as Array)
 				if fp_pk.size() >= 3:
+					for idx: int in range(fp_pk.size()):
+						fp_pk[idx] += chunk_world_off
 					var pk_ll: PackedVector2Array = _world_pts_to_latlon(fp_pk)
 					if _is_valid_polygon(pk_ll):
 						parks.append(pk_ll)

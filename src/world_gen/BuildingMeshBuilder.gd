@@ -150,6 +150,9 @@ static func build_chunk_buildings_buffers(
 	var colliders: Array[Dictionary] = []
 
 	for b: Dictionary in buildings:
+		var osm_id: int = int(b.get("id", b.get("osm_id", 0)))
+		if osm_id == 727030139:
+			continue
 		var raw_fp: PackedVector2Array = b.get("footprint_enu", b.get("footprint", PackedVector2Array()))
 		if raw_fp.size() < 3:
 			continue
@@ -180,9 +183,12 @@ static func build_chunk_buildings_buffers(
 		var wall_base_y: float = max_base_y
 		var height_m: float = clampf(float(b.get("height_m", 6.2)), 2.5, 160.0)
 		var roof_shape: String = String(b.get("roof_shape", "flat")).to_lower()
-		var osm_id: int = int(b.get("id", b.get("osm_id", 0)))
 		var bldg_seed: float = 0.05 + (float(abs(osm_id) % 900) / 1000.0)
 		var tags_dict: Dictionary = b.get("tags", {}) as Dictionary
+		var btype_lc: String = String(b.get("building", tags_dict.get("building", "yes"))).to_lower()
+		var bname_lc: String = String(b.get("name", "")).to_lower()
+		var is_mosque: bool = (btype_lc == "mosque" or "mosque" in btype_lc or "cami" in bname_lc)
+		var is_institutional: bool = is_mosque or (btype_lc in ["college", "university", "college_university", "school", "hospital", "dormitory", "library", "civic", "public", "stadium"])
 		var oh_expr: String = String(b.get("opening_hours", tags_dict.get("opening_hours", "")))
 		var open_state: int = OpeningHoursParser.evaluate(oh_expr, weekday, minute_of_day, is_holiday)
 		var open_ratio: float = 0.35
@@ -192,19 +198,26 @@ static func build_chunk_buildings_buffers(
 			open_ratio = 0.0
 
 		var wall_col_idx: float = _resolve_wall_col_idx(b, tags_dict, osm_id)
-		var wall_uv2: Vector2 = Vector2(wall_col_idx + bldg_seed, open_ratio)
-		var roof_uv2: Vector2 = Vector2(3.0 + bldg_seed, 0.0)
-		var hvac_uv2: Vector2 = Vector2(2.0 + bldg_seed, 0.0)
 		var base_rgb: Color = _resolve_building_color(b, osm_id)
 		var bay_width_m: float = 2.6 + (float(abs(osm_id) % 13) / 12.0) * 1.2
 		var floor_h: float = 2.8 + (float(abs(osm_id) % 7) / 6.0) * 0.75
+		if is_mosque:
+			var stone_var: float = (float(abs(osm_id) % 11) - 5.0) * 0.008
+			base_rgb = Color(0.91 + stone_var, 0.88 + stone_var, 0.81 + stone_var, 1.0)
+			wall_col_idx = 1.0
+			bay_width_m = 4.2
+			floor_h = maxf(4.2, height_m * 0.5)
+
+		var wall_uv2: Vector2 = Vector2(wall_col_idx + bldg_seed, open_ratio)
+		var roof_uv2: Vector2 = Vector2(3.0 + bldg_seed, 0.0)
+		var hvac_uv2: Vector2 = Vector2(2.0 + bldg_seed, 0.0)
 
 		_append_building_walls(fp, wall_base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices, bay_width_m, floor_h)
 
-		# Deep grounded foundation plinth flush below facade (min_base_y - 2.2 up to wall_base_y + 0.03)
+		# Deep grounded foundation plinth flush below facade (min_base_y - 3.6 up to wall_base_y + 0.03)
 		if height_m >= 3.5 or (max_base_y - min_base_y) > 0.12:
 			var plinth_col: Color = Color(base_rgb.r * 0.74, base_rgb.g * 0.74, base_rgb.b * 0.74, 0.76)
-			var plinth_bottom_y: float = min_base_y - 2.4
+			var plinth_bottom_y: float = min_base_y - 3.6
 			var plinth_h: float = (wall_base_y + 0.03) - plinth_bottom_y
 			_append_extruded_band(
 				fp, plinth_bottom_y, plinth_h, plinth_col, roof_uv2,
@@ -212,18 +225,47 @@ static func build_chunk_buildings_buffers(
 			)
 
 		# Perimeter parapet band on clean footprint + non-self-intersecting flat roof cap
-		var cornice_col: Color = Color(base_rgb.r * 0.88, base_rgb.g * 0.88, base_rgb.b * 0.88, 0.90)
-		_append_extruded_band(
-			fp, wall_base_y + height_m - 0.30, 0.30, cornice_col, roof_uv2,
-			verts, normals, uvs, uv2s, colors, indices, false
-		)
+		if height_m >= 6.0:
+			var cornice_col: Color = Color(base_rgb.r * 0.88, base_rgb.g * 0.88, base_rgb.b * 0.88, 0.90)
+			_append_extruded_band(
+				fp, wall_base_y + height_m - 0.30, 0.30, cornice_col, roof_uv2,
+				verts, normals, uvs, uv2s, colors, indices, false
+			)
 
-		if roof_shape == "gabled" and fp.size() <= 8:
+		var poly_area: float = _poly_area_abs(fp)
+		if roof_shape == "gabled" and fp.size() <= 8 and not is_mosque:
 			_append_gabled_roof(obb, wall_base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
 		else:
 			_append_flat_roof(fp, wall_base_y + height_m, base_rgb, roof_uv2, verts, normals, uvs, uv2s, colors, indices)
+			if is_mosque:
+				var dome_r: float = clampf(minf(half_ext.x, half_ext.y) * 0.62, 3.0, 11.0)
+				var dome_h: float = dome_r * 0.72
+				var dome_col: Color = Color(0.58, 0.63, 0.68, 1.0)
+				_append_dome_cap(
+					center_xz, dome_r, wall_base_y + height_m, dome_h,
+					base_rgb, dome_col, roof_uv2,
+					verts, normals, uvs, uv2s, colors, indices
+				)
+				var m_ux: Vector2 = Vector2(cos(yaw), sin(yaw))
+				var m_uy: Vector2 = Vector2(-m_ux.y, m_ux.x)
+				var minaret_xz: Vector2 = center_xz + m_ux * (half_ext.x * 0.72) + m_uy * (half_ext.y * 0.72)
+				var minaret_top_y: float = wall_base_y + height_m + maxf(10.0, height_m * 0.7)
+				var minaret_h: float = minaret_top_y - wall_base_y
+				_append_oriented_box(
+					Vector3(minaret_xz.x, wall_base_y + minaret_h * 0.5, minaret_xz.y),
+					Vector3(1.7, minaret_h, 1.7),
+					yaw,
+					base_rgb,
+					wall_uv2,
+					verts, normals, uvs, uv2s, colors, indices
+				)
+				_append_conical_spire(
+					minaret_xz, 0.95, minaret_top_y, 3.5,
+					dome_col, roof_uv2,
+					verts, normals, uvs, uv2s, colors, indices
+				)
 			# Rooftop Mechanical HVAC Box & Water Tank on flat roofs
-			if height_m >= 8.0 and half_ext.x >= 2.0 and half_ext.y >= 2.0 and Geometry2D.is_point_in_polygon(center_xz, fp):
+			elif not is_mosque and poly_area >= 95.0 and height_m >= 9.0 and half_ext.x >= 2.0 and half_ext.y >= 2.0 and Geometry2D.is_point_in_polygon(center_xz, fp):
 				var hvac_col: Color = Color(0.55, 0.57, 0.60, 0.85)
 				var ux: Vector2 = Vector2(cos(yaw), sin(yaw))
 				var uy: Vector2 = Vector2(-ux.y, ux.x)
@@ -236,7 +278,7 @@ static func build_chunk_buildings_buffers(
 					hvac_uv2,
 					verts, normals, uvs, uv2s, colors, indices
 				)
-				if abs(osm_id) % 2 == 0:
+				if height_m >= 16.0 and abs(osm_id) % 2 == 0:
 					var tank_col: Color = Color(0.68, 0.70, 0.72, 0.90)
 					var tank_offset: Vector2 = -ux * (half_ext.x * 0.24) - uy * (half_ext.y * 0.20)
 					_append_oriented_box(
@@ -247,7 +289,7 @@ static func build_chunk_buildings_buffers(
 						hvac_uv2,
 						verts, normals, uvs, uv2s, colors, indices
 					)
-				if abs(osm_id) % 3 == 0:
+				if height_m >= 16.0 and abs(osm_id) % 3 == 0:
 					var solar_tank_col: Color = Color(0.84, 0.86, 0.88, 0.95)
 					var solar_panel_col: Color = Color(0.14, 0.20, 0.34, 0.95)
 					var solar_offset: Vector2 = -ux * (half_ext.x * 0.22) + uy * (half_ext.y * 0.26)
@@ -271,7 +313,7 @@ static func build_chunk_buildings_buffers(
 
 		# Upper-floor balcony slabs (>= 2 levels) along longest straight exterior wall
 		var levels: int = int(floor(height_m / floor_h))
-		if levels >= 2 and height_m >= 6.0:
+		if not is_institutional and levels >= 2 and height_m >= 6.0:
 			var b_best_len: float = 0.0
 			var b_best_mid: Vector2 = center_xz
 			var b_best_yaw: float = yaw
@@ -303,7 +345,7 @@ static func build_chunk_buildings_buffers(
 
 		# Shopfront Awning attached directly flush along the longest straight exterior wall
 		var is_shopfront: bool = open_ratio >= 0.9 or tags_dict.has("shop") or tags_dict.has("amenity")
-		if is_shopfront and height_m >= 3.5:
+		if not is_institutional and is_shopfront and height_m >= 3.5:
 			var best_len: float = 0.0
 			var best_mid: Vector2 = center_xz
 			var best_yaw: float = yaw
@@ -340,11 +382,10 @@ static func build_chunk_buildings_buffers(
 
 		_append_impostor_prism(center_xz, half_ext, yaw, wall_base_y, height_m, base_rgb, imp_verts, imp_normals, imp_uvs, imp_colors, imp_indices)
 
-		var col_min_y: float = min_base_y - 1.0
+		var col_min_y: float = min_base_y - 3.6
 		var col_max_y: float = wall_base_y + height_m
 		var col_h: float = maxf(col_max_y - col_min_y, 1.0)
 		var col_cy: float = (col_min_y + col_max_y) * 0.5
-		var poly_area: float = _poly_area_abs(fp)
 		var hull: PackedVector2Array = Geometry2D.convex_hull(fp)
 		var hull_area: float = _poly_area_abs(hull)
 		if fp.size() > 5 and hull_area > poly_area * 1.28 and poly_area > 80.0:
@@ -876,3 +917,84 @@ static func _point_segment_distance(p: Vector2, a: Vector2, b: Vector2) -> float
 	var t: float = clampf((p - a).dot(ab) / len_sq, 0.0, 1.0)
 	var proj: Vector2 = a + ab * t
 	return p.distance_to(proj)
+
+
+static func _append_dome_cap(
+	center_xz: Vector2,
+	radius: float,
+	base_y: float,
+	dome_h: float,
+	drum_col: Color,
+	dome_col: Color,
+	uv2_val: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	uv2s: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var segs: int = 10
+	var drum_h: float = clampf(dome_h * 0.25, 0.8, 2.2)
+	var dome_base_y: float = base_y + drum_h
+
+	# Octagonal/decagonal drum
+	for i: int in range(segs):
+		var a0: float = TAU * float(i) / float(segs)
+		var a1: float = TAU * float(i + 1) / float(segs)
+		var p0: Vector3 = Vector3(center_xz.x + cos(a0) * radius, base_y, center_xz.y + sin(a0) * radius)
+		var p1: Vector3 = Vector3(center_xz.x + cos(a1) * radius, base_y, center_xz.y + sin(a1) * radius)
+		var p2: Vector3 = Vector3(p1.x, dome_base_y, p1.z)
+		var p3: Vector3 = Vector3(p0.x, dome_base_y, p0.z)
+		var a_mid: float = (a0 + a1) * 0.5
+		var drum_n: Vector3 = Vector3(cos(a_mid), 0.0, sin(a_mid))
+		_append_quad_checked(p0, p1, p2, p3, drum_n, drum_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+
+	# Hemisphere cap (3 rings + apex)
+	var rings: int = 3
+	for r_idx: int in range(rings):
+		var phi0: float = (PI * 0.5) * float(r_idx) / float(rings)
+		var phi1: float = (PI * 0.5) * float(r_idx + 1) / float(rings)
+		var rad0: float = radius * cos(phi0)
+		var rad1: float = radius * cos(phi1)
+		var y0: float = dome_base_y + dome_h * sin(phi0)
+		var y1: float = dome_base_y + dome_h * sin(phi1)
+		for i: int in range(segs):
+			var a0: float = TAU * float(i) / float(segs)
+			var a1: float = TAU * float(i + 1) / float(segs)
+			var b0: Vector3 = Vector3(center_xz.x + cos(a0) * rad0, y0, center_xz.y + sin(a0) * rad0)
+			var b1: Vector3 = Vector3(center_xz.x + cos(a1) * rad0, y0, center_xz.y + sin(a1) * rad0)
+			if r_idx == rings - 1:
+				var apex: Vector3 = Vector3(center_xz.x, dome_base_y + dome_h, center_xz.y)
+				_append_tri(b0, b1, apex, dome_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+			else:
+				var t0: Vector3 = Vector3(center_xz.x + cos(a0) * rad1, y1, center_xz.y + sin(a0) * rad1)
+				var t1: Vector3 = Vector3(center_xz.x + cos(a1) * rad1, y1, center_xz.y + sin(a1) * rad1)
+				var a_mid: float = (a0 + a1) * 0.5
+				var phi_mid: float = (phi0 + phi1) * 0.5
+				var dome_n: Vector3 = Vector3(cos(a_mid) * cos(phi_mid), sin(phi_mid), sin(a_mid) * cos(phi_mid)).normalized()
+				_append_quad_checked(b0, b1, t1, t0, dome_n, dome_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)
+
+
+static func _append_conical_spire(
+	center_xz: Vector2,
+	radius: float,
+	base_y: float,
+	spire_h: float,
+	spire_col: Color,
+	uv2_val: Vector2,
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	uv2s: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> void:
+	var segs: int = 8
+	var apex: Vector3 = Vector3(center_xz.x, base_y + spire_h, center_xz.y)
+	for i: int in range(segs):
+		var a0: float = TAU * float(i) / float(segs)
+		var a1: float = TAU * float(i + 1) / float(segs)
+		var b0: Vector3 = Vector3(center_xz.x + cos(a0) * radius, base_y, center_xz.y + sin(a0) * radius)
+		var b1: Vector3 = Vector3(center_xz.x + cos(a1) * radius, base_y, center_xz.y + sin(a1) * radius)
+		_append_tri(b0, b1, apex, spire_col, uv2_val, verts, normals, uvs, uv2s, colors, indices)

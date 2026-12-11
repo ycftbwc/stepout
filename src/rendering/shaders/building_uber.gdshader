@@ -15,6 +15,7 @@ varying float v_bldg_seed;
 varying float v_open_ratio;
 varying float v_col_idx;
 varying float v_face_door;
+varying float v_mip_lod;
 
 float hash31(vec3 p) {
 	vec3 q = fract(p * 0.1031);
@@ -33,6 +34,8 @@ void vertex() {
 	vec3 face_key = vec3(floor(NORMAL.xz * 4.0 + 0.5) + vec2(3.0), v_bldg_seed * 29.0);
 	float face_thresh = mix(0.58, 0.35, step(0.7, v_open_ratio));
 	v_face_door = step(face_thresh, hash31(face_key));
+	vec3 view_pos = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_mip_lod = clamp(log2(max(length(view_pos) * 0.07, 1.0)), 0.0, 4.0);
 }
 
 void fragment() {
@@ -61,13 +64,18 @@ void fragment() {
 		row_v0 + 0.004 + v_frac * 0.242
 	);
 
-	vec2 uv_dx = dFdx(UV) * 0.242;
-	vec2 uv_dy = dFdy(UV) * 0.242;
-	vec4 tex = textureGrad(tex_albedo, tile_uv, uv_dx, uv_dy);
-	vec4 orm = textureGrad(tex_orm, tile_uv, uv_dx, uv_dy);
+	vec4 tex;
+	vec4 orm;
 	if (u_detail_level > 0.5) {
+		vec2 uv_dx = dFdx(UV) * 0.242;
+		vec2 uv_dy = dFdy(UV) * 0.242;
+		tex = textureGrad(tex_albedo, tile_uv, uv_dx, uv_dy);
+		orm = textureGrad(tex_orm, tile_uv, uv_dx, uv_dy);
 		NORMAL_MAP = textureGrad(tex_normal, tile_uv, uv_dx, uv_dy).rgb;
 		NORMAL_MAP_DEPTH = mix(0.42, 0.78, u_detail_level);
+	} else {
+		tex = textureLod(tex_albedo, tile_uv, v_mip_lod);
+		orm = textureLod(tex_orm, tile_uv, v_mip_lod);
 	}
 
 	float win_mask = orm.b * (1.0 - is_roof);

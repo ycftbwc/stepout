@@ -9,6 +9,7 @@ const MIN_ZOOM: int = 2
 const MAX_ZOOM: int = 16
 const MAX_CACHE_TILES: int = 48
 const MAX_INFLIGHT: int = 2
+const TILE_DISK_CACHE_DIR: String = "user://osm_tile_cache"
 const OSM_TILE_URL := "https://tile.openstreetmap.org/%d/%d/%d.png"
 const USER_AGENT := "StepOut/0.1 (Linux; +https://github.com/ycftbwc/stepout)"
 
@@ -247,11 +248,11 @@ const CITY_PINS: Array[Dictionary] = [
 	{"name": "Cukurova", "lat": 37.0400, "lon": 35.2800, "min_z": 8},
 	{"name": "Yuregir", "lat": 36.9850, "lon": 35.3650, "min_z": 8},
 	{"name": "Saricam", "lat": 37.0250, "lon": 35.3750, "min_z": 8},
-	{"name": "Cukurova Univ.", "lat": 37.0580, "lon": 35.3550, "min_z": 11},
+	{"name": "Cukurova Univ.", "lat": 37.0490, "lon": 35.3545, "min_z": 11},
 	{"name": "Sakirpasa", "lat": 36.9820, "lon": 35.2800, "min_z": 11},
 	{"name": "Barajyolu", "lat": 37.0180, "lon": 35.3240, "min_z": 12},
 	{"name": "Gazipasa", "lat": 36.9980, "lon": 35.3230, "min_z": 12},
-	{"name": "Seyhan Dam", "lat": 37.0550, "lon": 35.3300, "min_z": 10},
+	{"name": "Seyhan Dam", "lat": 37.0465, "lon": 35.3315, "min_z": 10},
 	{"name": "Istanbul", "lat": 41.0082, "lon": 28.9784, "min_z": 2},
 	{"name": "Ankara", "lat": 39.9334, "lon": 32.8597, "min_z": 4},
 	{"name": "Izmir", "lat": 38.4237, "lon": 27.1428, "min_z": 5},
@@ -451,8 +452,6 @@ func zoom_by(delta: int, anchor_local_pos: Vector2 = Vector2(-1.0, -1.0)) -> voi
 
 
 func request_visible_tiles() -> void:
-	if not tiles_enabled:
-		return
 	if not is_inside_tree() or not is_visible_in_tree():
 		return
 	if DisplayServer.get_name() == "headless" or OS.has_feature("headless"):
@@ -471,8 +470,7 @@ func request_visible_tiles() -> void:
 	var min_ty: int = clampi(int(floor(min_px.y / TILE_SIZE)), 0, max_tile)
 	var max_ty: int = clampi(int(floor(max_px.y / TILE_SIZE)), 0, max_tile)
 
-	var tile_dir: String = XdgPaths.get_cache_dir().path_join("osm_tiles")
-	DirAccess.make_dir_recursive_absolute(tile_dir)
+	DirAccess.make_dir_recursive_absolute(TILE_DISK_CACHE_DIR)
 
 	var n_tiles: int = max_tile + 1
 	for ty in range(min_ty, max_ty + 1):
@@ -492,14 +490,20 @@ func request_visible_tiles() -> void:
 			if is_inflight:
 				continue
 
-			var disk_path: String = tile_dir.path_join("%d_%d_%d.png" % [zoom, tx, ty])
+			var disk_path: String = TILE_DISK_CACHE_DIR.path_join("%d_%d_%d.png" % [zoom, tx, ty])
 			if FileAccess.file_exists(disk_path):
-				var img := Image.new()
-				if img.load(disk_path) == OK:
+				var img: Image = Image.load_from_file(disk_path)
+				if img != null and not img.is_empty():
 					var tex := ImageTexture.create_from_image(img)
 					_cache_texture(key, tex)
 					queue_redraw()
 					continue
+				else:
+					_failed_keys[key] = true
+					continue
+
+			if not tiles_enabled:
+				continue
 
 			_queued_keys[key] = true
 			_tile_queue.append({
@@ -510,7 +514,8 @@ func request_visible_tiles() -> void:
 				"ty": ty
 			})
 
-	_pump_tile_queue()
+	if tiles_enabled:
+		_pump_tile_queue()
 
 
 func _pump_tile_queue() -> void:
@@ -543,7 +548,11 @@ func _on_tile_request_completed(result: int, response_code: int, _headers: Packe
 		if img.load_png_from_buffer(body) == OK:
 			var disk_path: String = str(job.get("path", ""))
 			if not disk_path.is_empty():
-				img.save_png(disk_path)
+				DirAccess.make_dir_recursive_absolute(TILE_DISK_CACHE_DIR)
+				var f: FileAccess = FileAccess.open(disk_path, FileAccess.WRITE)
+				if f != null:
+					f.store_buffer(body)
+					f.close()
 			var tex := ImageTexture.create_from_image(img)
 			_cache_texture(key, tex)
 			queue_redraw()
@@ -648,13 +657,10 @@ func _can_place_label(pt: Vector2, text_len: int, placed_rects: Array[Rect2]) ->
 
 func _draw() -> void:
 	var rect := Rect2(Vector2.ZERO, size)
-	var bg_col: Color = Color(0.08, 0.12, 0.18) if zoom <= 6 else Color(0.10, 0.13, 0.15)
+	var bg_col: Color = Color(0.08, 0.12, 0.18) if zoom <= 11 else Color(0.11, 0.14, 0.16)
 	draw_rect(rect, bg_col, true)
 	if size.x < 24.0 or size.y < 24.0:
 		return
-
-	if zoom >= 7:
-		draw_rect(rect, Color(0.11, 0.14, 0.16), true)
 
 	# Graticule gridlines
 	var grid_col := Color(0.25, 0.38, 0.50, 0.25)
@@ -693,7 +699,7 @@ func _draw() -> void:
 			lon_v += step_deg
 			guard += 1
 
-	# World continent polygons (only at low zoom <= 6)
+	# World continent polygons (all at zoom <= 6; Anatolia + Cyprus at zoom 7..11)
 	var land_fill := Color("#1E3027")
 	var land_outline := Color("#355444")
 	if zoom <= 6:
@@ -707,6 +713,19 @@ func _draw() -> void:
 				var outline := PackedVector2Array(poly)
 				outline.append(poly[0])
 				draw_polyline(outline, land_outline, 1.5, true)
+	elif zoom >= 7 and zoom <= 11:
+		for cont in CONTINENTS:
+			var cname: String = str(cont.get("name", ""))
+			if cname == "Anatolia" or cname == "Cyprus":
+				var pts_ll: Array = cont["pts"]
+				var poly := PackedVector2Array()
+				for pt in pts_ll:
+					poly.append(latlon_to_screen(pt.x, pt.y))
+				_draw_safe_polygon(poly, land_fill, land_outline)
+				if poly.size() >= 3:
+					var outline := PackedVector2Array(poly)
+					outline.append(poly[0])
+					draw_polyline(outline, land_outline, 1.5, true)
 
 	# Cached OSM raster tiles
 	var center_px: Vector2 = latlon_to_pixel_f64(center_lat, center_lon, zoom)
@@ -723,6 +742,15 @@ func _draw() -> void:
 		for tx_raw in range(min_tx, max_tx + 1):
 			var tx: int = posmod(tx_raw, n_tiles)
 			var key: String = "%d/%d/%d" % [zoom, tx, ty]
+			if not _tex_cache.has(key) and not _failed_keys.has(key):
+				var disk_path: String = TILE_DISK_CACHE_DIR.path_join("%d_%d_%d.png" % [zoom, tx, ty])
+				if FileAccess.file_exists(disk_path):
+					var img: Image = Image.load_from_file(disk_path)
+					if img != null and not img.is_empty():
+						var loaded_tex := ImageTexture.create_from_image(img)
+						_cache_texture(key, loaded_tex)
+					else:
+						_failed_keys[key] = true
 			if _tex_cache.has(key):
 				var tex: Texture2D = _tex_cache[key]
 				var tile_screen_pos: Vector2 = Vector2(float(tx_raw) * TILE_SIZE, float(ty) * TILE_SIZE) - min_px

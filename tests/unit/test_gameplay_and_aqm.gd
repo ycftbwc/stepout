@@ -524,3 +524,93 @@ func test_vehicle_idle_and_sandbox_police_despawn_zero_orphans() -> void:
 	assert_int(sb._police_units.size()).is_equal(0)
 	sb.shutdown()
 	sb.free()
+
+
+func test_radio_stream_client_and_sandbox_radio_zero_orphans() -> void:
+	# 1. RadioStreamClient offline fallback & clean shutdown/free (0 orphans)
+	var client: RadioStreamClient = RadioStreamClient.new()
+	var fallback_wav: AudioStreamWAV = SandboxSystems.create_station_wav(1)
+	client.play_station("Barış Radyo 104.8 (Adana)", "https://yayin2.canliyayin.org:9350/stream?/;stream.mp3", fallback_wav, false)
+	assert_int(client.get_child_count()).is_equal(2)
+	client.shutdown()
+	assert_int(client.get_child_count()).is_equal(0)
+	client.free()
+
+	# 2. SandboxSystems select_radio_station / cycle_radio / get_radio_display_text
+	var sb: SandboxSystems = SandboxSystems.new()
+	sb.set_radio_offline_mode(true)
+	var st1: String = sb.select_radio_station(1)
+	assert_str(st1).is_equal(SandboxSystems.RADIO_STATIONS[1])
+	var disp1: String = sb.get_radio_display_text()
+	assert_bool(disp1.contains("Barış Radyo")).is_true()
+
+	var st2: String = sb.cycle_radio()
+	assert_str(st2).is_equal(SandboxSystems.RADIO_STATIONS[2])
+	assert_int(sb.current_station_idx).is_equal(2)
+
+	# 3. create_station_wav(1..4) 16-bit PCM, zero DC (< 0.02), peak <= 0.45
+	for idx: int in range(1, 5):
+		var wav: AudioStreamWAV = SandboxSystems.create_station_wav(idx)
+		assert_int(wav.format).is_equal(AudioStreamWAV.FORMAT_16_BITS)
+		var bytes: PackedByteArray = wav.data
+		var sample_count: int = bytes.size() / 2
+		assert_int(sample_count).is_greater(0)
+		var sum_s: float = 0.0
+		var peak_s: float = 0.0
+		for i: int in range(0, sample_count, 4):
+			var s: float = float(bytes.decode_s16(i * 2)) / 32767.0
+			sum_s += s
+			peak_s = maxf(peak_s, absf(s))
+		var mean_s: float = sum_s / float(maxi(1, sample_count / 4))
+		assert_float(absf(mean_s)).is_less(0.02)
+		assert_float(peak_s).is_less_equal(0.45)
+
+	sb.shutdown()
+	assert_int(sb.get_child_count()).is_equal(0)
+	sb.free()
+
+
+func test_chunk_streamer_hero_landmark_and_water_prop_exclusion() -> void:
+	# 1. HeroLandmark_SabanciCamii positioned near wx ~ 386m, wz ~ 50..100m (+100m offset applied)
+	var cs: ChunkStreamer = ChunkStreamer.new()
+	cs.origin_chunk_offset = Vector2i.ZERO
+	cs._ensure_hero_landmarks()
+	var lm_chunk: Vector2i = GeoProjection.enu_to_chunk(Vector3(385.0, 0.0, 100.0), Vector2i.ZERO)
+	cs._chunks[lm_chunk] = {"state": ChunkStreamer.ChunkState.ACTIVE, "heights": PackedFloat32Array()}
+	cs._update_hero_landmarks()
+
+	var found_camii: bool = false
+	for mi: MeshInstance3D in cs._hero_landmarks:
+		if is_instance_valid(mi) and mi.name == "HeroLandmark_SabanciCamii":
+			found_camii = true
+			assert_float(mi.position.x).is_between(370.0, 405.0)
+			assert_float(mi.position.z).is_between(50.0, 105.0)
+			break
+	assert_bool(found_camii).is_true()
+
+	cs.shutdown()
+	cs.free()
+
+	# 2. _sample_street_props skips water polygons
+	var flat_heights: PackedFloat32Array = PackedFloat32Array()
+	flat_heights.resize(33 * 33)
+	flat_heights.fill(0.0)
+	var roads: Array[Dictionary] = [
+		{
+			"points_enu": PackedVector2Array([Vector2(20.0, 100.0), Vector2(180.0, 100.0)]),
+			"width_m": 6.4,
+			"road_class": "residential",
+		}
+	]
+	var full_water_poly: PackedVector2Array = PackedVector2Array([
+		Vector2(0.0, 0.0), Vector2(200.0, 0.0), Vector2(200.0, 200.0), Vector2(0.0, 200.0)
+	])
+	var water_entries: Array[Dictionary] = [
+		{"rect": Rect2(0.0, 0.0, 200.0, 200.0), "poly": full_water_poly}
+	]
+	var dry_props: Dictionary = ChunkStreamer._sample_street_props(roads, [], flat_heights, [])
+	var wet_props: Dictionary = ChunkStreamer._sample_street_props(roads, [], flat_heights, water_entries)
+	assert_int((dry_props["lamps"] as Array).size()).is_greater(0)
+	assert_int((wet_props["lamps"] as Array).size()).is_equal(0)
+	assert_int((wet_props["trees"] as Array).size()).is_equal(0)
+	assert_int((wet_props["benches"] as Array).size()).is_equal(0)

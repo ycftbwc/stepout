@@ -288,3 +288,39 @@ func test_go_outside_hud_weather_signal_and_zero_orphans() -> void:
 	if hud._weather_select != null:
 		assert_int(hud._weather_select.selected).is_equal(3)
 	hud.free()
+
+
+func test_offline_map_vectors_span_multiple_chunks() -> void:
+	var reader: RegionalPackReader = RegionalPackReader.new()
+	if not reader.load_pack():
+		return
+	var vecs: Dictionary = reader.extract_offline_map_vectors()
+	var roads: Array = vecs.get("roads", []) as Array
+	assert_int(roads.size()).is_greater(0)
+	var min_lat: float = 999.0
+	var max_lat: float = -999.0
+	var min_lon: float = 999.0
+	var max_lon: float = -999.0
+	for rv: Variant in roads:
+		if not (rv is Dictionary):
+			continue
+		var pts: PackedVector2Array = (rv as Dictionary).get("pts", PackedVector2Array()) as PackedVector2Array
+		for p: Vector2 in pts:
+			min_lat = minf(min_lat, p.x)
+			max_lat = maxf(max_lat, p.x)
+			min_lon = minf(min_lon, p.y)
+			max_lon = maxf(max_lon, p.y)
+	assert_float(max_lat - min_lat).is_greater(0.02)
+	assert_float(max_lon - min_lon).is_greater(0.02)
+
+
+func test_go_outside_hud_radio_signal_and_status_ui_zero_orphans() -> void:
+	var hud: GoOutsideHud = GoOutsideHud.new()
+	hud._ready()
+	assert_bool(hud.has_signal(&"radio_station_selected")).is_true()
+	hud.set_radio_status_ui(1, "Barış Radyo · Test")
+	if hud._radio_select != null:
+		assert_int(hud._radio_select.selected).is_equal(1)
+	if hud._radio_rds_label != null:
+		assert_str(hud._radio_rds_label.text).is_equal("♪ Barış Radyo · Test")
+	hud.free()

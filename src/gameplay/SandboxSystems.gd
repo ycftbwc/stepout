@@ -3,6 +3,7 @@ extends Node3D
 
 signal wanted_changed(stars: int, flashing: bool)
 signal radio_changed(station_name: String)
+signal radio_metadata_changed(display_text: String)
 signal gig_started(title: String, reward: int)
 signal gig_completed(title: String, reward: int)
 signal player_wasted(fine: int, hospital_pos: Vector3)
@@ -26,9 +27,10 @@ const SERVICE_LOCATIONS: Array[Dictionary] = [
 ]
 const RADIO_STATIONS: Array[String] = [
 	"Radio Off",
-	"Adana FM 101.2",
-	"Seyhan Synthwave",
-	"Toros Night Lo-Fi",
+	"Barış Radyo 104.8 (Adana)",
+	"JoyTurk FM",
+	"Metro FM",
+	"Anadolu Türkü FM",
 ]
 
 var wanted_stars: int = 0
@@ -48,8 +50,15 @@ var _bust_timer: float = 0.0
 var _police_units: Array[VehicleController] = []
 
 var _radio_player: AudioStreamPlayer
+var _radio_client: RadioStreamClient = null
 var _station_streams: Array[AudioStreamWAV] = []
 var _in_vehicle: bool = false
+var offline_radio_mode: bool = true
+var radio_active_on_foot: bool = false
+var _live_now_playing: String = ""
+var _live_is_streaming: bool = false
+var _weather_context_str: String = "Adana · Clear"
+var _bulletin_timer_s: float = 0.0
 
 var _gig_beacon: MeshInstance3D
 
@@ -65,6 +74,16 @@ func _exit_tree() -> void:
 func shutdown() -> void:
 	if _radio_player != null and is_instance_valid(_radio_player):
 		_radio_player.stop()
+		if _radio_player.get_parent() == self:
+			remove_child(_radio_player)
+		_radio_player.free()
+		_radio_player = null
+	if _radio_client != null and is_instance_valid(_radio_client):
+		_radio_client.shutdown()
+		if _radio_client.get_parent() == self:
+			remove_child(_radio_client)
+		_radio_client.free()
+		_radio_client = null
 	for p: VehicleController in _police_units:
 		if is_instance_valid(p):
 			p.set_siren_active(false)
@@ -121,10 +140,58 @@ func clear_wanted() -> void:
 func cycle_radio() -> String:
 	_ensure_audio_nodes()
 	current_station_idx = (current_station_idx + 1) % RADIO_STATIONS.size()
+	radio_active_on_foot = (current_station_idx > 0)
 	_apply_radio_state()
-	var s_name: String = RADIO_STATIONS[current_station_idx]
+	var s_name: String = get_radio_station_name()
 	radio_changed.emit(s_name)
+	radio_metadata_changed.emit(get_radio_display_text())
 	return s_name
+
+
+func select_radio_station(idx: int, on_foot_toggle: bool = true) -> String:
+	_ensure_audio_nodes()
+	current_station_idx = clampi(idx, 0, RADIO_STATIONS.size() - 1)
+	if on_foot_toggle:
+		radio_active_on_foot = (current_station_idx > 0)
+	_apply_radio_state()
+	var s_name: String = get_radio_station_name()
+	radio_changed.emit(s_name)
+	radio_metadata_changed.emit(get_radio_display_text())
+	return s_name
+
+
+func set_radio_offline_mode(is_offline: bool) -> void:
+	offline_radio_mode = is_offline
+	_apply_radio_state()
+	radio_metadata_changed.emit(get_radio_display_text())
+
+
+func set_radio_context(context_str: String) -> void:
+	var trimmed: String = context_str.strip_edges()
+	if trimmed.is_empty():
+		return
+	_weather_context_str = trimmed
+	if current_station_idx > 0 and not _live_is_streaming:
+		radio_metadata_changed.emit(get_radio_display_text())
+
+
+func get_radio_display_text() -> String:
+	if current_station_idx <= 0:
+		return ""
+	var s_name: String = get_radio_station_name()
+	if _live_is_streaming and not _live_now_playing.is_empty():
+		return "%s · %s [LIVE]" % [s_name, _live_now_playing]
+	var fallback_show: String = "Adana Sabah Yayını"
+	match current_station_idx:
+		1:
+			fallback_show = "Seyhan Akşamları"
+		2:
+			fallback_show = "JoyTurk Akustik"
+		3:
+			fallback_show = "Metro Hit Mix"
+		4:
+			fallback_show = "Çukurova Türküleri"
+	return "%s · %s · %s" % [s_name, fallback_show, _weather_context_str]
 
 
 func get_radio_station_name() -> String:
@@ -133,6 +200,12 @@ func get_radio_station_name() -> String:
 
 func set_in_vehicle(in_car: bool) -> void:
 	_in_vehicle = in_car
+	if not in_car and not radio_active_on_foot:
+		if _radio_player != null and _radio_player.playing:
+			_radio_player.stop()
+		if _radio_client != null and is_instance_valid(_radio_client):
+			_radio_client.stop_stream()
+		return
 	_apply_radio_state()
 
 
@@ -555,14 +628,31 @@ func _ensure_audio_nodes() -> void:
 		_radio_player.name = "CarRadioPlayer"
 		_radio_player.volume_db = -21.0
 		add_child(_radio_player)
+	if _radio_client == null:
+		_radio_client = RadioStreamClient.new()
+		_radio_client.name = "RadioStreamClient"
+		add_child(_radio_client)
+		if not _radio_client.metadata_updated.is_connected(_on_radio_metadata_updated):
+			_radio_client.metadata_updated.connect(_on_radio_metadata_updated)
+
+
+func _on_radio_metadata_updated(_station_id: String, now_playing: String, is_live: bool) -> void:
+	_live_now_playing = now_playing
+	_live_is_streaming = is_live
+	radio_metadata_changed.emit(get_radio_display_text())
 
 
 func _apply_radio_state() -> void:
 	if _radio_player == null:
 		return
-	if not _in_vehicle or current_station_idx <= 0:
+	var should_play: bool = (_in_vehicle or radio_active_on_foot) and current_station_idx > 0
+	if not should_play:
 		if _radio_player.playing:
 			_radio_player.stop()
+		if _radio_client != null and is_instance_valid(_radio_client):
+			_radio_client.stop_stream()
+		_live_is_streaming = false
+		_live_now_playing = ""
 		return
 	if _station_streams.is_empty():
 		_station_streams = [
@@ -570,8 +660,20 @@ func _apply_radio_state() -> void:
 			create_station_wav(1),
 			create_station_wav(2),
 			create_station_wav(3),
+			create_station_wav(4),
 		]
-	var wav: AudioStreamWAV = _station_streams[current_station_idx]
+	var wav: AudioStreamWAV = _station_streams[clampi(current_station_idx, 0, _station_streams.size() - 1)]
+	if not offline_radio_mode and _radio_client != null and is_instance_valid(_radio_client):
+		if _radio_player.playing:
+			_radio_player.stop()
+		var st_idx: int = clampi(current_station_idx, 0, RadioStreamClient.STATIONS.size() - 1)
+		var st: Dictionary = RadioStreamClient.STATIONS[st_idx]
+		_radio_client.play_station(String(st.get("name", "")), String(st.get("url", "")), wav, true)
+		return
+	if _radio_client != null and is_instance_valid(_radio_client):
+		_radio_client.stop_stream()
+		_live_is_streaming = false
+		_live_now_playing = ""
 	if _radio_player.stream != wav:
 		_radio_player.stream = wav
 	if not _radio_player.playing:
@@ -580,7 +682,7 @@ func _apply_radio_state() -> void:
 
 static func create_station_wav(station_idx: int) -> AudioStreamWAV:
 	var sr: int = 16000
-	var n: int = sr * 2 # Exact 2s seamless musical bar
+	var n: int = sr * 6 # 6-second seamless evolving musical loop
 	var data: PackedByteArray = PackedByteArray()
 	data.resize(n * 2)
 	var samples: PackedFloat32Array = PackedFloat32Array()
@@ -588,37 +690,48 @@ static func create_station_wav(station_idx: int) -> AudioStreamWAV:
 
 	var bass_freqs: PackedFloat32Array
 	var lead_freqs: PackedFloat32Array
+	var pad_freqs: PackedFloat32Array
 	match station_idx:
-		1: # Adana Orient Groove (Hijaz scale feel, 120 BPM 8 steps)
+		1: # Barış Radyo 104.8 (Adana) - Warm Hijaz groove
 			bass_freqs = PackedFloat32Array([110.0, 110.0, 116.54, 110.0, 146.83, 138.59, 116.54, 110.0])
 			lead_freqs = PackedFloat32Array([440.0, 466.16, 554.37, 466.16, 587.33, 554.37, 466.16, 440.0])
-		2: # Seyhan Synthwave (Driving A minor arpeggio)
-			bass_freqs = PackedFloat32Array([82.41, 82.41, 98.0, 98.0, 110.0, 110.0, 98.0, 82.41])
-			lead_freqs = PackedFloat32Array([329.63, 392.0, 493.88, 659.25, 440.0, 523.25, 659.25, 523.25])
-		_: # Toros Night Lo-Fi (Warm mellow Rhodes chords)
+			pad_freqs = PackedFloat32Array([220.0, 277.18, 329.63, 277.18, 293.66, 349.23, 277.18, 220.0])
+		2: # JoyTurk FM - Warm acoustic pop progression
 			bass_freqs = PackedFloat32Array([98.0, 98.0, 123.47, 123.47, 110.0, 110.0, 87.31, 87.31])
 			lead_freqs = PackedFloat32Array([293.66, 369.99, 440.0, 392.0, 329.63, 440.0, 392.0, 349.23])
+			pad_freqs = PackedFloat32Array([196.0, 246.94, 293.66, 246.94, 220.0, 261.63, 220.0, 174.61])
+		3: # Metro FM - Driving synth pop
+			bass_freqs = PackedFloat32Array([82.41, 82.41, 98.0, 98.0, 110.0, 110.0, 98.0, 82.41])
+			lead_freqs = PackedFloat32Array([329.63, 392.0, 493.88, 659.25, 440.0, 523.25, 659.25, 523.25])
+			pad_freqs = PackedFloat32Array([164.81, 196.0, 246.94, 196.0, 220.0, 261.63, 246.94, 196.0])
+		_: # Anadolu Türkü FM - Baglama-inspired modal groove
+			bass_freqs = PackedFloat32Array([110.0, 110.0, 130.81, 110.0, 146.83, 130.81, 123.47, 110.0])
+			lead_freqs = PackedFloat32Array([329.63, 392.0, 440.0, 392.0, 523.25, 440.0, 392.0, 329.63])
+			pad_freqs = PackedFloat32Array([220.0, 261.63, 293.66, 261.63, 220.0, 293.66, 246.94, 220.0])
 
 	var mean_sum: float = 0.0
 	for i: int in range(n):
 		var t: float = float(i) / float(sr)
-		var beat_f: float = float(i) / float(n) * 8.0
-		var step_i: int = int(floor(beat_f)) % 8
-		var step_frac: float = fmod(beat_f, 1.0)
-		var env_kick: float = exp(-fmod(beat_f * 0.5, 1.0) * 14.0)
-		var env_note: float = exp(-step_frac * 3.8)
+		var bar_phase: float = float(i) / float(n) * 24.0
+		var step_i: int = int(floor(bar_phase)) % 8
+		var step_frac: float = fmod(bar_phase, 1.0)
+		var env_kick: float = exp(-fmod(bar_phase * 0.5, 1.0) * 14.0)
+		var env_note: float = exp(-step_frac * 3.6)
+		var swell: float = 0.7 + 0.3 * sin(TAU * (t / 6.0))
 		var bf: float = bass_freqs[step_i]
 		var lf: float = lead_freqs[step_i]
-		var kick: float = sin(TAU * (58.0 + 36.0 * env_kick) * t) * env_kick * 0.12
-		var bass: float = (sin(TAU * bf * t) + 0.35 * sin(TAU * bf * 2.0 * t)) * 0.085
-		var lead: float = sin(TAU * lf * t) * env_note * 0.075
-		var s: float = kick + bass + lead
+		var pf: float = pad_freqs[step_i]
+		var kick: float = sin(TAU * (58.0 + 36.0 * env_kick) * t) * env_kick * 0.10
+		var bass: float = (sin(TAU * bf * t) + 0.35 * sin(TAU * bf * 2.0 * t)) * 0.075
+		var pad: float = (sin(TAU * pf * t) + 0.25 * sin(TAU * pf * 1.5 * t)) * 0.045 * swell
+		var lead: float = sin(TAU * lf * t) * env_note * 0.065
+		var s: float = kick + bass + pad + lead
 		samples[i] = s
 		mean_sum += s
 
 	var dc: float = mean_sum / float(n)
 	for i: int in range(n):
-		var val: float = clampf(samples[i] - dc, -0.24, 0.24)
+		var val: float = clampf(samples[i] - dc, -0.22, 0.22)
 		data.encode_s16(i * 2, int(roundf(val * 32767.0)))
 
 	var w: AudioStreamWAV = AudioStreamWAV.new()

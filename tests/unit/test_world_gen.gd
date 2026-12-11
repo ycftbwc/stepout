@@ -334,3 +334,110 @@ func test_traffic_sim_12_segments_collider_cap_and_zero_orphans() -> void:
 	sim.shutdown()
 	assert_int(sim.get_child_count()).is_equal(0)
 	sim.free()
+
+
+func test_building_mosque_mesh_buffers_equal_lengths_and_omits_727030139() -> void:
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	heights.resize(1089)
+	heights.fill(2.0)
+
+	var mosque_fp: PackedVector2Array = PackedVector2Array([
+		Vector2(40.0, 40.0),
+		Vector2(64.0, 40.0),
+		Vector2(64.0, 64.0),
+		Vector2(40.0, 64.0),
+	])
+	var mosque_bldg: Dictionary = {
+		"id": 990001,
+		"building": "mosque",
+		"name": "Merkez Camii",
+		"height_m": 12.0,
+		"footprint_enu": mosque_fp,
+	}
+	var skipped_bldg: Dictionary = {
+		"id": 727030139,
+		"building": "yes",
+		"height_m": 10.0,
+		"footprint_enu": PackedVector2Array([
+			Vector2(10.0, 10.0),
+			Vector2(25.0, 10.0),
+			Vector2(25.0, 25.0),
+			Vector2(10.0, 25.0),
+		]),
+	}
+
+	var res: Dictionary = BuildingMeshBuilder.build_chunk_buildings_buffers(
+		[mosque_bldg, skipped_bldg], heights, Vector3.ZERO, 200.0
+	)
+	var mb: Dictionary = res.get("mesh_buffers", {}) as Dictionary
+	var verts: PackedVector3Array = mb.get("verts", PackedVector3Array()) as PackedVector3Array
+	var normals: PackedVector3Array = mb.get("normals", PackedVector3Array()) as PackedVector3Array
+	var uvs: PackedVector2Array = mb.get("uvs", PackedVector2Array()) as PackedVector2Array
+	var uv2s: PackedVector2Array = mb.get("uv2s", PackedVector2Array()) as PackedVector2Array
+	var colors: PackedColorArray = mb.get("colors", PackedColorArray()) as PackedColorArray
+	var indices: PackedInt32Array = mb.get("indices", PackedInt32Array()) as PackedInt32Array
+
+	assert_int(verts.size()).is_greater(0)
+	assert_int(normals.size()).is_equal(verts.size())
+	assert_int(uvs.size()).is_equal(verts.size())
+	assert_int(uv2s.size()).is_equal(verts.size())
+	assert_int(colors.size()).is_equal(verts.size())
+	assert_int(indices.size()).is_greater(0)
+	assert_int(indices.size() % 3).is_equal(0)
+	for idx: int in indices:
+		assert_int(idx).is_between(0, verts.size() - 1)
+
+	var skip_only_res: Dictionary = BuildingMeshBuilder.build_chunk_buildings_buffers(
+		[skipped_bldg], heights, Vector3.ZERO, 200.0
+	)
+	var skip_mb: Dictionary = skip_only_res.get("mesh_buffers", {}) as Dictionary
+	var skip_verts: PackedVector3Array = skip_mb.get("verts", PackedVector3Array()) as PackedVector3Array
+	var skip_cols: Array = skip_only_res.get("colliders", []) as Array
+	assert_int(skip_verts.size()).is_equal(0)
+	assert_int(skip_cols.size()).is_equal(0)
+
+
+func test_terrain_steep_hillside_excludes_water_and_valid_indices() -> void:
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	heights.resize(1089)
+	for iz: int in range(33):
+		for ix: int in range(33):
+			# 20m steep hillside ramp across ix = 14..18 (5m per cell -> h_r - h_l = 10m >= 2.8m)
+			var h: float = 0.0
+			if ix >= 18:
+				h = 20.0
+			elif ix > 14:
+				h = float(ix - 14) * 5.0
+			heights[iz * 33 + ix] = h
+
+	var water_polys: Array = [{
+		"footprint_enu": PackedVector2Array([
+			Vector2(10.0, 10.0),
+			Vector2(190.0, 10.0),
+			Vector2(190.0, 190.0),
+			Vector2(10.0, 190.0),
+		])
+	}]
+	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(
+		heights, [], Vector3.ZERO, 200.0, [], [], water_polys
+	)
+	var mb: Dictionary = terrain_res.get("mesh_buffers", {}) as Dictionary
+	var verts: PackedVector3Array = mb.get("verts", PackedVector3Array()) as PackedVector3Array
+	var normals: PackedVector3Array = mb.get("normals", PackedVector3Array()) as PackedVector3Array
+	var indices: PackedInt32Array = mb.get("indices", PackedInt32Array()) as PackedInt32Array
+
+	assert_int(verts.size()).is_greater_equal(1089)
+	assert_int(normals.size()).is_equal(verts.size())
+	assert_int(indices.size() % 3).is_equal(0)
+	for idx: int in indices:
+		assert_int(idx).is_between(0, verts.size() - 1)
+	for v: Vector3 in verts:
+		assert_bool(is_finite(v.x) and is_finite(v.y) and is_finite(v.z)).is_true()
+	for n: Vector3 in normals:
+		assert_bool(is_finite(n.x) and is_finite(n.y) and is_finite(n.z)).is_true()
+
+	# Verify steep hillside cells (ix = 15..17, iz = 16) are NOT depressed by -0.45m water
+	for ix: int in [15, 16, 17]:
+		var v: Vector3 = verts[16 * 33 + ix]
+		var expected_h: float = float(ix - 14) * 5.0
+		assert_float(v.y).is_equal_approx(expected_h, 0.05)
