@@ -873,43 +873,17 @@ static func _append_intersection_aprons(
 			var rx: float = c.x + ox
 			var rz: float = c.y + oz
 			var ry_ground: float = sample_heightgrid_bilinear(heights, rx, rz, chunk_origin_local, chunk_size_m)
-			ry_ground = lerpf(ry_ground, cy_ground, 0.25)
 			var ry_vis: float = ry_ground + ROAD_Y_OFFSET_M + y_bias
 			verts.append(Vector3(rx, ry_vis, rz))
 			normals.append(Vector3.UP)
 			uvs.append(Vector2(0.24 + 0.18 * cos(ang), 0.24 + 0.18 * sin(ang)))
 			colors.append(asphalt_col)
 			rim_col.append(Vector3(rx, ry_ground + ROAD_Y_OFFSET_M, rz))
-		var skirt_base: int = verts.size()
-		for k: int in range(segs):
-			var ang: float = (float(k) / float(segs)) * TAU
-			var rx: float = c.x + cos(ang) * rad
-			var rz: float = c.y + sin(ang) * rad
-			var ry_top: float = rim_col[k].y + y_bias
-			var out_n: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
-			verts.append(Vector3(rx, ry_top, rz))
-			normals.append(out_n)
-			uvs.append(Vector2(0.24, 0.24))
-			colors.append(asphalt_col)
-			verts.append(Vector3(rx, ry_top - 1.2, rz))
-			normals.append(out_n)
-			uvs.append(Vector2(0.24, 0.24))
-			colors.append(asphalt_col)
 		for k: int in range(segs):
 			var next_k: int = (k + 1) % segs
 			indices.append(base)
 			indices.append(base + 1 + k)
 			indices.append(base + 1 + next_k)
-			var s0_top: int = skirt_base + k * 2
-			var s0_bot: int = s0_top + 1
-			var s1_top: int = skirt_base + next_k * 2
-			var s1_bot: int = s1_top + 1
-			indices.append(s0_top)
-			indices.append(s0_bot)
-			indices.append(s1_top)
-			indices.append(s1_top)
-			indices.append(s0_bot)
-			indices.append(s1_bot)
 			road_trimesh_faces.append(c_col)
 			road_trimesh_faces.append(rim_col[k])
 			road_trimesh_faces.append(rim_col[next_k])
