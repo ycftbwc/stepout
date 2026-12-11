@@ -144,6 +144,19 @@ func configure_vehicle(vtype: int, p_col: Color) -> void:
 	_rebuild_vehicle_visuals()
 
 
+func get_bounds_xz() -> Vector2:
+	return Vector2(float(_dims.get("half_w", 0.92)), float(_dims.get("half_l", 2.18)))
+
+
+func apply_bumper_impulse(impulse_world: Vector3, contact_offset: Vector3 = Vector3.ZERO) -> void:
+	apply_impulse(impulse_world, contact_offset)
+	var imp_mag: float = impulse_world.length() / maxf(1.0, mass)
+	if imp_mag > 1.5:
+		last_impact_intensity = maxf(last_impact_intensity, clampf(imp_mag / 14.0, 0.15, 1.0))
+		health = maxf(0.0, health - clampf(imp_mag * 0.45, 0.5, 18.0))
+		collision_impact.emit(imp_mag * 0.15, global_position + contact_offset)
+
+
 func get_driver_exit_position() -> Vector3:
 	var hw: float = float(_dims.get("half_w", 0.92))
 	var side_offset: Vector3 = global_transform.basis.x * -(hw + 1.15)
@@ -393,6 +406,10 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 		position += linear_velocity * delta
 		rotate_y(_cur_steer_rad * clampf(v_f / 8.0, -1.0, 1.0) * delta)
 		is_drifting = handbrake and absf(v_f) > 4.0
+		for wi: int in range(mini(4, _wheel_nodes.size())):
+			var wn: Node3D = _wheel_nodes[wi]
+			wn.rotation.y = _cur_steer_rad if wi < 2 else 0.0
+			wn.rotation.x = _wheel_spin_rad
 
 	# Visual chassis roll & pitch weight transfer
 	var lat_accel: float = accel_vec.dot(right)

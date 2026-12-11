@@ -4,7 +4,7 @@ extends RefCounted
 
 const GRID_RES: int = 33
 const IMPOSTOR_RES: int = 5
-const ROAD_Y_OFFSET_M: float = 0.06
+const ROAD_Y_OFFSET_M: float = 0.075
 const SIDEWALK_Y_OFFSET_M: float = 0.20
 const ROAD_SLAB_THICKNESS_M: float = 0.20
 const ROAD_SLAB_OVERLAP_M: float = 0.02
@@ -62,7 +62,7 @@ static func build_chunk_terrain_buffers(
 	var colors: PackedColorArray = PackedColorArray()
 	var indices: PackedInt32Array = PackedInt32Array()
 
-	var bldg_aabbs: Array[Rect2] = _collect_building_aabbs(buildings, 14.0)
+	var bldg_aabbs: Array[Rect2] = _collect_building_aabbs(buildings, 3.5)
 	var road_aabbs: Array[Rect2] = _collect_road_aabbs(roads, 9.0)
 	var park_entries: Array[Dictionary] = _collect_poly_entries(parks)
 	var water_entries: Array[Dictionary] = _collect_poly_entries(water_polys)
@@ -80,7 +80,8 @@ static func build_chunk_terrain_buffers(
 		colors,
 		indices,
 		park_entries,
-		water_entries
+		water_entries,
+		roads
 	)
 
 	var road_slabs: Array[Dictionary] = []
@@ -263,13 +264,53 @@ static func _point_in_road_aabbs(pt: Vector2, road_aabbs: Array[Rect2]) -> bool:
 	return false
 
 
-static func _is_urban_courtyard(pt: Vector2, bldg_aabbs: Array[Rect2], road_aabbs: Array[Rect2]) -> bool:
+static func _is_urban_courtyard(pt: Vector2, bldg_aabbs: Array[Rect2], roads: Array[Dictionary], road_aabbs: Array[Rect2]) -> bool:
 	for rect: Rect2 in bldg_aabbs:
 		if rect.has_point(pt):
 			return true
-	for rect: Rect2 in road_aabbs:
-		if rect.has_point(pt):
-			return true
+	for idx: int in range(roads.size()):
+		if idx < road_aabbs.size() and not road_aabbs[idx].has_point(pt):
+			continue
+		var r: Dictionary = roads[idx]
+		var pts: PackedVector2Array = r.get("points_enu", r.get("points", PackedVector2Array()))
+		if pts.size() < 2:
+			continue
+		var half_w: float = maxf(float(r.get("width_m", 6.4)), 2.0) * 0.5
+		var has_sw: bool = bool(r.get("has_sidewalk", true))
+		var sw_w: float = maxf(float(r.get("sidewalk_width_m", 1.5)), 0.5) if has_sw else 0.0
+		var thresh: float = half_w + sw_w + 1.8
+		for j: int in range(pts.size() - 1):
+			var a: Vector2 = pts[j]
+			var b: Vector2 = pts[j + 1]
+			var ab: Vector2 = b - a
+			var l2: float = ab.length_squared()
+			if l2 < 1e-4:
+				continue
+			var t: float = clampf((pt - a).dot(ab) / l2, 0.0, 1.0)
+			if pt.distance_to(a + ab * t) <= thresh:
+				return true
+	return false
+
+
+static func _point_in_road_carriageway(pt: Vector2, roads: Array[Dictionary], road_aabbs: Array[Rect2]) -> bool:
+	for idx: int in range(roads.size()):
+		if idx < road_aabbs.size() and not road_aabbs[idx].has_point(pt):
+			continue
+		var r: Dictionary = roads[idx]
+		var pts: PackedVector2Array = r.get("points_enu", r.get("points", PackedVector2Array()))
+		if pts.size() < 2:
+			continue
+		var thresh: float = maxf(float(r.get("width_m", 6.4)), 2.0) * 0.5 + 0.2
+		for j: int in range(pts.size() - 1):
+			var a: Vector2 = pts[j]
+			var b: Vector2 = pts[j + 1]
+			var ab: Vector2 = b - a
+			var l2: float = ab.length_squared()
+			if l2 < 1e-4:
+				continue
+			var t: float = clampf((pt - a).dot(ab) / l2, 0.0, 1.0)
+			if pt.distance_to(a + ab * t) <= thresh:
+				return true
 	return false
 
 
@@ -286,7 +327,8 @@ static func _append_terrain_grid(
 	colors: PackedColorArray,
 	indices: PackedInt32Array,
 	park_entries: Array[Dictionary] = [],
-	water_entries: Array[Dictionary] = []
+	water_entries: Array[Dictionary] = [],
+	roads: Array[Dictionary] = []
 ) -> void:
 	var base_idx: int = verts.size()
 	var step: float = chunk_size_m / float(res - 1)
@@ -326,6 +368,8 @@ static func _append_terrain_grid(
 			var is_water: bool = check_water and _point_in_poly_entries(pt2, water_entries) and not _point_in_road_aabbs(pt2, road_aabbs)
 			if is_water:
 				ly -= 0.45
+			elif not roads.is_empty() and _point_in_road_carriageway(pt2, roads, road_aabbs):
+				ly -= 0.08
 
 			verts.append(Vector3(lx, ly, lz))
 			normals.append(n)
@@ -335,7 +379,7 @@ static func _append_terrain_grid(
 			elif check_parks and _point_in_poly_entries(pt2, park_entries):
 				uvs.append(Vector2(0.24, 0.76))
 				colors.append(park_col)
-			elif check_urban and _is_urban_courtyard(pt2, bldg_aabbs, road_aabbs):
+			elif check_urban and _is_urban_courtyard(pt2, bldg_aabbs, roads, road_aabbs):
 				uvs.append(Vector2(0.76, 0.76))
 				colors.append(courtyard_col)
 			else:
@@ -358,7 +402,7 @@ static func _append_terrain_grid(
 			indices.append(i01)
 
 
-static func _point_in_other_road(pt: Vector2, roads: Array[Dictionary], road_aabbs: Array[Rect2], skip_idx: int) -> bool:
+static func _point_in_other_road(pt: Vector2, roads: Array[Dictionary], road_aabbs: Array[Rect2], skip_idx: int, margin: float = 0.15) -> bool:
 	for idx: int in range(roads.size()):
 		if idx == skip_idx:
 			continue
@@ -368,7 +412,7 @@ static func _point_in_other_road(pt: Vector2, roads: Array[Dictionary], road_aab
 		var opts: PackedVector2Array = other.get("points_enu", other.get("points", PackedVector2Array()))
 		if opts.size() < 2:
 			continue
-		var ohw: float = maxf(float(other.get("width_m", 6.4)), 2.0) * 0.5 + 0.15
+		var ohw: float = maxf(float(other.get("width_m", 6.4)), 2.0) * 0.5 + margin
 		for j: int in range(opts.size() - 1):
 			var a: Vector2 = opts[j]
 			var b: Vector2 = opts[j + 1]
@@ -429,6 +473,7 @@ static func _append_road_ribbons(
 		class_y_bias = 0.010 + float(road_idx % 5) * 0.0010
 	elif road_class == "secondary":
 		class_y_bias = 0.006 + float(road_idx % 5) * 0.0010
+	class_y_bias = clampf(class_y_bias, 0.001, 0.006)
 	var road_y_off: float = ROAD_Y_OFFSET_M + class_y_bias
 
 	var asphalt_col: Color = Color(0.95, 0.95, 0.95, 1.0)
@@ -488,16 +533,30 @@ static func _append_road_ribbons(
 				var mid_seg: Vector2 = (p0 + p1) * 0.5
 				var left_mid: Vector2 = mid_seg - perp * (half_w + sidewalk_w * 0.5)
 				var right_mid: Vector2 = mid_seg + perp * (half_w + sidewalk_w * 0.5)
-				var skip_left: bool = _point_in_other_road(left_mid, all_roads, road_aabbs, road_idx) or _point_in_other_road(p0 - perp * (half_w + 0.5), all_roads, road_aabbs, road_idx) or _point_in_other_road(p1 - perp * (half_w + 0.5), all_roads, road_aabbs, road_idx)
-				var skip_right: bool = _point_in_other_road(right_mid, all_roads, road_aabbs, road_idx) or _point_in_other_road(p0 + perp * (half_w + 0.5), all_roads, road_aabbs, road_idx) or _point_in_other_road(p1 + perp * (half_w + 0.5), all_roads, road_aabbs, road_idx)
+				var sl0_out: Vector2 = p0 - perp * (half_w + sidewalk_w)
+				var sl0_in: Vector2 = p0 - perp * (half_w + CURB_WIDTH_M)
+				var sl1_out: Vector2 = p1 - perp * (half_w + sidewalk_w)
+				var sl1_in: Vector2 = p1 - perp * (half_w + CURB_WIDTH_M)
+				var sr0_in: Vector2 = p0 + perp * (half_w + CURB_WIDTH_M)
+				var sr0_out: Vector2 = p0 + perp * (half_w + sidewalk_w)
+				var sr1_in: Vector2 = p1 + perp * (half_w + CURB_WIDTH_M)
+				var sr1_out: Vector2 = p1 + perp * (half_w + sidewalk_w)
+				var skip_left: bool = _point_in_other_road(left_mid, all_roads, road_aabbs, road_idx, 0.30) or _point_in_other_road(sl0_out, all_roads, road_aabbs, road_idx, 0.30) or _point_in_other_road(sl1_out, all_roads, road_aabbs, road_idx, 0.30) or _point_in_other_road(sl0_in, all_roads, road_aabbs, road_idx, 0.30) or _point_in_other_road(sl1_in, all_roads, road_aabbs, road_idx, 0.30)
+				var skip_right: bool = _point_in_other_road(right_mid, all_roads, road_aabbs, road_idx, 0.30) or _point_in_other_road(sr0_out, all_roads, road_aabbs, road_idx, 0.30) or _point_in_other_road(sr1_out, all_roads, road_aabbs, road_idx, 0.30) or _point_in_other_road(sr0_in, all_roads, road_aabbs, road_idx, 0.30) or _point_in_other_road(sr1_in, all_roads, road_aabbs, road_idx, 0.30)
 				var left_curb_n: Vector3 = Vector3(perp.x, 0.0, perp.y)
 				var right_curb_n: Vector3 = Vector3(-perp.x, 0.0, -perp.y)
 
 				if not skip_left:
-					var sl0_out: Vector2 = p0 - perp * (half_w + sidewalk_w)
-					var sl0_in: Vector2 = p0 - perp * (half_w + CURB_WIDTH_M)
-					var sl1_out: Vector2 = p1 - perp * (half_w + sidewalk_w)
-					var sl1_in: Vector2 = p1 - perp * (half_w + CURB_WIDTH_M)
+					_append_ribbon_quad_normal(
+						sl0_out, yl0 + SIDEWALK_Y_OFFSET_M - 0.26,
+						sl0_out, yl0 + SIDEWALK_Y_OFFSET_M,
+						sl1_out, yl1 + SIDEWALK_Y_OFFSET_M - 0.26,
+						sl1_out, yl1 + SIDEWALK_Y_OFFSET_M,
+						right_curb_n,
+						Vector2(0.52, 0.02), Vector2(0.98, 0.48),
+						curb_col,
+						verts, normals, uvs, colors, indices
+					)
 					_append_ribbon_quad(
 						sl0_out, yl0 + SIDEWALK_Y_OFFSET_M,
 						sl0_in, yl0 + SIDEWALK_Y_OFFSET_M,
@@ -535,10 +594,6 @@ static func _append_road_ribbons(
 					)
 
 				if not skip_right:
-					var sr0_in: Vector2 = p0 + perp * (half_w + CURB_WIDTH_M)
-					var sr0_out: Vector2 = p0 + perp * (half_w + sidewalk_w)
-					var sr1_in: Vector2 = p1 + perp * (half_w + CURB_WIDTH_M)
-					var sr1_out: Vector2 = p1 + perp * (half_w + sidewalk_w)
 					_append_ribbon_quad_normal(
 						r0, yr0 + road_y_off,
 						sr0_in, yr0 + SIDEWALK_Y_OFFSET_M,
@@ -556,6 +611,16 @@ static func _append_road_ribbons(
 						sr1_out, yr1 + SIDEWALK_Y_OFFSET_M,
 						Vector2(0.52, 0.02), Vector2(0.98, 0.48),
 						sidewalk_col,
+						verts, normals, uvs, colors, indices
+					)
+					_append_ribbon_quad_normal(
+						sr0_out, yr0 + SIDEWALK_Y_OFFSET_M,
+						sr0_out, yr0 + SIDEWALK_Y_OFFSET_M - 0.26,
+						sr1_out, yr1 + SIDEWALK_Y_OFFSET_M,
+						sr1_out, yr1 + SIDEWALK_Y_OFFSET_M - 0.26,
+						left_curb_n,
+						Vector2(0.52, 0.02), Vector2(0.98, 0.48),
+						curb_col,
 						verts, normals, uvs, colors, indices
 					)
 					var ramp_r0: Vector2 = r0 + perp * 0.28
@@ -723,7 +788,7 @@ static func _append_intersection_aprons(
 			continue
 		var hw: float = maxf(float(r.get("width_m", 6.4)), 2.0) * 0.5
 		for j: int in range(1, pts.size() - 1):
-			junctions.append({"pos": pts[j], "rad": hw, "y_bias": 0.004})
+			junctions.append({"pos": pts[j], "rad": hw, "y_bias": 0.011})
 
 	# Distinct road crossings & T-junctions
 	for a_idx: int in range(roads.size()):
@@ -745,7 +810,7 @@ static func _append_intersection_aprons(
 					var b1: Vector2 = pts_b[ib + 1]
 					var hit: Variant = Geometry2D.segment_intersects_segment(a0, a1, b0, b1)
 					if hit is Vector2:
-						junctions.append({"pos": hit as Vector2, "rad": pad_rad, "y_bias": 0.0085})
+						junctions.append({"pos": hit as Vector2, "rad": pad_rad, "y_bias": 0.015})
 					else:
 						for ep: Vector2 in [a0, a1]:
 							var ab: Vector2 = b1 - b0
@@ -755,7 +820,7 @@ static func _append_intersection_aprons(
 							var t: float = clampf((ep - b0).dot(ab) / l2, 0.0, 1.0)
 							var closest: Vector2 = b0 + ab * t
 							if ep.distance_to(closest) <= hwb + 0.6:
-								junctions.append({"pos": closest, "rad": pad_rad, "y_bias": 0.0085})
+								junctions.append({"pos": closest, "rad": pad_rad, "y_bias": 0.015})
 
 	var asphalt_col: Color = Color(0.95, 0.95, 0.95, 1.0)
 	for j_d: Dictionary in junctions:

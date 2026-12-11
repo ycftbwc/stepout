@@ -2,7 +2,7 @@
 
 > *Tracking file for pause/resume safety across power interruptions or user pauses.*
 
-- **Latest Update:** Interactive Click-to-Teleport OpenStreetMap & Adana World Map (`OsmWorldMapWidget.gd`) inside `[Tab]` / `[M]`, Global OSM Travel + Instant Time-of-Day (no France hijack), 75+ FPS performance optimizations (V-Sync off, `ChunkStreamer` single-chunk surface cache, 2200us budget, 2 lamp lights, 175m prop cull, shader LOW-detail fast path, minimap redraw & radar snapshot throttling), and atmospheric horizon fog (`58m..180m`).
+- **Latest Update:** Wave A & Wave B polish & verification: Adana 8-district WGS84 roundtrip & `extract_offline_map_vectors()` offline map vectors, `GoOutsideController.get_live_location_context()` Taskopru/Cukurova coordinate parity, `ChunkStreamer` Ring-1 impostor terrain buffer retention, `TrafficAndPedestrianSim` solid body pooling & zero-orphan `shutdown()`, `PlayerController` attack/jump/land/sit/interact/hit animation states, and `OsmWorldMapWidget.gd` interactive click-to-teleport.
 - **Current Phase:** Phase 2–6 / Overture Adana Offline Pack & GTA Sandbox Systems IMPLEMENTED — Ready for CI Verification
 - **Active Gate:** Run `gdUnit4` + headless smoke & visual verification on Overture Adana offline pack and P2.0–P6.0 sandbox systems
 - **Last Green CI Run:** `f483492` — CI Run [`48349823656`](https://github.com/ycftbwc/stepout/actions/runs/48349823656) (`34/34` `gdUnit4` tests, `0` orphans, 5 Phase 1 PNGs, standalone embedded binary smoke + `AppImage` smoke green) & Assets Run [`48348524165`](https://github.com/ycftbwc/stepout/actions/runs/48348524165)

@@ -89,6 +89,14 @@ func _ready() -> void:
 				hud_node.set_current_coordinates(go_outside.current_lat_deg, go_outside.current_lon_deg)
 			hud_node.play_reveal_fade()
 			hud_node.show_location_toast("Adana · Offline Sandbox")
+		if go_outside != null and hud_node != null:
+			var go_ref: GoOutsideController = go_outside
+			var hud_ref: GoOutsideHud = hud_node
+			WorkerThreadPool.add_task(func() -> void:
+				var vec_data: Dictionary = go_ref.get_offline_adana_map_vectors()
+				if is_instance_valid(hud_ref):
+					hud_ref.call_deferred(&"set_offline_adana_vectors", vec_data)
+			)
 
 
 func _process(delta: float) -> void:
@@ -137,7 +145,11 @@ func _process(delta: float) -> void:
 		if _traffic_dirty:
 			_traffic_dirty = false
 			_rebuild_traffic_from_active_chunks()
-		traffic_sim.step(delta, player.position)
+		var driver_pos: Vector3 = _active_vehicle.global_position if (_active_vehicle != null and is_instance_valid(_active_vehicle)) else Vector3(1e9, 0.0, 1e9)
+		var driver_fwd: Vector3 = -_active_vehicle.global_transform.basis.z if (_active_vehicle != null and is_instance_valid(_active_vehicle)) else Vector3.ZERO
+		var driver_spd_mps: float = _active_vehicle.speed_kmh / 3.6 if (_active_vehicle != null and is_instance_valid(_active_vehicle)) else 0.0
+		var parked_car_positions: Array[Vector3] = chunk_streamer.get_parked_car_positions() if chunk_streamer != null else ([] as Array[Vector3])
+		traffic_sim.step(delta, player.position, parked_car_positions, driver_pos, driver_fwd, driver_spd_mps)
 		if _active_vehicle != null and is_instance_valid(_active_vehicle):
 			var veh_hit: Dictionary = traffic_sim.interact_with_world(_active_vehicle, player.position, Vector3.ZERO, Vector3.FORWARD, 0.0, 0.0)
 			var veh_cash: int = int(veh_hit.get("cash_drop", 0))
@@ -451,6 +463,7 @@ func _handle_interact() -> void:
 		if not svc.is_empty():
 			var svc_msg: String = _sandbox_systems.activate_service(svc, player, _active_vehicle)
 			if not svc_msg.is_empty():
+				player.trigger_interact_anim()
 				_play_discovery_chime()
 				if hud_node != null:
 					hud_node.show_location_toast(svc_msg)
@@ -465,6 +478,7 @@ func _handle_interact() -> void:
 			if hud_node != null:
 				hud_node.show_location_toast(poi_name + " is currently closed")
 			return
+		player.trigger_interact_anim()
 		player.stamina = 100.0
 		player.apply_speed_boost(1.22, 30.0)
 		if not _discovered_places.has(poi_name):
@@ -675,7 +689,10 @@ func _on_shed_changed(_shed_level: int) -> void:
 	if chunk_streamer != null and adaptive_quality != null:
 		chunk_streamer.set_ring1_enabled(adaptive_quality.ring1_enabled)
 	if render_env_ctrl != null and adaptive_quality != null:
-		render_env_ctrl.set_shadows_allowed(adaptive_quality.shed_level < 2)
+		var shadows_ok: bool = adaptive_quality.shed_level < 2
+		if adaptive_quality.effective_preset == AdaptiveQuality.Preset.LOW and adaptive_quality.shed_level >= 1:
+			shadows_ok = false
+		render_env_ctrl.set_shadows_allowed(shadows_ok)
 
 
 func _parse_cmdline_args() -> void:
@@ -1033,6 +1050,8 @@ func _on_optional_weather_toggled(enabled: bool) -> void:
 
 
 func _on_player_wasted(fine: int = 100, _hospital_pos: Vector3 = Vector3.ZERO) -> void:
+	if player != null:
+		player.trigger_hit_anim()
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
 		_active_vehicle.set_driver_active(false)
 		_active_vehicle = null

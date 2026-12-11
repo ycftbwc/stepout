@@ -17,6 +17,7 @@ var anchor_elev_m: float = 30.0
 var bounds: Dictionary = {"min_lat": 36.955, "max_lat": 37.050, "min_lon": 35.248, "max_lon": 35.382}
 var districts: Array[Dictionary] = []
 
+var _lat_m_per_deg: float = LAT_M_PER_DEG
 var _lon_m_per_deg: float = 88920.0
 var _dem_x0: int = 0
 var _dem_z0: int = 0
@@ -148,6 +149,12 @@ func wgs84_to_adana_world(lat: float, lon: float) -> Vector2:
 	var wx: float = (lon - anchor_lon) * _lon_m_per_deg + 100.0
 	var wz: float = -(lat - anchor_lat) * LAT_M_PER_DEG + 100.0
 	return Vector2(wx, wz)
+
+
+func adana_world_to_wgs84(wx: float, wz: float) -> Dictionary:
+	var lat: float = anchor_lat - (wz - 100.0) / _lat_m_per_deg
+	var lon: float = anchor_lon + (wx - 100.0) / _lon_m_per_deg
+	return {"lat": lat, "lon": lon}
 
 
 func sample_world_elev_m(wx: float, wz: float) -> float:
@@ -355,4 +362,147 @@ func get_chunk_elements(adana_chunk: Vector2i, spawn_chunk: Vector2i) -> Diction
 		"parks": out_pk,
 		"water_polys": out_wt,
 		"pois": out_poi,
+	}
+
+
+func _decode_superblock_nocache(sb: Vector2i) -> Dictionary:
+	_mutex.lock()
+	if _superblock_cache.has(sb):
+		var cached: Dictionary = _superblock_cache[sb] as Dictionary
+		_mutex.unlock()
+		return cached
+	var meta: Variant = _block_index.get(sb, null)
+	_mutex.unlock()
+
+	if not (meta is Dictionary):
+		return {}
+
+	var md: Dictionary = meta as Dictionary
+	var off: int = int(md.get("off", 0))
+	var comp_len: int = int(md.get("comp", 0))
+	var raw_len: int = int(md.get("raw", 0))
+	var f: FileAccess = FileAccess.open(pack_path, FileAccess.READ)
+	if f == null:
+		return {}
+	f.seek(off)
+	var comp_bytes: PackedByteArray = f.get_buffer(comp_len)
+	f.close()
+
+	var raw_bytes: PackedByteArray = _zlib_decompress(comp_bytes, raw_len)
+	if raw_bytes.is_empty():
+		return {}
+	var text: String = raw_bytes.get_string_from_utf8()
+	if not text.begins_with("{"):
+		return {}
+	var parsed: Variant = JSON.parse_string(text)
+	if not (parsed is Dictionary):
+		return {}
+	return parsed as Dictionary
+
+
+func _world_pts_to_latlon(pts_enu: PackedVector2Array) -> PackedVector2Array:
+	## Converts world (wx, wz) points to PackedVector2Array of Vector2(lat, lon).
+	var out: PackedVector2Array = PackedVector2Array()
+	var n: int = pts_enu.size()
+	out.resize(n)
+	for i: int in range(n):
+		var p: Vector2 = pts_enu[i]
+		var ll: Dictionary = adana_world_to_wgs84(p.x, p.y)
+		out[i] = Vector2(float(ll["lat"]), float(ll["lon"]))
+	return out
+
+
+func extract_offline_map_vectors() -> Dictionary:
+	## Extracts offline map vectors across all superblocks without evicting _superblock_cache.
+	## Each polyline/polygon point is stored as Vector2(lat, lon).
+	var major_roads: Array[Dictionary] = []
+	var minor_roads: Array[Dictionary] = []
+	var water: Array[PackedVector2Array] = []
+	var parks: Array[PackedVector2Array] = []
+	if not loaded:
+		return {"roads": [], "water": water, "parks": parks, "districts": districts.duplicate()}
+
+	var major_classes: PackedStringArray = PackedStringArray(["motorway", "trunk", "primary", "secondary", "tertiary"])
+	var minor_classes: PackedStringArray = PackedStringArray(["residential", "unclassified", "living_street"])
+
+	_mutex.lock()
+	var sb_keys: Array = _block_index.keys()
+	_mutex.unlock()
+
+	for sb_v: Variant in sb_keys:
+		if not (sb_v is Vector2i):
+			continue
+		var sb_dict: Dictionary = _decode_superblock_nocache(sb_v as Vector2i)
+		if sb_dict.is_empty():
+			continue
+		for chunk_v: Variant in sb_dict.values():
+			if not (chunk_v is Dictionary):
+				continue
+			var cd: Dictionary = chunk_v as Dictionary
+
+			for rv: Variant in (cd.get("r", []) as Array):
+				if not (rv is Array):
+					continue
+				var rarr: Array = rv as Array
+				if rarr.size() < 7:
+					continue
+				var cls_s: String = str(rarr[1])
+				var is_major: bool = cls_s in major_classes
+				var is_minor: bool = (not is_major) and (cls_s in minor_classes)
+				if not is_major and not is_minor:
+					continue
+				var pts_enu: PackedVector2Array = _decode_vec2_list(rarr[6] as Array)
+				if pts_enu.size() < 2:
+					continue
+				var entry: Dictionary = {
+					"pts": _world_pts_to_latlon(pts_enu),
+					"cls": cls_s,
+					"name": str(rarr[5]),
+				}
+				if is_major:
+					major_roads.append(entry)
+				else:
+					minor_roads.append(entry)
+
+			for wtv: Variant in (cd.get("wt", []) as Array):
+				if not (wtv is Array):
+					continue
+				var wtarr: Array = wtv as Array
+				if wtarr.size() < 2:
+					continue
+				var fp_wt: PackedVector2Array = _decode_vec2_list(wtarr[1] as Array)
+				if fp_wt.size() >= 3:
+					water.append(_world_pts_to_latlon(fp_wt))
+
+			for pkv: Variant in (cd.get("pk", []) as Array):
+				if not (pkv is Array):
+					continue
+				var pkarr: Array = pkv as Array
+				if pkarr.size() < 2:
+					continue
+				var fp_pk: PackedVector2Array = _decode_vec2_list(pkarr[1] as Array)
+				if fp_pk.size() >= 3:
+					parks.append(_world_pts_to_latlon(fp_pk))
+
+	const MAX_ROADS: int = 4500
+	var roads: Array[Dictionary] = []
+	if major_roads.size() + minor_roads.size() <= MAX_ROADS:
+		roads.append_array(major_roads)
+		roads.append_array(minor_roads)
+	elif major_roads.size() >= MAX_ROADS:
+		var step_maj: float = float(major_roads.size()) / float(MAX_ROADS)
+		for i: int in range(MAX_ROADS):
+			roads.append(major_roads[int(floor(float(i) * step_maj))])
+	else:
+		roads.append_array(major_roads)
+		var rem: int = MAX_ROADS - major_roads.size()
+		var step_min: float = float(minor_roads.size()) / float(rem)
+		for i: int in range(rem):
+			roads.append(minor_roads[int(floor(float(i) * step_min))])
+
+	return {
+		"roads": roads,
+		"water": water,
+		"parks": parks,
+		"districts": districts.duplicate(),
 	}

@@ -28,8 +28,8 @@ static func sample_elevation_bilinear(tile_img: Image, frac_x: float, frac_y: fl
 	if w <= 0 or h <= 0:
 		return NAN
 
-	var px: float = clampf(frac_x * float(w - 1), 0.0, float(w - 1))
-	var py: float = clampf(frac_y * float(h - 1), 0.0, float(h - 1))
+	var px: float = clampf(frac_x * float(w) - 0.5, 0.0, float(w - 1))
+	var py: float = clampf(frac_y * float(h) - 0.5, 0.0, float(h - 1))
 
 	var x0: int = clampi(int(floor(px)), 0, w - 1)
 	var y0: int = clampi(int(floor(py)), 0, h - 1)

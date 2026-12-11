@@ -72,6 +72,7 @@ var _palm_mesh: ArrayMesh
 var _signal_mesh: ArrayMesh
 var _hero_landmarks: Array[MeshInstance3D] = []
 var _hero_landmark_anchors: Array[Vector2] = []
+var _horizon_skirt: MeshInstance3D
 
 const CC0_TREE_PATH: String = "res://assets/meshes/cc0/tree/tree_park.gltf"
 const CC0_LAMP_PATH: String = "res://assets/meshes/cc0/lamp/streetlight.glb"
@@ -133,6 +134,11 @@ func _exit_tree() -> void:
 				lm.get_parent().remove_child(lm)
 			lm.free()
 	_hero_landmarks.clear()
+	if _horizon_skirt != null and is_instance_valid(_horizon_skirt):
+		if _horizon_skirt.get_parent() != null:
+			_horizon_skirt.get_parent().remove_child(_horizon_skirt)
+		_horizon_skirt.free()
+	_horizon_skirt = null
 	_hero_landmark_anchors.clear()
 
 
@@ -176,6 +182,11 @@ func shutdown() -> void:
 		if is_instance_valid(l):
 			l.free()
 	_omni_pool.clear()
+	if _horizon_skirt != null and is_instance_valid(_horizon_skirt):
+		if _horizon_skirt.get_parent() == self:
+			remove_child(_horizon_skirt)
+		_horizon_skirt.free()
+	_horizon_skirt = null
 	_last_lamp_xforms.clear()
 	_global_props_dirty = false
 
@@ -361,6 +372,7 @@ func update_player_position(local_pos: Vector3) -> void:
 		origin_rebased.emit(origin_chunk_offset)
 
 	_last_player_local_pos = rebased_pos
+	_update_horizon_skirt()
 	var sort_cell: Vector2i = Vector2i(int(floor(_last_player_local_pos.x / 25.0)), int(floor(_last_player_local_pos.z / 25.0)))
 	if sort_cell != _last_prop_sort_cell:
 		_last_prop_sort_cell = sort_cell
@@ -644,9 +656,46 @@ func _build_chunk_geometry_payload(data: Dictionary) -> Dictionary:
 		buildings, heights, Vector3.ZERO, GeoProjection.CHUNK_SIZE_M, weekday, minute_of_day, is_holiday
 	)
 	var building_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(bldg_res.get("mesh_buffers", {}), true)
-	var impostor_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(bldg_res.get("impostor_buffers", {}), false)
-	if impostor_arrays.is_empty():
-		impostor_arrays = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("impostor_buffers", {}), false)
+	var bldg_imp: Dictionary = bldg_res.get("impostor_buffers", {})
+	var terr_imp: Dictionary = terrain_res.get("impostor_buffers", {})
+	var merged_verts: PackedVector3Array = (bldg_imp.get("verts", PackedVector3Array()) as PackedVector3Array).duplicate()
+	var merged_normals: PackedVector3Array = (bldg_imp.get("normals", PackedVector3Array()) as PackedVector3Array).duplicate()
+	var merged_uvs: PackedVector2Array = (bldg_imp.get("uvs", PackedVector2Array()) as PackedVector2Array).duplicate()
+	var merged_uv2s: PackedVector2Array = (bldg_imp.get("uv2s", PackedVector2Array()) as PackedVector2Array).duplicate()
+	var merged_colors: PackedColorArray = (bldg_imp.get("colors", PackedColorArray()) as PackedColorArray).duplicate()
+	var merged_indices: PackedInt32Array = (bldg_imp.get("indices", PackedInt32Array()) as PackedInt32Array).duplicate()
+	if merged_uv2s.size() < merged_verts.size():
+		var old_sz: int = merged_uv2s.size()
+		merged_uv2s.resize(merged_verts.size())
+		for i: int in range(old_sz, merged_verts.size()):
+			merged_uv2s[i] = Vector2.ZERO
+
+	var t_verts: PackedVector3Array = terr_imp.get("verts", PackedVector3Array()) as PackedVector3Array
+	if not t_verts.is_empty():
+		var v_offset: int = merged_verts.size()
+		merged_verts.append_array(t_verts)
+		merged_normals.append_array(terr_imp.get("normals", PackedVector3Array()) as PackedVector3Array)
+		merged_uvs.append_array(terr_imp.get("uvs", PackedVector2Array()) as PackedVector2Array)
+		merged_colors.append_array(terr_imp.get("colors", PackedColorArray()) as PackedColorArray)
+		var t_uv2s: PackedVector2Array = PackedVector2Array()
+		t_uv2s.resize(t_verts.size())
+		t_uv2s.fill(Vector2(3.5, 0.0))
+		merged_uv2s.append_array(t_uv2s)
+		var t_indices: PackedInt32Array = terr_imp.get("indices", PackedInt32Array()) as PackedInt32Array
+		var idx_start: int = merged_indices.size()
+		merged_indices.resize(idx_start + t_indices.size())
+		for i: int in range(t_indices.size()):
+			merged_indices[idx_start + i] = t_indices[i] + v_offset
+
+	var merged_imp: Dictionary = {
+		"verts": merged_verts,
+		"normals": merged_normals,
+		"uvs": merged_uvs,
+		"uv2s": merged_uv2s,
+		"colors": merged_colors,
+		"indices": merged_indices,
+	}
+	var impostor_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(merged_imp, true)
 
 	var bldg_cols: Array = bldg_res.get("colliders", [])
 	var props: Dictionary = _sample_street_props(roads, bldg_cols, heights)
@@ -1989,6 +2038,97 @@ func get_parked_car_blips_relative(local_pos: Vector3, max_radius_m: float = 105
 			if rel.length_squared() <= max_sq:
 				out.append(rel)
 	return out
+
+
+func get_parked_car_positions() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for c_v: Variant in _chunks.keys():
+		var c: Vector2i = c_v as Vector2i
+		var d: Dictionary = _chunks[c]
+		if int(d.get("state", ChunkState.UNLOADED)) != ChunkState.ACTIVE:
+			continue
+		var cars: Array = d.get("car_transforms", []) as Array
+		if cars.is_empty():
+			continue
+		var c_origin: Vector3 = GeoProjection.chunk_origin_enu(c, origin_chunk_offset)
+		for xf_v: Variant in cars:
+			if xf_v is Transform3D:
+				out.append(c_origin + (xf_v as Transform3D).origin)
+	return out
+
+
+func _update_horizon_skirt() -> void:
+	if _horizon_skirt == null or not is_instance_valid(_horizon_skirt):
+		_horizon_skirt = MeshInstance3D.new()
+		_horizon_skirt.name = "DistantHorizonSkirt"
+		_horizon_skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+		const SEGMENTS: int = 12
+		const R_INNER: float = 420.0
+		const R_OUTER: float = 1150.0
+		const Y_LEVEL: float = -0.85
+		const PLAIN_COLOR: Color = Color(0.76, 0.86, 0.72, 1.0)
+
+		var verts: PackedVector3Array = PackedVector3Array()
+		var normals: PackedVector3Array = PackedVector3Array()
+		var colors: PackedColorArray = PackedColorArray()
+		var uvs: PackedVector2Array = PackedVector2Array()
+		var indices: PackedInt32Array = PackedInt32Array()
+
+		verts.resize(SEGMENTS * 2)
+		normals.resize(SEGMENTS * 2)
+		colors.resize(SEGMENTS * 2)
+		uvs.resize(SEGMENTS * 2)
+		indices.resize(SEGMENTS * 6)
+
+		for i: int in range(SEGMENTS):
+			var a: float = (float(i) / float(SEGMENTS)) * TAU
+			var ca: float = cos(a)
+			var sa: float = sin(a)
+			var base_v: int = i * 2
+			verts[base_v] = Vector3(ca * R_INNER, Y_LEVEL, sa * R_INNER)
+			verts[base_v + 1] = Vector3(ca * R_OUTER, Y_LEVEL, sa * R_OUTER)
+			normals[base_v] = Vector3.UP
+			normals[base_v + 1] = Vector3.UP
+			colors[base_v] = PLAIN_COLOR
+			colors[base_v + 1] = PLAIN_COLOR
+			uvs[base_v] = Vector2(0.24, 0.76)
+			uvs[base_v + 1] = Vector2(0.24, 0.76)
+
+			var next_v: int = ((i + 1) % SEGMENTS) * 2
+			var base_idx: int = i * 6
+			indices[base_idx] = base_v
+			indices[base_idx + 1] = next_v
+			indices[base_idx + 2] = next_v + 1
+			indices[base_idx + 3] = base_v
+			indices[base_idx + 4] = next_v + 1
+			indices[base_idx + 5] = base_v + 1
+
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_COLOR] = colors
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		arrays[Mesh.ARRAY_INDEX] = indices
+
+		var mesh: ArrayMesh = ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		_horizon_skirt.mesh = mesh
+
+		if material_library != null and material_library.road_terrain_mat != null:
+			_horizon_skirt.material_override = material_library.road_terrain_mat
+		else:
+			var mat: StandardMaterial3D = StandardMaterial3D.new()
+			mat.vertex_color_use_as_albedo = true
+			mat.roughness = 0.95
+			_horizon_skirt.material_override = mat
+
+		add_child(_horizon_skirt)
+
+	var snap_x: float = roundf(_last_player_local_pos.x / 100.0) * 100.0
+	var snap_z: float = roundf(_last_player_local_pos.z / 100.0) * 100.0
+	_horizon_skirt.position = Vector3(snap_x, 0.0, snap_z)
 
 
 func get_surface_type_at(local_pos: Vector3) -> int:

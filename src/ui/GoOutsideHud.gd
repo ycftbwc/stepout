@@ -91,6 +91,7 @@ var _search_status_label: Label
 var _lat_edit: LineEdit
 var _lon_edit: LineEdit
 var _offline_check: CheckButton
+var _online_tiles_check: CheckButton
 var _date_edit: LineEdit
 var _hour_spin: SpinBox
 var _minute_spin: SpinBox
@@ -187,15 +188,21 @@ func set_modal_visible(show_modal: bool) -> void:
 	if _modal_panel != null:
 		_modal_panel.visible = show_modal
 		if show_modal and _world_map != null:
-			_world_map.tiles_enabled = not (_offline_check != null and _offline_check.button_pressed)
+			_world_map.tiles_enabled = (_online_tiles_check != null and _online_tiles_check.button_pressed) and not (_offline_check != null and _offline_check.button_pressed)
 			_world_map.center_on(_active_lat, _active_lon)
 			_world_map.set_pin(_active_lat, _active_lon)
-			_world_map.request_visible_tiles()
+			if _world_map.tiles_enabled:
+				_world_map.request_visible_tiles()
 		if not show_modal and is_inside_tree() and get_viewport() != null:
 			var focus_owner: Control = get_viewport().gui_get_focus_owner()
 			if focus_owner != null:
 				focus_owner.release_focus()
 		modal_toggled.emit(show_modal)
+
+
+func set_offline_adana_vectors(data: Dictionary) -> void:
+	if _world_map != null:
+		_world_map.set_adana_vectors(data)
 
 
 func set_status(unix_utc: int, weather_label: String, temp_c: float, is_offline: bool) -> void:
@@ -1049,6 +1056,7 @@ func _build_ui() -> void:
 
 	# Interactive OpenStreetMap World Map
 	_world_map = OsmWorldMapWidget.new()
+	_world_map.tiles_enabled = false
 	_world_map.custom_minimum_size = Vector2(580.0, 195.0)
 	_world_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_world_map.coordinate_picked.connect(_sync_pin_to_edits)
@@ -1160,10 +1168,22 @@ func _build_ui() -> void:
 	_offline_check.button_pressed = false
 	_offline_check.toggled.connect(func(on: bool) -> void:
 		if _world_map != null:
-			_world_map.tiles_enabled = not on
-			_world_map.request_visible_tiles()
+			_world_map.tiles_enabled = not on and (_online_tiles_check != null and _online_tiles_check.button_pressed)
+			if _world_map.tiles_enabled:
+				_world_map.request_visible_tiles()
 	)
 	net_row.add_child(_offline_check)
+
+	_online_tiles_check = CheckButton.new()
+	_online_tiles_check.text = "Online Map Tiles"
+	_online_tiles_check.button_pressed = false
+	_online_tiles_check.toggled.connect(func(on: bool) -> void:
+		if _world_map != null:
+			_world_map.tiles_enabled = on and not (_offline_check != null and _offline_check.button_pressed)
+			if _world_map.tiles_enabled:
+				_world_map.request_visible_tiles()
+	)
+	net_row.add_child(_online_tiles_check)
 
 	_weather_check = CheckButton.new()
 	_weather_check.text = "Optional Weather"

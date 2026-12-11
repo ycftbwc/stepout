@@ -440,4 +440,44 @@ func test_osm_world_map_widget_pick_zoom_and_zero_orphans() -> void:
 	assert_float(float(picked["lat"])).is_equal_approx(w.pin_lat, 0.01)
 	assert_float(float(picked["lon"])).is_equal_approx(w.pin_lon, 0.01)
 
+	# Verify set_adana_vectors ingests RegionalPackReader's PackedVector2Array format cleanly
+	w.set_adana_vectors({
+		"roads": [{"pts": PackedVector2Array([Vector2(36.99, 35.33), Vector2(36.995, 35.335)]), "cls": "primary"}],
+		"water": [PackedVector2Array([Vector2(36.98, 35.33), Vector2(36.985, 35.332), Vector2(36.982, 35.336)])],
+		"parks": [PackedVector2Array([Vector2(36.99, 35.32), Vector2(36.992, 35.32), Vector2(36.992, 35.324)])],
+	})
+	assert_int(w._adana_roads.size()).is_equal(1)
+	assert_int(w._adana_water.size()).is_equal(1)
+	assert_int(w._adana_parks.size()).is_equal(1)
+
 	w.free()
+
+
+func test_player_controller_animation_states_and_triggers() -> void:
+	var player: PlayerController = PlayerController.new()
+	player._ready()
+
+	# Jump triggers JUMP_AIR state cleanly
+	player.set_scripted_input(Vector2.ZERO, false, true, false)
+	player.step_movement(0.05, 0.0)
+	assert_int(player.state).is_equal(PlayerController.MoveState.JUMP_AIR)
+
+	# Touch down to floor and verify crouch + animation triggers
+	player.position = Vector3.ZERO
+	player.velocity = Vector3.ZERO
+	player.trigger_hard_fall_landing(5.0)
+	player.set_scripted_input(Vector2.ZERO, false, false, true)
+	player.step_movement(0.05, 0.0)
+	assert_bool(player.is_crouching()).is_true()
+
+	var atk: Dictionary = player.trigger_attack()
+	assert_bool(bool(atk.get("fired", false))).is_true()
+	assert_float(player._attack_anim_timer).is_greater(0.0)
+
+	player.trigger_interact_anim()
+	assert_float(player._interact_anim_timer).is_greater(0.0)
+
+	player.trigger_hit_anim()
+	assert_float(player._hit_anim_timer).is_greater(0.0)
+
+	player.free()

@@ -197,3 +197,53 @@ func test_set_time_utc_and_hud_defaults() -> void:
 	assert_bool(hud.has_signal("time_changed_requested")).is_true()
 
 	hud.free()
+
+
+func test_adana_wgs84_roundtrip_and_offline_map_vectors() -> void:
+	var reader: RegionalPackReader = RegionalPackReader.new()
+	var districts: Array = [
+		[36.9914, 35.3308], # Seyhan / Taskopru
+		[37.0420, 35.2850], # Cukurova
+		[37.0015, 35.3580], # Yuregir
+		[37.0260, 35.3890], # Saricam
+		[36.7740, 35.3740], # Karatas
+		[37.0200, 35.8100], # Ceyhan
+		[37.4500, 35.8100], # Kozan
+		[37.2600, 35.0600], # Karaisali
+	]
+	for d_v: Variant in districts:
+		var d: Array = d_v as Array
+		var lat: float = float(d[0])
+		var lon: float = float(d[1])
+		var w: Vector2 = reader.wgs84_to_adana_world(lat, lon)
+		var back: Dictionary = reader.adana_world_to_wgs84(w.x, w.y)
+		assert_float(absf(float(back.get("lat", 0.0)) - lat)).is_less(0.0001)
+		assert_float(absf(float(back.get("lon", 0.0)) - lon)).is_less(0.0001)
+
+	if reader.load_pack():
+		var vecs: Dictionary = reader.extract_offline_map_vectors()
+		var roads: Array = vecs.get("roads", []) as Array
+		var water: Array = vecs.get("water", []) as Array
+		var parks: Array = vecs.get("parks", []) as Array
+		assert_int(roads.size()).is_greater(0)
+		assert_int(water.size()).is_greater(0)
+		assert_int(parks.size()).is_greater(0)
+
+
+func test_go_outside_live_location_context_taskopru_and_cukurova() -> void:
+	var coords: Array = [
+		[36.9860, 35.3350], # Taskopru
+		[37.0420, 35.2850], # Cukurova
+	]
+	for c_v: Variant in coords:
+		var c: Array = c_v as Array
+		var lat: float = float(c[0])
+		var lon: float = float(c[1])
+		var ctrl: GoOutsideController = GoOutsideController.new()
+		ctrl.configure_location(lat, lon, 1718452800, true, false)
+		var ctx: Dictionary = ctrl.get_live_location_context(ctrl.doorstep_local_pos)
+		assert_float(absf(float(ctx.get("lat", 0.0)) - lat)).is_less_equal(0.002)
+		assert_float(absf(float(ctx.get("lon", 0.0)) - lon)).is_less_equal(0.002)
+		assert_float(absf(ctrl.current_lat_deg - lat)).is_less_equal(0.002)
+		assert_float(absf(ctrl.current_lon_deg - lon)).is_less_equal(0.002)
+		ctrl.free()

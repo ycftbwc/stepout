@@ -35,17 +35,29 @@ const STAND_HEIGHT: float = 1.75
 const CROUCH_HEIGHT: float = 1.1
 const CAPSULE_RADIUS: float = 0.35
 
-const ANIM_IDLE: Array[StringName] = [&"Idle", &"Idle_Loop"]
-const ANIM_WALK: Array[StringName] = [&"Walk", &"Walk_Loop"]
-const ANIM_RUN: Array[StringName] = [&"Jog_Fwd", &"Jog_Fwd_Loop"]
-const ANIM_SPRINT: Array[StringName] = [&"Sprint", &"Sprint_Loop"]
-const ANIM_CROUCH_FWD: Array[StringName] = [&"Crouch_Fwd", &"Crouch_Fwd_Loop"]
-const ANIM_CROUCH_IDLE: Array[StringName] = [&"Crouch_Idle", &"Crouch_Idle_Loop"]
-const ANIM_JUMP: Array[StringName] = [&"Jump", &"Jump_Loop"]
+const ANIM_IDLE: Array[StringName] = [&"Idle_Loop", &"Idle"]
+const ANIM_WALK: Array[StringName] = [&"Walk_Loop", &"Walk"]
+const ANIM_RUN: Array[StringName] = [&"Jog_Fwd_Loop", &"Jog_Fwd"]
+const ANIM_SPRINT: Array[StringName] = [&"Sprint_Loop", &"Sprint"]
+const ANIM_CROUCH_FWD: Array[StringName] = [&"Crouch_Fwd_Loop", &"Crouch_Fwd"]
+const ANIM_CROUCH_IDLE: Array[StringName] = [&"Crouch_Idle_Loop", &"Crouch_Idle"]
+const ANIM_JUMP_START: Array[StringName] = [&"Jump_Start"]
+const ANIM_JUMP: Array[StringName] = [&"Jump_Loop", &"Jump"]
+const ANIM_JUMP_LAND: Array[StringName] = [&"Jump_Land"]
 const ANIM_VAULT: Array[StringName] = [&"Jump_Start"]
-const ANIM_SWIM_FWD: Array[StringName] = [&"Swim_Fwd", &"Swim_Fwd_Loop"]
-const ANIM_SWIM_IDLE: Array[StringName] = [&"Swim_Idle", &"Swim_Idle_Loop"]
-const ANIM_STUMBLE: Array[StringName] = [&"Death01", &"Idle", &"Idle_Loop"]
+const ANIM_SWIM_FWD: Array[StringName] = [&"Swim_Fwd_Loop", &"Swim_Fwd"]
+const ANIM_SWIM_IDLE: Array[StringName] = [&"Swim_Idle_Loop", &"Swim_Idle"]
+const ANIM_STUMBLE: Array[StringName] = [&"Death01", &"Idle_Loop", &"Idle"]
+const ANIM_PUNCH_JAB: Array[StringName] = [&"Punch_Jab"]
+const ANIM_PUNCH_CROSS: Array[StringName] = [&"Punch_Cross"]
+const ANIM_SWORD_ATTACK: Array[StringName] = [&"Sword_Attack"]
+const ANIM_PISTOL_SHOOT: Array[StringName] = [&"Pistol_Shoot"]
+const ANIM_PISTOL_IDLE: Array[StringName] = [&"Pistol_Idle_Loop"]
+const ANIM_SITTING_IDLE: Array[StringName] = [&"Sitting_Idle_Loop"]
+const ANIM_INTERACT: Array[StringName] = [&"Interact"]
+const ANIM_HIT_CHEST: Array[StringName] = [&"Hit_Chest"]
+const ANIM_DEATH: Array[StringName] = [&"Death01"]
+const ANIM_DRIVING: Array[StringName] = [&"Driving_Loop"]
 
 @export var max_stamina: float = 100.0
 @export var water_level_m: float = -0.5
@@ -132,6 +144,11 @@ var landed_impact_speed: float = 0.0
 
 var _attack_cooldown: float = 0.0
 var _attack_anim_timer: float = 0.0
+var _jump_start_timer: float = 0.0
+var _land_anim_timer: float = 0.0
+var _interact_anim_timer: float = 0.0
+var _hit_anim_timer: float = 0.0
+var _punch_toggle: bool = false
 var _attack_player: AudioStreamPlayer
 var _punch_wav: AudioStreamWAV
 var _pipe_wav: AudioStreamWAV
@@ -149,6 +166,11 @@ func enter_vehicle_seat() -> void:
 	visible = false
 	if _collision_shape != null:
 		_collision_shape.disabled = true
+	if _anim_player != null:
+		var drv_anim: StringName = _pick_anim(ANIM_DRIVING)
+		if not drv_anim.is_empty():
+			_current_anim = drv_anim
+			_anim_player.play(drv_anim, 0.12, 1.0)
 
 
 func exit_vehicle_seat(exit_pos: Vector3) -> void:
@@ -162,6 +184,7 @@ func exit_vehicle_seat(exit_pos: Vector3) -> void:
 	floor_safety_y = exit_pos.y - 0.5
 	velocity = Vector3.ZERO
 	state = MoveState.IDLE
+	_current_anim = &""
 
 
 func _get_pos() -> Vector3:
@@ -183,7 +206,19 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_attack_cooldown = maxf(0.0, _attack_cooldown - delta)
 	_attack_anim_timer = maxf(0.0, _attack_anim_timer - delta)
+	_jump_start_timer = maxf(0.0, _jump_start_timer - delta)
+	_land_anim_timer = maxf(0.0, _land_anim_timer - delta)
+	_interact_anim_timer = maxf(0.0, _interact_anim_timer - delta)
+	_hit_anim_timer = maxf(0.0, _hit_anim_timer - delta)
 	_animate_rig(delta)
+
+
+func trigger_interact_anim() -> void:
+	_interact_anim_timer = 0.45
+
+
+func trigger_hit_anim() -> void:
+	_hit_anim_timer = 0.35
 
 
 func _physics_process(delta: float) -> void:
@@ -334,6 +369,8 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 			_play_landing_impact(-_last_air_vy)
 		_land_squash = clampf(-_last_air_vy / 10.0, 0.08, 0.26)
 		landing_dip = _land_squash
+		_land_anim_timer = 0.22
+		_jump_start_timer = 0.0
 
 	var can_sprint: bool = (not exhausted) and want_sprint and move_input.length() > 0.1 and not want_crouch and not want_walk_mod and on_floor_now
 	_update_stamina(can_sprint, delta)
@@ -386,6 +423,8 @@ func step_movement(delta: float, p_camera_yaw_rad: float = 0.0) -> void:
 		on_floor_now = false
 		_jump_buffer_timer = 0.0
 		_coyote_timer = 0.0
+		_jump_start_timer = 0.22
+		_land_anim_timer = 0.0
 	elif on_floor_now:
 		if is_inside_tree():
 			velocity.y = -0.2
@@ -601,37 +640,66 @@ func _update_skeletal_anim(horiz_speed: float) -> void:
 	var target_anim: StringName = &""
 	var play_speed: float = 1.0
 
-	match state:
-		MoveState.IDLE:
-			target_anim = _pick_anim(ANIM_IDLE)
-		MoveState.WALK:
-			target_anim = _pick_anim(ANIM_WALK)
-			play_speed = clampf(horiz_speed / WALK_SPEED, 0.8, 1.3)
-		MoveState.RUN:
-			target_anim = _pick_anim(ANIM_RUN)
-			play_speed = clampf(horiz_speed / RUN_SPEED, 0.85, 1.3)
-		MoveState.SPRINT:
-			target_anim = _pick_anim(ANIM_SPRINT)
-			play_speed = clampf(horiz_speed / SPRINT_SPEED, 0.9, 1.35)
-		MoveState.CROUCH:
-			if horiz_speed > 0.35:
-				target_anim = _pick_anim(ANIM_CROUCH_FWD)
-				play_speed = clampf(horiz_speed / CROUCH_SPEED, 0.8, 1.25)
-			else:
-				target_anim = _pick_anim(ANIM_CROUCH_IDLE)
-		MoveState.JUMP_AIR:
-			target_anim = _pick_anim(ANIM_JUMP)
-		MoveState.VAULT_CLIMB:
-			target_anim = _pick_anim(ANIM_VAULT)
-			play_speed = 1.4
-		MoveState.SWIM:
-			if horiz_speed > 0.35:
-				target_anim = _pick_anim(ANIM_SWIM_FWD)
-			else:
-				target_anim = _pick_anim(ANIM_SWIM_IDLE)
-		MoveState.STUMBLE_RAGDOLL:
-			target_anim = _pick_anim(ANIM_STUMBLE)
-			play_speed = 0.8
+	if _hit_anim_timer > 0.0:
+		target_anim = _pick_anim(ANIM_DEATH if state == MoveState.STUMBLE_RAGDOLL else ANIM_HIT_CHEST)
+		play_speed = 1.15
+	elif _attack_anim_timer > 0.0:
+		match weapon_slot:
+			1:
+				target_anim = _pick_anim(ANIM_SWORD_ATTACK)
+				play_speed = 1.35
+			2:
+				target_anim = _pick_anim(ANIM_PISTOL_SHOOT)
+				play_speed = 1.4
+			_:
+				target_anim = _pick_anim(ANIM_PUNCH_CROSS if _punch_toggle else ANIM_PUNCH_JAB)
+				play_speed = 1.35
+	elif _interact_anim_timer > 0.0:
+		target_anim = _pick_anim(ANIM_INTERACT)
+		play_speed = 1.2
+	elif is_sitting:
+		target_anim = _pick_anim(ANIM_SITTING_IDLE)
+	elif _jump_start_timer > 0.0:
+		target_anim = _pick_anim(ANIM_JUMP_START)
+		play_speed = 1.25
+	elif _land_anim_timer > 0.0 and state != MoveState.JUMP_AIR:
+		target_anim = _pick_anim(ANIM_JUMP_LAND)
+		play_speed = 1.25
+	else:
+		match state:
+			MoveState.IDLE:
+				if weapon_slot == 2:
+					target_anim = _pick_anim(ANIM_PISTOL_IDLE)
+				else:
+					target_anim = _pick_anim(ANIM_IDLE)
+			MoveState.WALK:
+				target_anim = _pick_anim(ANIM_WALK)
+				play_speed = clampf(horiz_speed / WALK_SPEED, 0.8, 1.3)
+			MoveState.RUN:
+				target_anim = _pick_anim(ANIM_RUN)
+				play_speed = clampf(horiz_speed / RUN_SPEED, 0.85, 1.3)
+			MoveState.SPRINT:
+				target_anim = _pick_anim(ANIM_SPRINT)
+				play_speed = clampf(horiz_speed / SPRINT_SPEED, 0.9, 1.35)
+			MoveState.CROUCH:
+				if horiz_speed > 0.35:
+					target_anim = _pick_anim(ANIM_CROUCH_FWD)
+					play_speed = clampf(horiz_speed / CROUCH_SPEED, 0.8, 1.25)
+				else:
+					target_anim = _pick_anim(ANIM_CROUCH_IDLE)
+			MoveState.JUMP_AIR:
+				target_anim = _pick_anim(ANIM_JUMP)
+			MoveState.VAULT_CLIMB:
+				target_anim = _pick_anim(ANIM_VAULT)
+				play_speed = 1.4
+			MoveState.SWIM:
+				if horiz_speed > 0.35:
+					target_anim = _pick_anim(ANIM_SWIM_FWD)
+				else:
+					target_anim = _pick_anim(ANIM_SWIM_IDLE)
+			MoveState.STUMBLE_RAGDOLL:
+				target_anim = _pick_anim(ANIM_STUMBLE)
+				play_speed = 0.8
 
 	if target_anim.is_empty():
 		return
@@ -774,6 +842,25 @@ func _animate_procedural_rig(delta: float, horiz_speed: float, blend: float) -> 
 			target_shin_l = -0.75
 			target_thigh_r = -0.25
 			target_shin_r = -0.45
+
+	if _attack_anim_timer > 0.0:
+		var atk_p: float = sin(clampf(_attack_anim_timer / 0.22, 0.0, 1.0) * PI)
+		if weapon_slot == 2:
+			target_arm_r_x = -1.35 - atk_p * 0.25
+			target_forearm_r = 0.12
+		elif weapon_slot == 1:
+			target_arm_r_x = -1.15 * atk_p
+			target_torso_yaw += 0.35 * atk_p
+			target_forearm_r = 0.25
+		else:
+			if _punch_toggle:
+				target_arm_l_x = -1.45 * atk_p
+				target_forearm_l = 0.15
+				target_torso_yaw -= 0.28 * atk_p
+			else:
+				target_arm_r_x = -1.45 * atk_p
+				target_forearm_r = 0.15
+				target_torso_yaw += 0.28 * atk_p
 
 	_hips_pivot.position.x = lerpf(_hips_pivot.position.x, target_hips_x, blend)
 	_hips_pivot.position.y = lerpf(_hips_pivot.position.y, target_hips_y, blend)
@@ -1377,6 +1464,8 @@ func trigger_attack() -> Dictionary:
 			atk_dmg = 18.0
 			wav = _punch_wav
 	_attack_anim_timer = 0.22
+	if weapon_slot == 0:
+		_punch_toggle = not _punch_toggle
 	if _attack_player != null and wav != null and is_inside_tree():
 		_attack_player.stream = wav
 		_attack_player.play()

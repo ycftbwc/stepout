@@ -6,13 +6,22 @@ const FLOOR_HEIGHT_M: float = 3.0
 const GABLE_RIDGE_HEIGHT_M: float = 2.0
 
 const FACADE_SWATCHES: Array[Color] = [
-	Color(0.769, 0.725, 0.659, 1.0), # #C4B9A8 plaster
-	Color(0.780, 0.769, 0.737, 1.0), # #C7C4BC stucco
-	Color(0.702, 0.482, 0.404, 1.0), # #B37B67 brick
-	Color(0.620, 0.427, 0.357, 1.0), # #9E6D5B terracotta
-	Color(0.620, 0.651, 0.678, 1.0), # #9EA6AD concrete
-	Color(0.490, 0.518, 0.545, 1.0), # #7D848B slate
-	Color(0.549, 0.447, 0.345, 1.0), # #8C7258 timber
+	Color(0.922, 0.878, 0.796, 1.0), # warm cream
+	Color(0.898, 0.733, 0.588, 1.0), # apricot stucco
+	Color(0.737, 0.427, 0.329, 1.0), # terracotta rust
+	Color(0.808, 0.620, 0.604, 1.0), # dusty rose
+	Color(0.855, 0.816, 0.737, 1.0), # travertine
+	Color(0.725, 0.745, 0.635, 1.0), # pale olive plaster
+	Color(0.749, 0.761, 0.753, 1.0), # coastal limestone grey
+	Color(0.478, 0.533, 0.588, 1.0), # slate blue-grey
+	Color(0.824, 0.659, 0.369, 1.0), # mustard ochre
+	Color(0.835, 0.745, 0.608, 1.0), # sandy sandstone
+	Color(0.588, 0.400, 0.322, 1.0), # brick brown
+	Color(0.412, 0.545, 0.569, 1.0), # modern reflective glass teal-grey
+	Color(0.933, 0.922, 0.894, 1.0), # whitewashed plaster
+	Color(0.678, 0.624, 0.569, 1.0), # taupe
+	Color(0.784, 0.678, 0.549, 1.0), # warm ochre-beige
+	Color(0.616, 0.643, 0.667, 1.0), # weathered concrete
 ]
 
 
@@ -188,8 +197,9 @@ static func build_chunk_buildings_buffers(
 		var hvac_uv2: Vector2 = Vector2(2.0 + bldg_seed, 0.0)
 		var base_rgb: Color = _resolve_building_color(b, osm_id)
 		var bay_width_m: float = 2.6 + (float(abs(osm_id) % 13) / 12.0) * 1.2
+		var floor_h: float = 2.8 + (float(abs(osm_id) % 7) / 6.0) * 0.75
 
-		_append_building_walls(fp, wall_base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices, bay_width_m)
+		_append_building_walls(fp, wall_base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices, bay_width_m, floor_h)
 
 		# Deep grounded foundation plinth flush below facade (min_base_y - 2.2 up to wall_base_y + 0.03)
 		if height_m >= 3.5 or (max_base_y - min_base_y) > 0.12:
@@ -237,9 +247,30 @@ static func build_chunk_buildings_buffers(
 						hvac_uv2,
 						verts, normals, uvs, uv2s, colors, indices
 					)
+				if abs(osm_id) % 3 == 0:
+					var solar_tank_col: Color = Color(0.84, 0.86, 0.88, 0.95)
+					var solar_panel_col: Color = Color(0.14, 0.20, 0.34, 0.95)
+					var solar_offset: Vector2 = -ux * (half_ext.x * 0.22) + uy * (half_ext.y * 0.26)
+					_append_oriented_box(
+						Vector3(center_xz.x + solar_offset.x, wall_base_y + height_m + 0.78, center_xz.y + solar_offset.y),
+						Vector3(1.2, 0.42, 0.42),
+						yaw,
+						solar_tank_col,
+						hvac_uv2,
+						verts, normals, uvs, uv2s, colors, indices
+					)
+					var panel_offset: Vector2 = solar_offset + uy * 0.65
+					_append_oriented_box(
+						Vector3(center_xz.x + panel_offset.x, wall_base_y + height_m + 0.38, center_xz.y + panel_offset.y),
+						Vector3(1.3, 0.14, 0.95),
+						yaw,
+						solar_panel_col,
+						roof_uv2,
+						verts, normals, uvs, uv2s, colors, indices
+					)
 
 		# Upper-floor balcony slabs (>= 2 levels) along longest straight exterior wall
-		var levels: int = int(floor(height_m / FLOOR_HEIGHT_M))
+		var levels: int = int(floor(height_m / floor_h))
 		if levels >= 2 and height_m >= 6.0:
 			var b_best_len: float = 0.0
 			var b_best_mid: Vector2 = center_xz
@@ -262,7 +293,7 @@ static func build_chunk_buildings_buffers(
 				var max_balc: int = mini(levels - 1, 2)
 				for lvl: int in range(1, max_balc + 1):
 					_append_oriented_box(
-						Vector3(balc_pos.x, wall_base_y + float(lvl) * FLOOR_HEIGHT_M, balc_pos.y),
+						Vector3(balc_pos.x, wall_base_y + float(lvl) * floor_h, balc_pos.y),
 						Vector3(balc_w, 0.22, 1.05),
 						b_best_yaw,
 						balc_col,
@@ -288,7 +319,14 @@ static func build_chunk_buildings_buffers(
 					best_n = Vector2(ed.y, -ed.x).normalized()
 					best_yaw = atan2(ed.y, ed.x)
 			if best_len >= 3.0:
-				var awning_col: Color = Color(0.612, 0.290, 0.231, 0.95) if (abs(osm_id) % 2 == 0) else Color(0.231, 0.431, 0.424, 0.95)
+				var awning_palette: Array[Color] = [
+					Color(0.545, 0.173, 0.196, 0.95), # burgundy
+					Color(0.165, 0.435, 0.424, 0.95), # teal
+					Color(0.180, 0.310, 0.545, 0.95), # cobalt
+					Color(0.376, 0.447, 0.235, 0.95), # olive
+					Color(0.769, 0.541, 0.165, 0.95), # saffron
+				]
+				var awning_col: Color = awning_palette[abs(osm_id) % awning_palette.size()]
 				var awning_pos: Vector2 = best_mid + best_n * 0.55
 				var awning_w: float = clampf(best_len * 0.52, 2.2, 6.5)
 				_append_oriented_box(
@@ -519,10 +557,11 @@ static func _append_building_walls(
 	uv2s: PackedVector2Array,
 	colors: PackedColorArray,
 	indices: PackedInt32Array,
-	bay_width_m: float = 3.0
+	bay_width_m: float = 3.0,
+	floor_h: float = FLOOR_HEIGHT_M
 ) -> void:
 	var n: int = fp.size()
-	var floors_v: float = maxf(1.0, roundf(height_m / FLOOR_HEIGHT_M))
+	var floors_v: float = maxf(1.0, roundf(height_m / floor_h))
 	var col_bot: Color = Color(rgb.r, rgb.g, rgb.b, 0.55)
 	var col_top: Color = Color(rgb.r, rgb.g, rgb.b, 1.0)
 
@@ -808,8 +847,8 @@ static func _resolve_building_color(b: Dictionary, osm_id: int) -> Color:
 	var h_jitter: float = (float(abs(osm_id) % 17) / 16.0 - 0.5) * 0.04
 	var v_jitter: float = (float((abs(osm_id) / 17) % 11) / 10.0 - 0.5) * 0.10
 	var h: float = fposmod(raw_col.h + h_jitter, 1.0)
-	var s: float = minf(raw_col.s, 0.38)
-	var v: float = clampf(raw_col.v + v_jitter, 0.22, 0.82)
+	var s: float = minf(raw_col.s, 0.54)
+	var v: float = clampf(raw_col.v + v_jitter, 0.24, 0.90)
 	return Color.from_hsv(h, s, v, 1.0)
 
 

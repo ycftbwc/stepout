@@ -239,3 +239,54 @@ func test_chunk_streamer_palms_signals_landmarks_and_car_mesh_zero_orphans() -> 
 
 	streamer.shutdown()
 	streamer.free()
+
+
+func test_chunk_streamer_ring1_impostors_keep_terrain_buffers_with_buildings() -> void:
+	var mat_lib: MaterialLibrary = MaterialLibrary.new()
+	var streamer: ChunkStreamer = ChunkStreamer.new()
+	streamer.use_threads = false
+	streamer.material_library = mat_lib
+	streamer.commit_budget_usec = 1000000
+
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	heights.resize(1089)
+	heights.fill(0.0)
+	var sample_data: Dictionary = {
+		"heights": heights,
+		"buildings": [{
+			"id": 101,
+			"height_m": 12.0,
+			"footprint_enu": PackedVector2Array([
+				Vector2(20.0, 20.0), Vector2(36.0, 20.0), Vector2(36.0, 36.0), Vector2(20.0, 36.0)
+			]),
+		}],
+		"roads": [],
+		"parks": [],
+		"water_polys": [],
+	}
+	var built: Dictionary = streamer._build_chunk_geometry_payload(sample_data)
+	var imp_arrays: Array = built.get("impostor_arrays", []) as Array
+	assert_int(imp_arrays.size()).is_equal(Mesh.ARRAY_MAX)
+	var imp_verts: PackedVector3Array = imp_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	# Both building impostor (24 verts) and 5x5 terrain impostor (25 verts) must be preserved
+	assert_int(imp_verts.size()).is_greater_equal(40)
+
+	streamer.shutdown()
+	streamer.free()
+
+
+func test_traffic_and_pedestrian_sim_pools_and_zero_orphans() -> void:
+	var sim: TrafficAndPedestrianSim = TrafficAndPedestrianSim.new()
+	var segs: Array[Dictionary] = [{
+		"p0": Vector3(0.0, 0.0, 0.0),
+		"p1": Vector3(80.0, 0.0, 0.0),
+		"half_w": 3.5,
+	}]
+	sim.rebuild_paths(segs, Callable())
+	sim.step(0.05, Vector3(10.0, 0.0, 10.0))
+
+	assert_int(sim.get_child_count()).is_greater(0)
+	sim.shutdown()
+	assert_int(sim.get_child_count()).is_equal(0)
+
+	sim.free()

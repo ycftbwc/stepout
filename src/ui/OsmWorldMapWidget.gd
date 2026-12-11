@@ -20,7 +20,13 @@ var pin_lon: float = 35.3308
 var has_pin: bool = true
 var player_lat: float = 36.9914
 var player_lon: float = 35.3308
-var tiles_enabled: bool = true
+var tiles_enabled: bool = false
+
+var _adana_roads: Array[Dictionary] = []
+var _adana_water: Array[Dictionary] = []
+var _adana_parks: Array[Dictionary] = []
+var _adana_districts: Array[Dictionary] = []
+var _has_custom_adana_vectors: bool = false
 
 var _http_slots: Array[HTTPRequest] = []
 var _inflight: Dictionary = {}
@@ -40,10 +46,12 @@ const CONTINENTS: Array[Dictionary] = [
 		"name": "North America",
 		"pts": [
 			Vector2(70.0, -165.0), Vector2(68.0, -135.0), Vector2(60.0, -95.0),
-			Vector2(52.0, -56.0), Vector2(44.0, -64.0), Vector2(30.0, -81.0),
-			Vector2(25.0, -80.0), Vector2(28.0, -96.0), Vector2(20.0, -96.0),
-			Vector2(15.0, -84.0), Vector2(8.0, -78.0), Vector2(14.0, -92.0),
-			Vector2(23.0, -106.0), Vector2(32.0, -117.0), Vector2(48.0, -125.0),
+			Vector2(52.0, -56.0), Vector2(44.0, -64.0), Vector2(41.0, -70.0),
+			Vector2(35.0, -75.0), Vector2(30.0, -81.0), Vector2(25.0, -80.0),
+			Vector2(28.0, -83.0), Vector2(29.0, -95.0), Vector2(20.0, -96.0),
+			Vector2(21.0, -87.0), Vector2(15.0, -84.0), Vector2(8.0, -78.0),
+			Vector2(14.0, -92.0), Vector2(23.0, -106.0), Vector2(32.0, -117.0),
+			Vector2(38.0, -123.0), Vector2(48.0, -125.0), Vector2(58.0, -137.0),
 			Vector2(60.0, -150.0), Vector2(65.0, -168.0)
 		]
 	},
@@ -62,10 +70,41 @@ const CONTINENTS: Array[Dictionary] = [
 		"pts": [
 			Vector2(36.0, -9.0), Vector2(43.0, -9.0), Vector2(44.0, -2.0),
 			Vector2(48.0, -5.0), Vector2(51.0, 2.0), Vector2(54.0, 8.0),
-			Vector2(58.0, 6.0), Vector2(70.0, 20.0), Vector2(69.0, 32.0),
+			Vector2(57.0, 9.0), Vector2(58.0, 6.0), Vector2(63.0, 5.0),
+			Vector2(70.0, 20.0), Vector2(71.0, 28.0), Vector2(69.0, 32.0),
 			Vector2(60.0, 30.0), Vector2(55.0, 21.0), Vector2(46.0, 30.0),
-			Vector2(41.0, 29.0), Vector2(38.0, 24.0), Vector2(40.0, 18.0),
-			Vector2(44.0, 12.0), Vector2(41.0, 9.0), Vector2(37.0, -2.0)
+			Vector2(45.0, 36.0), Vector2(41.5, 29.0), Vector2(40.5, 26.2),
+			Vector2(38.0, 24.0), Vector2(36.8, 22.5), Vector2(39.0, 20.0),
+			Vector2(42.0, 19.0), Vector2(45.5, 13.8), Vector2(42.0, 15.0),
+			Vector2(38.2, 15.6), Vector2(40.5, 14.0), Vector2(44.4, 8.9),
+			Vector2(43.3, 5.4), Vector2(41.4, 2.2), Vector2(36.7, -4.4)
+		]
+	},
+	{
+		"name": "Great Britain",
+		"pts": [
+			Vector2(50.1, -5.5), Vector2(51.5, 1.4), Vector2(53.5, 0.1),
+			Vector2(57.5, -1.8), Vector2(58.6, -3.1), Vector2(55.0, -5.0),
+			Vector2(53.4, -3.1), Vector2(51.4, -3.2)
+		]
+	},
+	{
+		"name": "Anatolia",
+		"pts": [
+			Vector2(41.2, 29.1), Vector2(41.6, 32.3), Vector2(42.0, 35.1),
+			Vector2(41.0, 37.9), Vector2(41.5, 41.5), Vector2(39.7, 44.5),
+			Vector2(37.2, 44.8), Vector2(36.8, 41.2), Vector2(36.8, 38.0),
+			Vector2(36.1, 36.1), Vector2(36.6, 35.5), Vector2(36.8, 34.6),
+			Vector2(36.1, 33.6), Vector2(36.9, 30.7), Vector2(36.2, 29.6),
+			Vector2(37.0, 27.4), Vector2(38.4, 27.1), Vector2(39.5, 26.1),
+			Vector2(40.4, 26.7)
+		]
+	},
+	{
+		"name": "Cyprus",
+		"pts": [
+			Vector2(35.1, 32.3), Vector2(35.3, 33.4), Vector2(35.7, 34.6),
+			Vector2(34.9, 34.0), Vector2(34.6, 33.0), Vector2(34.7, 32.4)
 		]
 	},
 	{
@@ -82,14 +121,16 @@ const CONTINENTS: Array[Dictionary] = [
 	{
 		"name": "Asia",
 		"pts": [
-			Vector2(41.0, 29.0), Vector2(42.0, 41.0), Vector2(47.0, 48.0),
+			Vector2(41.5, 41.5), Vector2(43.0, 47.0), Vector2(47.0, 48.0),
 			Vector2(55.0, 60.0), Vector2(70.0, 70.0), Vector2(73.0, 110.0),
 			Vector2(68.0, 170.0), Vector2(60.0, 165.0), Vector2(52.0, 141.0),
 			Vector2(40.0, 129.0), Vector2(35.0, 129.0), Vector2(31.0, 122.0),
 			Vector2(22.0, 114.0), Vector2(10.0, 106.0), Vector2(2.0, 103.0),
 			Vector2(16.0, 96.0), Vector2(22.0, 91.0), Vector2(8.0, 77.0),
 			Vector2(23.0, 68.0), Vector2(25.0, 57.0), Vector2(29.0, 48.0),
-			Vector2(36.0, 36.0), Vector2(36.0, 27.0)
+			Vector2(26.0, 50.0), Vector2(13.0, 45.0), Vector2(28.0, 35.0),
+			Vector2(33.0, 35.0), Vector2(36.1, 36.1), Vector2(36.8, 38.0),
+			Vector2(36.8, 41.2), Vector2(37.2, 44.8), Vector2(39.7, 44.5)
 		]
 	},
 	{
@@ -113,17 +154,116 @@ const SEYHAN_RIVER_PTS: Array[Vector2] = [
 	Vector2(36.950, 35.318)
 ]
 
+const FALLBACK_SEYHAN_LAKE_POLY: Array[Vector2] = [
+	Vector2(37.037, 35.316),
+	Vector2(37.048, 35.308),
+	Vector2(37.065, 35.310),
+	Vector2(37.082, 35.324),
+	Vector2(37.078, 35.344),
+	Vector2(37.058, 35.350),
+	Vector2(37.042, 35.342),
+	Vector2(37.036, 35.332)
+]
+
+const FALLBACK_ADANA_PARKS: Array[Dictionary] = [
+	{
+		"name": "Merkez Park",
+		"pts": [
+			Vector2(37.003, 35.328), Vector2(37.003, 35.335),
+			Vector2(36.993, 35.334), Vector2(36.993, 35.327)
+		]
+	},
+	{
+		"name": "Ataturk Park",
+		"pts": [
+			Vector2(36.993, 35.321), Vector2(36.993, 35.326),
+			Vector2(36.988, 35.326), Vector2(36.988, 35.321)
+		]
+	}
+]
+
+const FALLBACK_ADANA_ROADS: Array[Dictionary] = [
+	{
+		"name": "D400",
+		"class": "trunk",
+		"pts": [
+			Vector2(36.985, 35.245), Vector2(36.989, 35.285),
+			Vector2(36.991, 35.325), Vector2(36.990, 35.355),
+			Vector2(36.986, 35.395)
+		]
+	},
+	{
+		"name": "O-52",
+		"class": "motorway",
+		"pts": [
+			Vector2(37.022, 35.240), Vector2(37.032, 35.290),
+			Vector2(37.036, 35.335), Vector2(37.028, 35.390)
+		]
+	},
+	{
+		"name": "Turgut Ozal Blv.",
+		"class": "primary",
+		"pts": [
+			Vector2(37.040, 35.265), Vector2(37.041, 35.295),
+			Vector2(37.039, 35.325)
+		]
+	},
+	{
+		"name": "Barajyolu",
+		"class": "primary",
+		"pts": [
+			Vector2(36.992, 35.322), Vector2(37.015, 35.324),
+			Vector2(37.038, 35.326)
+		]
+	},
+	{
+		"name": "Ataturk Cd.",
+		"class": "primary",
+		"pts": [
+			Vector2(36.984, 35.324), Vector2(36.995, 35.325),
+			Vector2(37.005, 35.326)
+		]
+	},
+	{
+		"name": "Inonu Cd.",
+		"class": "secondary",
+		"pts": [
+			Vector2(36.986, 35.312), Vector2(36.987, 35.326),
+			Vector2(36.987, 35.336)
+		]
+	},
+	{
+		"name": "Taskopru",
+		"class": "secondary",
+		"pts": [
+			Vector2(36.986, 35.331), Vector2(36.986, 35.338)
+		]
+	}
+]
+
 const CITY_PINS: Array[Dictionary] = [
 	{"name": "Adana", "lat": 36.9914, "lon": 35.3308, "min_z": 2},
-	{"name": "Seyhan", "lat": 36.9950, "lon": 35.3050, "min_z": 10},
-	{"name": "Cukurova", "lat": 37.0400, "lon": 35.2800, "min_z": 10},
-	{"name": "Yuregir", "lat": 36.9850, "lon": 35.3650, "min_z": 10},
-	{"name": "Saricam", "lat": 37.0250, "lon": 35.3750, "min_z": 10},
+	{"name": "Seyhan", "lat": 36.9950, "lon": 35.3050, "min_z": 8},
+	{"name": "Cukurova", "lat": 37.0400, "lon": 35.2800, "min_z": 8},
+	{"name": "Yuregir", "lat": 36.9850, "lon": 35.3650, "min_z": 8},
+	{"name": "Saricam", "lat": 37.0250, "lon": 35.3750, "min_z": 8},
+	{"name": "Cukurova Univ.", "lat": 37.0580, "lon": 35.3550, "min_z": 11},
+	{"name": "Sakirpasa", "lat": 36.9820, "lon": 35.2800, "min_z": 11},
+	{"name": "Barajyolu", "lat": 37.0180, "lon": 35.3240, "min_z": 12},
+	{"name": "Gazipasa", "lat": 36.9980, "lon": 35.3230, "min_z": 12},
+	{"name": "Seyhan Dam", "lat": 37.0550, "lon": 35.3300, "min_z": 10},
 	{"name": "Istanbul", "lat": 41.0082, "lon": 28.9784, "min_z": 2},
-	{"name": "Paris", "lat": 48.8566, "lon": 2.3522, "min_z": 2},
+	{"name": "Ankara", "lat": 39.9334, "lon": 32.8597, "min_z": 4},
+	{"name": "Izmir", "lat": 38.4237, "lon": 27.1428, "min_z": 5},
 	{"name": "London", "lat": 51.5074, "lon": -0.1278, "min_z": 2},
+	{"name": "Paris", "lat": 48.8566, "lon": 2.3522, "min_z": 2},
+	{"name": "Berlin", "lat": 52.5200, "lon": 13.4050, "min_z": 3},
+	{"name": "Rome", "lat": 41.9028, "lon": 12.4964, "min_z": 3},
+	{"name": "Cairo", "lat": 30.0444, "lon": 31.2357, "min_z": 3},
+	{"name": "Dubai", "lat": 25.2048, "lon": 55.2708, "min_z": 3},
 	{"name": "New York", "lat": 40.7128, "lon": -74.0060, "min_z": 2},
-	{"name": "Tokyo", "lat": 35.6762, "lon": 139.6503, "min_z": 2}
+	{"name": "Tokyo", "lat": 35.6762, "lon": 139.6503, "min_z": 2},
+	{"name": "Sydney", "lat": -33.8688, "lon": 151.2093, "min_z": 2}
 ]
 
 
@@ -213,6 +353,82 @@ func set_pin(lat: float, lon: float) -> void:
 func set_player_location(lat: float, lon: float) -> void:
 	player_lat = clampf(lat, -85.0, 85.0)
 	player_lon = fposmod(lon + 180.0, 360.0) - 180.0
+	queue_redraw()
+
+
+func _to_vec2_packed(raw: Variant) -> PackedVector2Array:
+	if raw is PackedVector2Array:
+		return raw as PackedVector2Array
+	var out := PackedVector2Array()
+	if raw is Array:
+		for pt: Variant in (raw as Array):
+			if pt is Vector2:
+				out.append(pt as Vector2)
+	return out
+
+
+func _pts_bbox(pts: PackedVector2Array) -> Rect2:
+	if pts.is_empty():
+		return Rect2()
+	var min_v: Vector2 = pts[0]
+	var max_v: Vector2 = pts[0]
+	for p: Vector2 in pts:
+		min_v.x = minf(min_v.x, p.x)
+		min_v.y = minf(min_v.y, p.y)
+		max_v.x = maxf(max_v.x, p.x)
+		max_v.y = maxf(max_v.y, p.y)
+	return Rect2(min_v, max_v - min_v)
+
+
+func set_adana_vectors(data: Dictionary) -> void:
+	_adana_roads.clear()
+	_adana_water.clear()
+	_adana_parks.clear()
+	_adana_districts.clear()
+
+	var roads_raw: Variant = data.get("roads", [])
+	if roads_raw is Array:
+		for r: Variant in (roads_raw as Array):
+			if r is Dictionary:
+				var rd: Dictionary = r as Dictionary
+				var pts: PackedVector2Array = _to_vec2_packed(rd.get("pts", PackedVector2Array()))
+				if pts.size() >= 2:
+					var cls_s: String = str(rd.get("cls", rd.get("class", "residential"))).to_lower()
+					_adana_roads.append({"pts": pts, "cls": cls_s, "bbox": _pts_bbox(pts)})
+
+	var water_raw: Variant = data.get("water", [])
+	if water_raw is Array:
+		for w: Variant in (water_raw as Array):
+			var wpts: PackedVector2Array
+			var is_poly: bool = true
+			if w is Dictionary:
+				var wd: Dictionary = w as Dictionary
+				wpts = _to_vec2_packed(wd.get("pts", PackedVector2Array()))
+				is_poly = bool(wd.get("is_poly", wpts.size() >= 3))
+			else:
+				wpts = _to_vec2_packed(w)
+				is_poly = wpts.size() >= 3
+			if wpts.size() >= 2:
+				_adana_water.append({"pts": wpts, "is_poly": is_poly, "bbox": _pts_bbox(wpts)})
+
+	var parks_raw: Variant = data.get("parks", [])
+	if parks_raw is Array:
+		for p: Variant in (parks_raw as Array):
+			var ppts: PackedVector2Array = _to_vec2_packed((p as Dictionary).get("pts", PackedVector2Array()) if p is Dictionary else p)
+			if ppts.size() >= 3:
+				_adana_parks.append({"pts": ppts, "bbox": _pts_bbox(ppts)})
+
+	var dist_raw: Variant = data.get("districts", [])
+	if dist_raw is Array:
+		for d: Variant in (dist_raw as Array):
+			if d is Dictionary:
+				_adana_districts.append(d)
+
+	_has_custom_adana_vectors = (
+		not _adana_roads.is_empty()
+		or not _adana_water.is_empty()
+		or not _adana_parks.is_empty()
+	)
 	queue_redraw()
 
 
@@ -453,19 +669,9 @@ func _draw() -> void:
 				var tile_screen_pos: Vector2 = Vector2(float(tx_raw) * TILE_SIZE, float(ty) * TILE_SIZE) - min_px
 				draw_texture_rect(tex, Rect2(tile_screen_pos, Vector2(TILE_SIZE, TILE_SIZE)), false, Color(1.0, 1.0, 1.0, 0.95))
 
-	# Adana offline pack boundary (36.955..37.050, 35.248..35.382)
-	var adana_nw: Vector2 = latlon_to_screen(37.050, 35.248)
-	var adana_se: Vector2 = latlon_to_screen(36.955, 35.382)
-	var adana_rect := Rect2(adana_nw, adana_se - adana_nw)
-	draw_rect(adana_rect, Color(1.0, 0.72, 0.2, 0.08), true)
-	draw_rect(adana_rect, Color(1.0, 0.72, 0.2, 0.75), false, 1.5)
-
-	# Seyhan River polyline
-	var river_pts := PackedVector2Array()
-	for rpt in SEYHAN_RIVER_PTS:
-		river_pts.append(latlon_to_screen(rpt.x, rpt.y))
-	if river_pts.size() >= 2:
-		draw_polyline(river_pts, Color(0.22, 0.65, 0.92, 0.85), 2.5, true)
+	# Adana offline vector layers (parks, water, roads, districts)
+	if zoom >= 8:
+		_draw_adana_vectors()
 
 	# City/District pins
 	var font: Font = ThemeDB.fallback_font
@@ -477,6 +683,20 @@ func _draw() -> void:
 			continue
 		draw_circle(sp, 3.0, Color(0.85, 0.92, 1.0, 0.85))
 		draw_string(font, sp + Vector2(6.0, 4.0), str(cpin["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.90, 0.95, 1.0, 0.9))
+
+	if zoom >= 8 and zoom <= 16 and not _adana_districts.is_empty():
+		for dist in _adana_districts:
+			var d_min_z: int = int(dist.get("min_z", 8))
+			if zoom < d_min_z:
+				continue
+			var d_lat: float = float(dist.get("lat", 0.0))
+			var d_lon: float = float(dist.get("lon", 0.0))
+			var d_sp: Vector2 = latlon_to_screen(d_lat, d_lon)
+			if d_sp.x < -40.0 or d_sp.x > size.x + 40.0 or d_sp.y < -20.0 or d_sp.y > size.y + 20.0:
+				continue
+			var d_name: String = str(dist.get("name", ""))
+			if not d_name.is_empty():
+				draw_string(font, d_sp + Vector2(6.0, 4.0), d_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.9))
 
 	# Player marker (cyan)
 	var player_sp: Vector2 = latlon_to_screen(player_lat, player_lon)
@@ -499,3 +719,108 @@ func _draw() -> void:
 	draw_rect(pill_rect, Color(0.04, 0.08, 0.14, 0.82), true)
 	draw_rect(pill_rect, Color(0.3, 0.48, 0.65, 0.6), false, 1.0)
 	draw_string(font, pill_rect.position + Vector2(8.0, 15.0), status_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.95))
+
+
+func _draw_adana_vectors() -> void:
+	var park_col := Color("#1E4D36")
+	var water_col := Color("#184C75")
+	var col_major := Color("#F0A840")
+	var col_mid := Color("#DCE4EC")
+	var col_minor := Color("#5D768E")
+
+	if not _has_custom_adana_vectors:
+		# Built-in fallback Adana arterial skeleton on frame 0
+		for park in FALLBACK_ADANA_PARKS:
+			var p_poly := PackedVector2Array()
+			var p_pts: Array = park["pts"]
+			for pt in p_pts:
+				p_poly.append(latlon_to_screen(pt.x, pt.y))
+			if p_poly.size() >= 3:
+				draw_colored_polygon(p_poly, park_col)
+
+		var lake_poly := PackedVector2Array()
+		for lpt in FALLBACK_SEYHAN_LAKE_POLY:
+			lake_poly.append(latlon_to_screen(lpt.x, lpt.y))
+		if lake_poly.size() >= 3:
+			draw_colored_polygon(lake_poly, water_col)
+
+		var river_pts := PackedVector2Array()
+		for rpt in SEYHAN_RIVER_PTS:
+			river_pts.append(latlon_to_screen(rpt.x, rpt.y))
+		if river_pts.size() >= 2:
+			draw_polyline(river_pts, water_col, maxf(2.5, float(zoom - 7) * 0.8), true)
+
+		for road in FALLBACK_ADANA_ROADS:
+			var r_pts: Array = road["pts"]
+			var r_poly := PackedVector2Array()
+			for pt in r_pts:
+				r_poly.append(latlon_to_screen(pt.x, pt.y))
+			if r_poly.size() < 2:
+				continue
+			var r_class: String = str(road.get("class", "primary"))
+			var r_col: Color = col_major if (r_class == "motorway" or r_class == "trunk") else col_mid
+			var r_width: float = 2.4 if (r_class == "motorway" or r_class == "trunk") else 1.7
+			draw_polyline(r_poly, r_col, r_width, true)
+		return
+
+	# Custom extracted Adana offline vectors (culled to visible viewport lat/lon rect)
+	var nw_ll: Vector2 = screen_to_latlon(Vector2(-32.0, -32.0))
+	var se_ll: Vector2 = screen_to_latlon(size + Vector2(32.0, 32.0))
+	var min_vis_lat: float = minf(nw_ll.x, se_ll.x)
+	var max_vis_lat: float = maxf(nw_ll.x, se_ll.x)
+	var min_vis_lon: float = minf(nw_ll.y, se_ll.y)
+	var max_vis_lon: float = maxf(nw_ll.y, se_ll.y)
+	var vis_rect := Rect2(min_vis_lat, min_vis_lon, maxf(0.0001, max_vis_lat - min_vis_lat), maxf(0.0001, max_vis_lon - min_vis_lon))
+
+	for park: Dictionary in _adana_parks:
+		var bbox: Rect2 = park.get("bbox", Rect2()) as Rect2
+		if not vis_rect.intersects(bbox):
+			continue
+		var p_pts: PackedVector2Array = park.get("pts", PackedVector2Array()) as PackedVector2Array
+		if p_pts.size() < 3:
+			continue
+		var p_poly := PackedVector2Array()
+		p_poly.resize(p_pts.size())
+		for i: int in range(p_pts.size()):
+			var pt: Vector2 = p_pts[i]
+			p_poly[i] = latlon_to_screen(pt.x, pt.y)
+		draw_colored_polygon(p_poly, park_col)
+
+	for water: Dictionary in _adana_water:
+		var bbox: Rect2 = water.get("bbox", Rect2()) as Rect2
+		if not vis_rect.intersects(bbox):
+			continue
+		var w_pts: PackedVector2Array = water.get("pts", PackedVector2Array()) as PackedVector2Array
+		if w_pts.size() < 2:
+			continue
+		var w_poly := PackedVector2Array()
+		w_poly.resize(w_pts.size())
+		for i: int in range(w_pts.size()):
+			var pt: Vector2 = w_pts[i]
+			w_poly[i] = latlon_to_screen(pt.x, pt.y)
+		var is_poly: bool = bool(water.get("is_poly", w_poly.size() >= 3))
+		if is_poly and w_poly.size() >= 3:
+			draw_colored_polygon(w_poly, water_col)
+		elif w_poly.size() >= 2:
+			draw_polyline(w_poly, water_col, maxf(2.0, float(zoom - 7) * 0.7), true)
+
+	for road: Dictionary in _adana_roads:
+		var r_class: String = str(road.get("cls", road.get("class", "residential")))
+		var is_major: bool = r_class == "motorway" or r_class == "motorway_link" or r_class == "trunk" or r_class == "trunk_link"
+		var is_mid: bool = r_class == "primary" or r_class == "primary_link" or r_class == "secondary" or r_class == "secondary_link" or r_class == "tertiary"
+		if not is_major and not is_mid and zoom < 12:
+			continue
+		var bbox: Rect2 = road.get("bbox", Rect2()) as Rect2
+		if not vis_rect.intersects(bbox):
+			continue
+		var r_pts: PackedVector2Array = road.get("pts", PackedVector2Array()) as PackedVector2Array
+		if r_pts.size() < 2:
+			continue
+		var r_poly := PackedVector2Array()
+		r_poly.resize(r_pts.size())
+		for i: int in range(r_pts.size()):
+			var pt: Vector2 = r_pts[i]
+			r_poly[i] = latlon_to_screen(pt.x, pt.y)
+		var r_col: Color = col_major if is_major else (col_mid if is_mid else col_minor)
+		var r_width: float = 2.4 if is_major else (1.7 if is_mid else 1.1)
+		draw_polyline(r_poly, r_col, r_width, true)

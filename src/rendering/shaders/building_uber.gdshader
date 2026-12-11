@@ -75,13 +75,15 @@ void fragment() {
 	float height_ao = mix(0.84, 1.0, COLOR.a);
 	float eave_ao = 1.0 - smoothstep(0.93, 1.0, COLOR.a) * 0.18 * (1.0 - is_roof);
 	float base_plinth = is_ground * (1.0 - is_door_bay) * (1.0 - is_roof) * (1.0 - win_mask) * (1.0 - smoothstep(0.08, 0.18, UV.y));
-	vec3 warm_tint = mix(vec3(1.05, 0.99, 0.90), vec3(0.96, 0.92, 0.86), v_bldg_seed);
+	vec3 warm_tint = mix(vec3(1.06, 0.99, 0.89), vec3(0.95, 0.92, 0.87), v_bldg_seed);
 	float micro_contrast = 1.0;
 	if (u_detail_level > 0.5) {
 		micro_contrast = 0.97 + 0.06 * fract(sin(dot(floor(UV * 10.0), vec2(12.9898, 78.233))) * 43758.5453);
 	}
-	vec3 base_albedo = tex.rgb * mix(vec3(1.0), COLOR.rgb, 0.55) * mix(1.0, 0.92, v_wear) * height_ao * eave_ao * micro_contrast;
-	base_albedo *= mix(vec3(1.0), warm_tint, (1.0 - is_roof) * (1.0 - win_mask) * 0.65);
+	float color_strength = mix(0.78, 0.55, win_mask);
+	vec3 base_albedo = tex.rgb * mix(vec3(1.0), COLOR.rgb, color_strength) * mix(1.0, 0.92, v_wear) * height_ao * eave_ao * micro_contrast;
+	base_albedo *= mix(vec3(1.0), warm_tint, (1.0 - is_roof) * (1.0 - win_mask) * 0.70);
+	base_albedo *= mix(vec3(1.0), vec3(0.96, 0.94, 0.91), is_roof * 0.45);
 	base_albedo = mix(base_albedo, vec3(0.30, 0.29, 0.28), base_plinth * 0.65);
 	vec3 sky_tinted = mix(base_albedo, base_albedo * vec3(0.88, 0.95, 1.05), win_mask * 0.28);
 

@@ -374,9 +374,11 @@ func _worker_load_location(
 			if w_text.strip_edges().begins_with("{"):
 				weather = OpenMeteoClient.parse_hourly_json(w_text, hour_idx)
 
+	var target_chunk_xz: Vector2 = Vector2(100.0, 100.0)
 	if use_adana_pack:
 		var wp: Vector2 = _regional_pack.wgs84_to_adana_world(lat_deg, lon_deg)
 		adana_sp_chunk = Vector2i(floori(wp.x / GeoProjection.CHUNK_SIZE_M), floori(wp.y / GeoProjection.CHUNK_SIZE_M))
+		target_chunk_xz = wp - Vector2(float(adana_sp_chunk.x) * GeoProjection.CHUNK_SIZE_M, float(adana_sp_chunk.y) * GeoProjection.CHUNK_SIZE_M)
 		adana_base_elev = _regional_pack.sample_world_elev_m(float(adana_sp_chunk.x) * 200.0 + 100.0, float(adana_sp_chunk.y) * 200.0 + 100.0)
 		proj = GeoProjection.new(_regional_pack.anchor_lat, _regional_pack.anchor_lon, adana_base_elev)
 		var seen_ids: Dictionary = {}
@@ -606,7 +608,8 @@ func _worker_load_location(
 
 	var spawn_xz: Vector2 = _find_safe_doorstep_xz_from(
 		new_buildings.get(Vector2i.ZERO, []) as Array,
-		new_roads.get(Vector2i.ZERO, []) as Array
+		new_roads.get(Vector2i.ZERO, []) as Array,
+		target_chunk_xz
 	)
 	var ground_y: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, spawn_xz.x, spawn_xz.y, Vector3.ZERO)
 	var doorstep: Vector3 = Vector3(spawn_xz.x, ground_y + TerrainMeshBuilder.ROAD_Y_OFFSET_M + 0.05, spawn_xz.y)
@@ -998,48 +1001,62 @@ func _bucket_elements_into_chunks(
 				(out_r[key] as Array).append(r_copy)
 
 	for pk_v: Variant in raw_parks:
-		var pk: Dictionary = (pk_v as Dictionary).duplicate()
+		var pk: Dictionary = pk_v as Dictionary
 		var fp: PackedVector2Array = pk.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
 		if fp.size() < 3:
 			continue
-		var centroid: Vector2 = Vector2.ZERO
+		var pmin: Vector2 = Vector2(INF, INF)
+		var pmax: Vector2 = Vector2(-INF, -INF)
 		for p: Vector2 in fp:
-			centroid += p + shift
-		centroid /= float(fp.size())
-		var cx: int = floori(centroid.x / GeoProjection.CHUNK_SIZE_M)
-		var cz: int = floori(centroid.y / GeoProjection.CHUNK_SIZE_M)
-		var key: Vector2i = Vector2i(cx, cz)
-		var chunk_origin: Vector2 = Vector2(float(cx) * GeoProjection.CHUNK_SIZE_M, float(cz) * GeoProjection.CHUNK_SIZE_M)
-		var local_fp: PackedVector2Array = PackedVector2Array()
-		local_fp.resize(fp.size())
-		for i: int in range(fp.size()):
-			local_fp[i] = (fp[i] + shift) - chunk_origin
-		pk["footprint_enu"] = local_fp
-		if not out_parks.has(key):
-			out_parks[key] = []
-		(out_parks[key] as Array).append(pk)
+			var sp: Vector2 = p + shift
+			pmin = pmin.min(sp)
+			pmax = pmax.max(sp)
+		var min_cx: int = floori(pmin.x / GeoProjection.CHUNK_SIZE_M)
+		var max_cx: int = floori(pmax.x / GeoProjection.CHUNK_SIZE_M)
+		var min_cz: int = floori(pmin.y / GeoProjection.CHUNK_SIZE_M)
+		var max_cz: int = floori(pmax.y / GeoProjection.CHUNK_SIZE_M)
+		for cz: int in range(min_cz, max_cz + 1):
+			for cx: int in range(min_cx, max_cx + 1):
+				var key: Vector2i = Vector2i(cx, cz)
+				var chunk_origin: Vector2 = Vector2(float(cx) * GeoProjection.CHUNK_SIZE_M, float(cz) * GeoProjection.CHUNK_SIZE_M)
+				var pk_copy: Dictionary = pk.duplicate()
+				var local_fp: PackedVector2Array = PackedVector2Array()
+				local_fp.resize(fp.size())
+				for i: int in range(fp.size()):
+					local_fp[i] = (fp[i] + shift) - chunk_origin
+				pk_copy["footprint_enu"] = local_fp
+				if not out_parks.has(key):
+					out_parks[key] = []
+				(out_parks[key] as Array).append(pk_copy)
 
 	for wt_v: Variant in raw_water:
-		var wt: Dictionary = (wt_v as Dictionary).duplicate()
+		var wt: Dictionary = wt_v as Dictionary
 		var fp: PackedVector2Array = wt.get("footprint_enu", PackedVector2Array()) as PackedVector2Array
 		if fp.size() < 3:
 			continue
-		var centroid: Vector2 = Vector2.ZERO
+		var wmin: Vector2 = Vector2(INF, INF)
+		var wmax: Vector2 = Vector2(-INF, -INF)
 		for p: Vector2 in fp:
-			centroid += p + shift
-		centroid /= float(fp.size())
-		var cx: int = floori(centroid.x / GeoProjection.CHUNK_SIZE_M)
-		var cz: int = floori(centroid.y / GeoProjection.CHUNK_SIZE_M)
-		var key: Vector2i = Vector2i(cx, cz)
-		var chunk_origin: Vector2 = Vector2(float(cx) * GeoProjection.CHUNK_SIZE_M, float(cz) * GeoProjection.CHUNK_SIZE_M)
-		var local_fp: PackedVector2Array = PackedVector2Array()
-		local_fp.resize(fp.size())
-		for i: int in range(fp.size()):
-			local_fp[i] = (fp[i] + shift) - chunk_origin
-		wt["footprint_enu"] = local_fp
-		if not out_water.has(key):
-			out_water[key] = []
-		(out_water[key] as Array).append(wt)
+			var sp: Vector2 = p + shift
+			wmin = wmin.min(sp)
+			wmax = wmax.max(sp)
+		var min_cx: int = floori(wmin.x / GeoProjection.CHUNK_SIZE_M)
+		var max_cx: int = floori(wmax.x / GeoProjection.CHUNK_SIZE_M)
+		var min_cz: int = floori(wmin.y / GeoProjection.CHUNK_SIZE_M)
+		var max_cz: int = floori(wmax.y / GeoProjection.CHUNK_SIZE_M)
+		for cz: int in range(min_cz, max_cz + 1):
+			for cx: int in range(min_cx, max_cx + 1):
+				var key: Vector2i = Vector2i(cx, cz)
+				var chunk_origin: Vector2 = Vector2(float(cx) * GeoProjection.CHUNK_SIZE_M, float(cz) * GeoProjection.CHUNK_SIZE_M)
+				var wt_copy: Dictionary = wt.duplicate()
+				var local_fp: PackedVector2Array = PackedVector2Array()
+				local_fp.resize(fp.size())
+				for i: int in range(fp.size()):
+					local_fp[i] = (fp[i] + shift) - chunk_origin
+				wt_copy["footprint_enu"] = local_fp
+				if not out_water.has(key):
+					out_water[key] = []
+				(out_water[key] as Array).append(wt_copy)
 
 
 func _generate_procedural_district(reg_id: String) -> void:
@@ -1171,7 +1188,7 @@ func _find_safe_doorstep_xz() -> Vector2:
 	return _find_safe_doorstep_xz_from(b0, r0)
 
 
-func _find_safe_doorstep_xz_from(buildings: Array, roads: Array) -> Vector2:
+func _find_safe_doorstep_xz_from(buildings: Array, roads: Array, preferred_xz: Vector2 = Vector2(100.0, 100.0)) -> Vector2:
 	var candidate: Vector2 = Vector2(96.3, 106.0)
 	var best_dist_sq: float = INF
 	for r_v: Variant in roads:
@@ -1179,7 +1196,7 @@ func _find_safe_doorstep_xz_from(buildings: Array, roads: Array) -> Vector2:
 		var pts: PackedVector2Array = r_dict.get("points_enu", PackedVector2Array()) as PackedVector2Array
 		for p: Vector2 in pts:
 			var clamped: Vector2 = Vector2(clampf(p.x, 16.0, 184.0), clampf(p.y, 16.0, 184.0))
-			var d2: float = clamped.distance_squared_to(Vector2(100.0, 100.0))
+			var d2: float = clamped.distance_squared_to(preferred_xz)
 			if d2 < best_dist_sq:
 				best_dist_sq = d2
 				candidate = clamped + Vector2(0.0, 6.0)
@@ -1188,7 +1205,7 @@ func _find_safe_doorstep_xz_from(buildings: Array, roads: Array) -> Vector2:
 		var probe: Vector2 = Vector2(clampf(candidate.x + offset_v.x, 12.0, 188.0), clampf(candidate.y + offset_v.y, 12.0, 188.0))
 		if not _is_inside_any_building_list(probe, buildings):
 			return probe
-	return Vector2(100.0, 100.0)
+	return preferred_xz
 
 
 func _is_inside_any_building_list(pt: Vector2, buildings: Array) -> bool:
@@ -1207,13 +1224,21 @@ func _is_inside_any_building_list(pt: Vector2, buildings: Array) -> bool:
 	return false
 
 
+func get_offline_adana_map_vectors() -> Dictionary:
+	if _regional_pack != null:
+		return _regional_pack.extract_offline_map_vectors()
+	return {}
+
+
 func get_live_location_context(local_pos: Vector3, origin_offset: Vector2i = Vector2i.ZERO) -> Dictionary:
 	if _gps_ref_proj == null:
 		_gps_ref_proj = GeoProjection.new(current_lat_deg, current_lon_deg, 0.0)
 	var rel_enu: Vector3 = Vector3(local_pos.x - 100.0, local_pos.y, local_pos.z - 100.0)
 	var gps: Dictionary
-	if _use_regional_pack and geo_proj != null:
-		gps = geo_proj.enu_to_wgs84(rel_enu, origin_offset + _regional_spawn_chunk)
+	if _use_regional_pack and _regional_pack != null:
+		var wx: float = local_pos.x + float(origin_offset.x + _regional_spawn_chunk.x) * GeoProjection.CHUNK_SIZE_M
+		var wz: float = local_pos.z + float(origin_offset.y + _regional_spawn_chunk.y) * GeoProjection.CHUNK_SIZE_M
+		gps = _regional_pack.adana_world_to_wgs84(wx, wz)
 	else:
 		gps = _gps_ref_proj.enu_to_wgs84(rel_enu, origin_offset)
 	var lat: float = float(gps.get("lat", current_lat_deg))
