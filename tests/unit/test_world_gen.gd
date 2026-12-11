@@ -268,8 +268,9 @@ func test_chunk_streamer_ring1_impostors_keep_terrain_buffers_with_buildings() -
 	var imp_arrays: Array = built.get("impostor_arrays", []) as Array
 	assert_int(imp_arrays.size()).is_equal(Mesh.ARRAY_MAX)
 	var imp_verts: PackedVector3Array = imp_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-	# Both building impostor (24 verts) and 5x5 terrain impostor (25 verts) must be preserved
-	assert_int(imp_verts.size()).is_greater_equal(40)
+	# Both building impostor (16 verts) and IMPOSTOR_RES x IMPOSTOR_RES terrain impostor (9 verts) must be preserved
+	var expected_min_verts: int = TerrainMeshBuilder.IMPOSTOR_RES * TerrainMeshBuilder.IMPOSTOR_RES + 16
+	assert_int(imp_verts.size()).is_greater_equal(expected_min_verts)
 
 	streamer.shutdown()
 	streamer.free()

@@ -1490,6 +1490,12 @@ func apply_damage(amount: float) -> void:
 	health = maxf(0.0, health - rem)
 
 
+func heal(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	health = minf(max_health, health + amount)
+
+
 func is_wasted() -> bool:
 	return health <= 0.0
 

@@ -491,8 +491,24 @@ func test_osm_world_map_safe_polygons_and_zoom_bounds() -> void:
 	for z: int in [4, 8, 13]:
 		w.center_on(36.9914, 35.3308, z)
 		assert_int(w.zoom).is_equal(z)
-	# Empty/degenerate polygon checks
-	w._draw_safe_polygon(PackedVector2Array([Vector2.ZERO, Vector2(10.0, 10.0)]), Color.GREEN, Color.GREEN)
+	# Empty/degenerate polygon checks via batched clipped polygon helpers
+	var clip_rect: Rect2 = Rect2(Vector2.ZERO, w.size)
+	var pts: PackedVector2Array = PackedVector2Array()
+	var cols: PackedColorArray = PackedColorArray()
+	var idxs: PackedInt32Array = PackedInt32Array()
+	assert_bool(OsmWorldMapWidget._clip_poly_to_rect(PackedVector2Array(), clip_rect).is_empty()).is_true()
+	assert_bool(OsmWorldMapWidget._clip_poly_to_rect(PackedVector2Array([Vector2.ZERO, Vector2(10.0, 10.0)]), clip_rect).is_empty()).is_true()
+	OsmWorldMapWidget._append_poly_clipped(pts, cols, idxs, PackedVector2Array(), Color.GREEN, clip_rect)
+	OsmWorldMapWidget._append_poly_clipped(pts, cols, idxs, PackedVector2Array([Vector2.ZERO, Vector2(10.0, 10.0)]), Color.GREEN, clip_rect)
+	assert_bool(pts.is_empty()).is_true()
+	assert_bool(idxs.is_empty()).is_true()
+	# Non-degenerate triangle produces clipped vertices and triangle indices
+	var tri_poly: PackedVector2Array = PackedVector2Array([Vector2(10.0, 10.0), Vector2(60.0, 10.0), Vector2(35.0, 50.0)])
+	assert_int(OsmWorldMapWidget._clip_poly_to_rect(tri_poly, clip_rect).size()).is_equal(3)
+	OsmWorldMapWidget._append_poly_clipped(pts, cols, idxs, tri_poly, Color.GREEN, clip_rect)
+	assert_int(pts.size()).is_equal(3)
+	assert_int(cols.size()).is_equal(3)
+	assert_int(idxs.size()).is_equal(3)
 	w.free()
 
 
