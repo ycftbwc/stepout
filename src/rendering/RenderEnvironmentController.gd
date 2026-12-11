@@ -71,8 +71,9 @@ func _add_open_cylinder_to_st(
 	for r: int in range(rings):
 		var v0: float = float(r) / float(rings)
 		var v1: float = float(r + 1) / float(rings)
-		var y0: float = lerpf(-half_h, half_h, v0)
-		var y1: float = lerpf(-half_h, half_h, v1)
+		# Map UV.y = 0.0 at top (+half_h) -> 1.0 at bottom (-half_h) so `- TIME` falls downward
+		var y0: float = lerpf(half_h, -half_h, v0)
+		var y1: float = lerpf(half_h, -half_h, v1)
 		for s: int in range(segments):
 			var u0: float = float(s) / float(segments)
 			var u1: float = float(s + 1) / float(segments)

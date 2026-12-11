@@ -180,9 +180,11 @@ func test_chunk_streamer_car_color_invariance_and_lamp_cleanup() -> void:
 	assert_int(mmi.multimesh.instance_count).is_equal(2)
 	mmi.free()
 
-	# Rain streaks scroll downward on CylinderMesh (UV.y 0=top -> 1=bottom => minus TIME)
+	# Rain streaks scroll downward (UV.y 0=top +half_h -> 1=bottom -half_h => minus TIME)
 	var rain_src: String = FileAccess.get_file_as_string("res://src/rendering/shaders/rain_cylinder.gdshader")
-	assert_bool(rain_src.contains("UV.y * 11.0 - TIME")).is_true()
+	assert_bool(rain_src.contains("base_uv.y * row_scale - TIME")).is_true()
+	var env_src: String = FileAccess.get_file_as_string("res://src/rendering/RenderEnvironmentController.gd")
+	assert_bool(env_src.contains("lerpf(half_h, -half_h, v0)")).is_true()
 
 	# Soft damped footsteps verify <= 0.45 peak
 	var step: AudioStreamWAV = PlayerController.create_footstep_wav()
@@ -502,6 +504,7 @@ func test_osm_world_map_safe_polygons_and_zoom_bounds() -> void:
 func test_vehicle_idle_and_sandbox_police_despawn_zero_orphans() -> void:
 	var veh: VehicleController = VehicleController.new()
 	veh.configure_vehicle(VehicleMeshFactory.VehicleType.SEDAN, Color.WHITE)
+	veh._ensure_children()
 	veh.step_physics(0.016, 0.5, 0.1, false)
 	veh._spawn_smoke(Vector3.ZERO, 0.4)
 	assert_int(veh._active_smoke_count).is_greater(0)
