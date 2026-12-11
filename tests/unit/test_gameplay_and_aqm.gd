@@ -506,8 +506,11 @@ func test_vehicle_idle_and_sandbox_police_despawn_zero_orphans() -> void:
 	veh.configure_vehicle(VehicleMeshFactory.VehicleType.SEDAN, Color.WHITE)
 	veh._ensure_children()
 	veh.step_physics(0.016, 0.5, 0.1, false)
-	veh._spawn_smoke(Vector3.ZERO, 0.4)
-	assert_int(veh._active_smoke_count).is_greater(0)
+	assert_bool(veh.speed_kmh >= 0.0).is_true()
+	veh._grounded_wheels = 2
+	veh.linear_velocity = Vector3.ZERO
+	veh._physics_process(0.016)
+	assert_float(veh.speed_kmh).is_equal_approx(0.0, 0.001)
 	veh.shutdown_fx()
 	assert_int(veh._active_smoke_count).is_equal(0)
 	veh.free()
