@@ -37,6 +37,8 @@ func _setup_environment() -> void:
 
 	var sky: Sky = Sky.new()
 	sky.sky_material = _sky_material
+	sky.radiance_size = Sky.RADIANCE_SIZE_32
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
@@ -169,16 +171,24 @@ func apply_preset(preset_index: int) -> void:
 
 	if world_environment != null and world_environment.environment != null:
 		var env: Environment = world_environment.environment
-		env.adjustment_enabled = (preset_index >= 1) and (_lut_tex != null)
 		if preset_index <= 0:
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+			env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+			env.adjustment_enabled = false
 			env.fog_depth_begin = 58.0
 			_base_fog_end = 180.0
-		elif preset_index == 1:
-			env.fog_depth_begin = 72.0
-			_base_fog_end = 220.0
 		else:
-			env.fog_depth_begin = 85.0
-			_base_fog_end = 260.0
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+			env.reflected_light_source = Environment.REFLECTION_SOURCE_BG
+			env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+			env.adjustment_enabled = (_lut_tex != null)
+			if preset_index == 1:
+				env.fog_depth_begin = 72.0
+				_base_fog_end = 220.0
+			else:
+				env.fog_depth_begin = 85.0
+				_base_fog_end = 260.0
 		env.fog_depth_end = _base_fog_end
 
 
@@ -186,7 +196,11 @@ func update_rain_camera(cam: Camera3D, rain_intensity: float) -> void:
 	if _rain_mesh == null:
 		return
 	var clamped_rain: float = clampf(rain_intensity, 0.0, 1.0)
-	if clamped_rain <= 0.05 or cam == null:
+	if clamped_rain <= 0.05:
+		if _rain_mesh.visible:
+			_rain_mesh.visible = false
+		return
+	if cam == null:
 		_rain_mesh.visible = false
 		return
 	_rain_mesh.visible = true
@@ -260,9 +274,10 @@ func update_from_sim(
 		var env: Environment = world_environment.environment
 		env.ambient_light_sky_contribution = 0.45
 		env.ambient_light_energy = lerpf(0.46, 0.50, night_factor)
+		var ambient_col: Color = Color(0.10, 0.16, 0.30) if night_factor > 0.5 else horizon_col.lerp(sky_top_col, 0.35)
+		env.ambient_light_color = ambient_col
 		if night_factor > 0.5:
 			env.ambient_light_energy = maxf(env.ambient_light_energy, 0.34)
-			env.ambient_light_color = Color(0.10, 0.16, 0.30)
 		env.fog_light_color = horizon_col
 		var rain_fog_cap: float = lerpf(_base_fog_end, 115.0, rain_intensity)
 		env.fog_depth_end = minf(_base_fog_end, minf(rain_fog_cap, maxf(80.0, visibility_m * 0.25)))

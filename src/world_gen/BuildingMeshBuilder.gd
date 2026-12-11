@@ -1,7 +1,7 @@
 class_name BuildingMeshBuilder
 extends RefCounted
 
-const MAX_FOOTPRINT_VERTS: int = 24
+const MAX_FOOTPRINT_VERTS: int = 16
 const FLOOR_HEIGHT_M: float = 3.0
 const GABLE_RIDGE_HEIGHT_M: float = 2.0
 
@@ -158,8 +158,8 @@ static func build_chunk_buildings_buffers(
 			continue
 
 		var fp: PackedVector2Array = raw_fp
-		if fp.size() > MAX_FOOTPRINT_VERTS:
-			fp = douglas_peucker(fp, 0.5)
+		if fp.size() > 10:
+			fp = douglas_peucker(fp, 0.75)
 		if fp.size() < 3:
 			continue
 
@@ -188,6 +188,9 @@ static func build_chunk_buildings_buffers(
 		var btype_lc: String = String(b.get("building", tags_dict.get("building", "yes"))).to_lower()
 		var bname_lc: String = String(b.get("name", "")).to_lower()
 		var is_mosque: bool = (btype_lc == "mosque" or "mosque" in btype_lc or "cami" in bname_lc)
+		var base_span: float = max_base_y - min_base_y
+		if base_span <= 0.35 and not is_mosque:
+			wall_base_y = min_base_y - 0.5
 		var is_institutional: bool = is_mosque or (btype_lc in ["college", "university", "college_university", "school", "hospital", "dormitory", "library", "civic", "public", "stadium"])
 		var oh_expr: String = String(b.get("opening_hours", tags_dict.get("opening_hours", "")))
 		var open_state: int = OpeningHoursParser.evaluate(oh_expr, weekday, minute_of_day, is_holiday)
@@ -215,7 +218,7 @@ static func build_chunk_buildings_buffers(
 		_append_building_walls(fp, wall_base_y, height_m, base_rgb, wall_uv2, verts, normals, uvs, uv2s, colors, indices, bay_width_m, floor_h)
 
 		# Deep grounded foundation plinth flush below facade (min_base_y - 3.6 up to wall_base_y + 0.03)
-		if height_m >= 3.5 or (max_base_y - min_base_y) > 0.12:
+		if base_span > 0.35 or is_mosque:
 			var plinth_col: Color = Color(base_rgb.r * 0.74, base_rgb.g * 0.74, base_rgb.b * 0.74, 0.76)
 			var plinth_bottom_y: float = min_base_y - 3.6
 			var plinth_h: float = (wall_base_y + 0.03) - plinth_bottom_y
@@ -225,7 +228,7 @@ static func build_chunk_buildings_buffers(
 			)
 
 		# Perimeter parapet band on clean footprint + non-self-intersecting flat roof cap
-		if height_m >= 6.0:
+		if is_mosque or height_m >= 18.0:
 			var cornice_col: Color = Color(base_rgb.r * 0.88, base_rgb.g * 0.88, base_rgb.b * 0.88, 0.90)
 			_append_extruded_band(
 				fp, wall_base_y + height_m - 0.30, 0.30, cornice_col, roof_uv2,

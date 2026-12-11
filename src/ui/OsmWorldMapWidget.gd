@@ -26,6 +26,7 @@ var tiles_enabled: bool = false
 var _adana_roads: Array[Dictionary] = []
 var _adana_water: Array[Dictionary] = []
 var _adana_parks: Array[Dictionary] = []
+var _adana_buildings: Array[Dictionary] = []
 var _adana_districts: Array[Dictionary] = []
 var _has_custom_adana_vectors: bool = false
 
@@ -385,6 +386,7 @@ func set_adana_vectors(data: Dictionary) -> void:
 	_adana_roads.clear()
 	_adana_water.clear()
 	_adana_parks.clear()
+	_adana_buildings.clear()
 	_adana_districts.clear()
 
 	var roads_raw: Variant = data.get("roads", [])
@@ -419,6 +421,13 @@ func set_adana_vectors(data: Dictionary) -> void:
 			if ppts.size() >= 3:
 				_adana_parks.append({"pts": ppts, "bbox": _pts_bbox(ppts)})
 
+	var buildings_raw: Variant = data.get("buildings", [])
+	if buildings_raw is Array:
+		for b: Variant in (buildings_raw as Array):
+			var bpts: PackedVector2Array = _to_vec2_packed((b as Dictionary).get("pts", PackedVector2Array()) if b is Dictionary else b)
+			if bpts.size() >= 3:
+				_adana_buildings.append({"pts": bpts, "bbox": _pts_bbox(bpts)})
+
 	var dist_raw: Variant = data.get("districts", [])
 	if dist_raw is Array:
 		for d: Variant in (dist_raw as Array):
@@ -429,6 +438,7 @@ func set_adana_vectors(data: Dictionary) -> void:
 		not _adana_roads.is_empty()
 		or not _adana_water.is_empty()
 		or not _adana_parks.is_empty()
+		or not _adana_buildings.is_empty()
 	)
 	queue_redraw()
 
@@ -627,19 +637,172 @@ func _gui_input(event: InputEvent) -> void:
 				accept_event()
 
 
-func _draw_safe_polygon(spts: PackedVector2Array, fill_col: Color, outline_col: Color) -> void:
-	if spts.size() < 3:
+static func _clip_poly_to_rect(poly: PackedVector2Array, clip_rect: Rect2) -> PackedVector2Array:
+	if poly.size() < 3:
+		return PackedVector2Array()
+	var min_x: float = clip_rect.position.x
+	var max_x: float = clip_rect.position.x + clip_rect.size.x
+	var min_y: float = clip_rect.position.y
+	var max_y: float = clip_rect.position.y + clip_rect.size.y
+
+	var output: PackedVector2Array = poly
+	for edge: int in range(4):
+		if output.size() < 3:
+			return PackedVector2Array()
+		var input: PackedVector2Array = output
+		output = PackedVector2Array()
+		var prev: Vector2 = input[input.size() - 1]
+		var prev_in: bool = false
+		match edge:
+			0: prev_in = prev.x >= min_x
+			1: prev_in = prev.x <= max_x
+			2: prev_in = prev.y >= min_y
+			3: prev_in = prev.y <= max_y
+		for curr: Vector2 in input:
+			var curr_in: bool = false
+			match edge:
+				0: curr_in = curr.x >= min_x
+				1: curr_in = curr.x <= max_x
+				2: curr_in = curr.y >= min_y
+				3: curr_in = curr.y <= max_y
+			if curr_in != prev_in:
+				var d: Vector2 = curr - prev
+				var t: float = 0.0
+				match edge:
+					0: t = (min_x - prev.x) / d.x if absf(d.x) > 1e-6 else 0.0
+					1: t = (max_x - prev.x) / d.x if absf(d.x) > 1e-6 else 0.0
+					2: t = (min_y - prev.y) / d.y if absf(d.y) > 1e-6 else 0.0
+					3: t = (max_y - prev.y) / d.y if absf(d.y) > 1e-6 else 0.0
+				output.append(prev + d * clampf(t, 0.0, 1.0))
+			if curr_in:
+				output.append(curr)
+			prev = curr
+			prev_in = curr_in
+	return output
+
+
+static func _clip_segment_to_rect(a: Vector2, b: Vector2, clip_rect: Rect2) -> Array[Vector2]:
+	var min_x: float = clip_rect.position.x
+	var max_x: float = clip_rect.position.x + clip_rect.size.x
+	var min_y: float = clip_rect.position.y
+	var max_y: float = clip_rect.position.y + clip_rect.size.y
+	var dx: float = b.x - a.x
+	var dy: float = b.y - a.y
+	var t0: float = 0.0
+	var t1: float = 1.0
+	var p_arr: Array[float] = [-dx, dx, -dy, dy]
+	var q_arr: Array[float] = [a.x - min_x, max_x - a.x, a.y - min_y, max_y - a.y]
+	for i: int in range(4):
+		var p: float = p_arr[i]
+		var q: float = q_arr[i]
+		if absf(p) < 1e-6:
+			if q < 0.0:
+				return []
+		else:
+			var r: float = q / p
+			if p < 0.0:
+				if r > t1:
+					return []
+				if r > t0:
+					t0 = r
+			else:
+				if r < t0:
+					return []
+				if r < t1:
+					t1 = r
+	return [a + Vector2(dx, dy) * t0, a + Vector2(dx, dy) * t1]
+
+
+static func _append_poly_clipped(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	poly: PackedVector2Array,
+	col: Color,
+	clip_rect: Rect2
+) -> void:
+	var clipped: PackedVector2Array = _clip_poly_to_rect(poly, clip_rect)
+	if clipped.size() < 3:
 		return
-	for pt: Vector2 in spts:
-		if is_nan(pt.x) or is_nan(pt.y) or absf(pt.x) >= 32000.0 or absf(pt.y) >= 32000.0:
-			return
-	var tris: PackedInt32Array = Geometry2D.triangulate_polygon(spts)
-	if not tris.is_empty():
-		draw_colored_polygon(spts, fill_col)
-	else:
-		var closed := PackedVector2Array(spts)
-		closed.append(spts[0])
-		draw_polyline(closed, outline_col, 1.5, true)
+	var tri: PackedInt32Array = Geometry2D.triangulate_polygon(clipped)
+	if tri.is_empty():
+		return
+	var base: int = pts.size()
+	pts.append_array(clipped)
+	for _i: int in range(clipped.size()):
+		cols.append(col)
+	for tidx: int in tri:
+		idxs.append(base + tidx)
+
+
+static func _append_road_quad(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	a: Vector2,
+	b: Vector2,
+	half_w: float,
+	col: Color
+) -> void:
+	var dv: Vector2 = b - a
+	if dv.length_squared() < 1e-6:
+		return
+	var dir: Vector2 = dv.normalized()
+	var n: Vector2 = Vector2(-dir.y, dir.x) * half_w
+	var base: int = pts.size()
+	pts.append(a - n)
+	pts.append(a + n)
+	pts.append(b + n)
+	pts.append(b - n)
+	for _k: int in range(4):
+		cols.append(col)
+	idxs.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+
+
+static func _append_circle(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	center: Vector2,
+	r: float,
+	col: Color,
+	segs: int
+) -> void:
+	var base: int = pts.size()
+	pts.append(center)
+	cols.append(col)
+	for i: int in range(segs):
+		var ang: float = TAU * float(i) / float(segs)
+		pts.append(center + Vector2(cos(ang), sin(ang)) * r)
+		cols.append(col)
+	for i: int in range(segs):
+		idxs.append(base)
+		idxs.append(base + 1 + i)
+		idxs.append(base + 1 + ((i + 1) % segs))
+
+
+static func _append_ring(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	center: Vector2,
+	r_inner: float,
+	r_outer: float,
+	col: Color,
+	segs: int
+) -> void:
+	var base: int = pts.size()
+	for i: int in range(segs):
+		var ang: float = TAU * float(i) / float(segs)
+		var dir := Vector2(cos(ang), sin(ang))
+		pts.append(center + dir * r_inner)
+		cols.append(col)
+		pts.append(center + dir * r_outer)
+		cols.append(col)
+	for i: int in range(segs):
+		var i0: int = base + i * 2
+		var i1: int = base + ((i + 1) % segs) * 2
+		idxs.append_array(PackedInt32Array([i0, i0 + 1, i1 + 1, i0, i1 + 1, i1]))
 
 
 func _can_place_label(pt: Vector2, text_len: int, placed_rects: Array[Rect2]) -> bool:
@@ -657,13 +820,13 @@ func _can_place_label(pt: Vector2, text_len: int, placed_rects: Array[Rect2]) ->
 
 func _draw() -> void:
 	var rect := Rect2(Vector2.ZERO, size)
-	var bg_col: Color = Color(0.08, 0.12, 0.18) if zoom <= 11 else Color(0.11, 0.14, 0.16)
+	var bg_col: Color = Color(0.051, 0.086, 0.137) if zoom <= 11 else Color(0.063, 0.082, 0.110)
 	draw_rect(rect, bg_col, true)
 	if size.x < 24.0 or size.y < 24.0:
 		return
 
 	# Graticule gridlines
-	var grid_col := Color(0.25, 0.38, 0.50, 0.25)
+	var grid_col := Color(0.22, 0.34, 0.46, 0.20)
 	if zoom <= 6:
 		var lat_step_i: int = 30 if zoom <= 4 else 10
 		for lat_i: int in range(-60, 61, lat_step_i):
@@ -699,35 +862,7 @@ func _draw() -> void:
 			lon_v += step_deg
 			guard += 1
 
-	# World continent polygons (all at zoom <= 6; Anatolia + Cyprus at zoom 7..11)
-	var land_fill := Color("#1E3027")
-	var land_outline := Color("#355444")
-	if zoom <= 6:
-		for cont in CONTINENTS:
-			var pts_ll: Array = cont["pts"]
-			var poly := PackedVector2Array()
-			for pt in pts_ll:
-				poly.append(latlon_to_screen(pt.x, pt.y))
-			_draw_safe_polygon(poly, land_fill, land_outline)
-			if poly.size() >= 3:
-				var outline := PackedVector2Array(poly)
-				outline.append(poly[0])
-				draw_polyline(outline, land_outline, 1.5, true)
-	elif zoom >= 7 and zoom <= 11:
-		for cont in CONTINENTS:
-			var cname: String = str(cont.get("name", ""))
-			if cname == "Anatolia" or cname == "Cyprus":
-				var pts_ll: Array = cont["pts"]
-				var poly := PackedVector2Array()
-				for pt in pts_ll:
-					poly.append(latlon_to_screen(pt.x, pt.y))
-				_draw_safe_polygon(poly, land_fill, land_outline)
-				if poly.size() >= 3:
-					var outline := PackedVector2Array(poly)
-					outline.append(poly[0])
-					draw_polyline(outline, land_outline, 1.5, true)
-
-	# Cached OSM raster tiles
+	# Cached OSM raster tiles (drawn BEFORE vector overlay)
 	var center_px: Vector2 = latlon_to_pixel_f64(center_lat, center_lon, zoom)
 	var min_px: Vector2 = center_px - size * 0.5
 	var max_px: Vector2 = center_px + size * 0.5
@@ -756,14 +891,69 @@ func _draw() -> void:
 				var tile_screen_pos: Vector2 = Vector2(float(tx_raw) * TILE_SIZE, float(ty) * TILE_SIZE) - min_px
 				draw_texture_rect(tex, Rect2(tile_screen_pos, Vector2(TILE_SIZE, TILE_SIZE)), false, Color(1.0, 1.0, 1.0, 0.95))
 
-	# Adana offline vector layers (parks, water, roads, districts)
-	if zoom >= 8:
-		_draw_adana_vectors()
+	# Batched vector geometry pass
+	var pts := PackedVector2Array()
+	var cols := PackedColorArray()
+	var idxs := PackedInt32Array()
+	var clip_rect := Rect2(-4.0, -4.0, size.x + 8.0, size.y + 8.0)
 
-	# City/District pins
+	# World continent polygons (all at zoom <= 6; Anatolia + Cyprus at zoom 7..11)
+	var land_fill := Color("#161E29")
+	if zoom <= 6:
+		for cont: Dictionary in CONTINENTS:
+			var pts_ll: Array = cont["pts"]
+			var poly := PackedVector2Array()
+			poly.resize(pts_ll.size())
+			for i: int in range(pts_ll.size()):
+				var pt: Vector2 = pts_ll[i]
+				poly[i] = latlon_to_screen(pt.x, pt.y)
+			_append_poly_clipped(pts, cols, idxs, poly, land_fill, clip_rect)
+	elif zoom >= 7 and zoom <= 11:
+		for cont: Dictionary in CONTINENTS:
+			var cname: String = str(cont.get("name", ""))
+			if cname == "Anatolia" or cname == "Cyprus":
+				var pts_ll: Array = cont["pts"]
+				var poly := PackedVector2Array()
+				poly.resize(pts_ll.size())
+				for i: int in range(pts_ll.size()):
+					var pt: Vector2 = pts_ll[i]
+					poly[i] = latlon_to_screen(pt.x, pt.y)
+				_append_poly_clipped(pts, cols, idxs, poly, land_fill, clip_rect)
+
+	# Adana offline vector layers (parks, water, buildings, cased roads)
+	if zoom >= 8:
+		_append_adana_vectors_batch(pts, cols, idxs, clip_rect)
+
+	# Player directional chevron (cyan #1AE5FF matching Minimap hero triangle)
+	var player_sp: Vector2 = latlon_to_screen(player_lat, player_lon)
+	var cyan_halo := Color(0.102, 0.898, 1.0, 0.28)
+	var cyan_core := Color("#1AE5FF")
+	_append_circle(pts, cols, idxs, player_sp, 9.0, cyan_halo, 16)
+	var p_base: int = pts.size()
+	pts.append(player_sp + Vector2(0.0, -7.0))
+	pts.append(player_sp + Vector2(5.2, 5.5))
+	pts.append(player_sp + Vector2(0.0, 2.5))
+	pts.append(player_sp + Vector2(-5.2, 5.5))
+	for _k: int in range(4):
+		cols.append(cyan_core)
+	idxs.append_array(PackedInt32Array([p_base, p_base + 1, p_base + 2, p_base, p_base + 2, p_base + 3]))
+
+	# Selected pin (amber reticle)
+	if has_pin:
+		var pin_sp: Vector2 = latlon_to_screen(pin_lat, pin_lon)
+		var amber := Color(1.0, 0.75, 0.15, 1.0)
+		_append_circle(pts, cols, idxs, pin_sp, 7.0, Color(1.0, 0.75, 0.15, 0.22), 18)
+		_append_ring(pts, cols, idxs, pin_sp, 6.2, 7.8, amber, 24)
+		_append_road_quad(pts, cols, idxs, pin_sp + Vector2(-10.0, 0.0), pin_sp + Vector2(10.0, 0.0), 0.75, amber)
+		_append_road_quad(pts, cols, idxs, pin_sp + Vector2(0.0, -10.0), pin_sp + Vector2(0.0, 10.0), 0.75, amber)
+
+	if not idxs.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), idxs, pts, cols)
+
+	# City/District pins & non-overlapping labels
 	var font: Font = ThemeDB.fallback_font
 	var placed_rects: Array[Rect2] = []
-	for cpin in CITY_PINS:
+	for cpin: Dictionary in CITY_PINS:
 		if zoom < int(cpin["min_z"]):
 			continue
 		var cname: String = str(cpin["name"])
@@ -778,7 +968,7 @@ func _draw() -> void:
 			draw_string(font, label_pt, cname, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.90, 0.95, 1.0, 0.9))
 
 	if zoom >= 8 and zoom <= 16 and not _adana_districts.is_empty():
-		for dist in _adana_districts:
+		for dist: Dictionary in _adana_districts:
 			var d_min_z: int = int(dist.get("min_z", 8))
 			if zoom < d_min_z:
 				continue
@@ -793,20 +983,6 @@ func _draw() -> void:
 				if _can_place_label(d_label_pt, d_name.length(), placed_rects):
 					draw_string(font, d_label_pt, d_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.9))
 
-	# Player marker (cyan)
-	var player_sp: Vector2 = latlon_to_screen(player_lat, player_lon)
-	draw_circle(player_sp, 6.0, Color(0.1, 0.9, 1.0, 0.35))
-	draw_circle(player_sp, 3.5, Color(0.1, 0.95, 1.0, 1.0))
-
-	# Selected pin (bright amber crosshair)
-	if has_pin:
-		var pin_sp: Vector2 = latlon_to_screen(pin_lat, pin_lon)
-		var amber := Color(1.0, 0.75, 0.15, 1.0)
-		draw_circle(pin_sp, 7.0, Color(1.0, 0.75, 0.15, 0.25))
-		draw_arc(pin_sp, 7.0, 0.0, TAU, 24, amber, 1.5, true)
-		draw_line(pin_sp + Vector2(-10.0, 0.0), pin_sp + Vector2(10.0, 0.0), amber, 1.5)
-		draw_line(pin_sp + Vector2(0.0, -10.0), pin_sp + Vector2(0.0, 10.0), amber, 1.5)
-
 	# Bottom-left status pill
 	var status_txt: String = "Pin: %.4f, %.4f | z=%d | Click: Pin | Dbl-Click: Teleport | Scroll: Zoom" % [pin_lat, pin_lon, zoom]
 	var txt_size: Vector2 = font.get_string_size(status_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
@@ -816,44 +992,63 @@ func _draw() -> void:
 	draw_string(font, pill_rect.position + Vector2(8.0, 15.0), status_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.95))
 
 
-func _draw_adana_vectors() -> void:
-	var park_col := Color("#1E4D36")
-	var water_col := Color("#184C75")
-	var col_major := Color("#F0A840")
-	var col_mid := Color("#DCE4EC")
-	var col_minor := Color("#5D768E")
+func _append_adana_vectors_batch(
+	pts: PackedVector2Array,
+	cols: PackedColorArray,
+	idxs: PackedInt32Array,
+	clip_rect: Rect2
+) -> void:
+	var park_col := Color(0.18, 0.42, 0.25, 0.85)
+	var water_col := Color(0.14, 0.40, 0.65, 0.90)
+	var building_col := Color(0.28, 0.33, 0.42, 0.86)
+	var casing_col := Color(0.04, 0.06, 0.09, 0.9)
+	var col_major := Color(0.88, 0.66, 0.32, 0.95)
+	var col_mid := Color(0.78, 0.83, 0.90, 0.92)
+	var col_minor := Color(0.46, 0.54, 0.64, 0.85)
 
 	if not _has_custom_adana_vectors:
-		# Built-in fallback Adana arterial skeleton on frame 0
-		for park in FALLBACK_ADANA_PARKS:
-			var p_poly := PackedVector2Array()
+		for park: Dictionary in FALLBACK_ADANA_PARKS:
 			var p_pts: Array = park["pts"]
-			for pt in p_pts:
-				p_poly.append(latlon_to_screen(pt.x, pt.y))
-			_draw_safe_polygon(p_poly, park_col, park_col.lightened(0.2))
+			var p_poly := PackedVector2Array()
+			p_poly.resize(p_pts.size())
+			for i: int in range(p_pts.size()):
+				var pt: Vector2 = p_pts[i]
+				p_poly[i] = latlon_to_screen(pt.x, pt.y)
+			_append_poly_clipped(pts, cols, idxs, p_poly, park_col, clip_rect)
 
 		var lake_poly := PackedVector2Array()
-		for lpt in FALLBACK_SEYHAN_LAKE_POLY:
-			lake_poly.append(latlon_to_screen(lpt.x, lpt.y))
-		_draw_safe_polygon(lake_poly, water_col, water_col.lightened(0.2))
+		lake_poly.resize(FALLBACK_SEYHAN_LAKE_POLY.size())
+		for i: int in range(FALLBACK_SEYHAN_LAKE_POLY.size()):
+			var lpt: Vector2 = FALLBACK_SEYHAN_LAKE_POLY[i]
+			lake_poly[i] = latlon_to_screen(lpt.x, lpt.y)
+		_append_poly_clipped(pts, cols, idxs, lake_poly, water_col, clip_rect)
 
-		var river_pts := PackedVector2Array()
-		for rpt in SEYHAN_RIVER_PTS:
-			river_pts.append(latlon_to_screen(rpt.x, rpt.y))
-		if river_pts.size() >= 2:
-			draw_polyline(river_pts, water_col, maxf(2.5, float(zoom - 7) * 0.8), true)
+		var river_half_w: float = maxf(1.25, float(zoom - 7) * 0.4)
+		for i: int in range(SEYHAN_RIVER_PTS.size() - 1):
+			var a: Vector2 = latlon_to_screen(SEYHAN_RIVER_PTS[i].x, SEYHAN_RIVER_PTS[i].y)
+			var b: Vector2 = latlon_to_screen(SEYHAN_RIVER_PTS[i + 1].x, SEYHAN_RIVER_PTS[i + 1].y)
+			var seg: Array[Vector2] = _clip_segment_to_rect(a, b, clip_rect)
+			if seg.size() == 2:
+				_append_road_quad(pts, cols, idxs, seg[0], seg[1], river_half_w, water_col)
 
-		for road in FALLBACK_ADANA_ROADS:
+		var fb_segs: Array[Dictionary] = []
+		for road: Dictionary in FALLBACK_ADANA_ROADS:
 			var r_pts: Array = road["pts"]
-			var r_poly := PackedVector2Array()
-			for pt in r_pts:
-				r_poly.append(latlon_to_screen(pt.x, pt.y))
-			if r_poly.size() < 2:
+			if r_pts.size() < 2:
 				continue
 			var r_class: String = str(road.get("class", "primary"))
-			var r_col: Color = col_major if (r_class == "motorway" or r_class == "trunk") else col_mid
-			var r_width: float = 2.4 if (r_class == "motorway" or r_class == "trunk") else 1.7
-			draw_polyline(r_poly, r_col, r_width, true)
+			var is_maj: bool = (r_class == "motorway" or r_class == "trunk")
+			var r_col: Color = col_major if is_maj else col_mid
+			var half_w: float = 1.2 if is_maj else 0.85
+			for i: int in range(r_pts.size() - 1):
+				var a: Vector2 = latlon_to_screen(r_pts[i].x, r_pts[i].y)
+				var b: Vector2 = latlon_to_screen(r_pts[i + 1].x, r_pts[i + 1].y)
+				var seg: Array[Vector2] = _clip_segment_to_rect(a, b, clip_rect)
+				if seg.size() == 2:
+					_append_road_quad(pts, cols, idxs, seg[0], seg[1], half_w + 0.8, casing_col)
+					fb_segs.append({"a": seg[0], "b": seg[1], "hw": half_w, "col": r_col})
+		for s: Dictionary in fb_segs:
+			_append_road_quad(pts, cols, idxs, s["a"] as Vector2, s["b"] as Vector2, float(s["hw"]), s["col"] as Color)
 		return
 
 	# Custom extracted Adana offline vectors (culled to visible viewport lat/lon rect)
@@ -877,7 +1072,7 @@ func _draw_adana_vectors() -> void:
 		for i: int in range(p_pts.size()):
 			var pt: Vector2 = p_pts[i]
 			p_poly[i] = latlon_to_screen(pt.x, pt.y)
-		_draw_safe_polygon(p_poly, park_col, park_col.lightened(0.2))
+		_append_poly_clipped(pts, cols, idxs, p_poly, park_col, clip_rect)
 
 	for water: Dictionary in _adana_water:
 		var bbox: Rect2 = water.get("bbox", Rect2()) as Rect2
@@ -893,29 +1088,62 @@ func _draw_adana_vectors() -> void:
 			w_poly[i] = latlon_to_screen(pt.x, pt.y)
 		var is_poly: bool = bool(water.get("is_poly", w_poly.size() >= 3))
 		if is_poly and w_poly.size() >= 3:
-			_draw_safe_polygon(w_poly, water_col, water_col.lightened(0.2))
+			_append_poly_clipped(pts, cols, idxs, w_poly, water_col, clip_rect)
 		elif w_poly.size() >= 2:
-			draw_polyline(w_poly, water_col, maxf(2.0, float(zoom - 7) * 0.7), true)
+			var w_hw: float = maxf(1.0, float(zoom - 7) * 0.35)
+			for i: int in range(w_poly.size() - 1):
+				var seg: Array[Vector2] = _clip_segment_to_rect(w_poly[i], w_poly[i + 1], clip_rect)
+				if seg.size() == 2:
+					_append_road_quad(pts, cols, idxs, seg[0], seg[1], w_hw, water_col)
 
+	if zoom >= 13 and not _adana_buildings.is_empty():
+		for bldg: Dictionary in _adana_buildings:
+			var bbox: Rect2 = bldg.get("bbox", Rect2()) as Rect2
+			if not vis_rect.intersects(bbox):
+				continue
+			var b_pts: PackedVector2Array = bldg.get("pts", PackedVector2Array()) as PackedVector2Array
+			if b_pts.size() < 3:
+				continue
+			var b_poly := PackedVector2Array()
+			b_poly.resize(b_pts.size())
+			for i: int in range(b_pts.size()):
+				var pt: Vector2 = b_pts[i]
+				b_poly[i] = latlon_to_screen(pt.x, pt.y)
+			_append_poly_clipped(pts, cols, idxs, b_poly, building_col, clip_rect)
+
+	# Cased roads: major from zoom >= 8, mid from zoom >= 10, local/residential from zoom >= 11
 	var zoom_scale: float = clampf(float(zoom - 8) * 0.25, 0.75, 2.2)
+	var road_cores: Array[Dictionary] = []
 	for road: Dictionary in _adana_roads:
 		var r_class: String = str(road.get("cls", road.get("class", "residential")))
 		var is_major: bool = r_class == "motorway" or r_class == "motorway_link" or r_class == "trunk" or r_class == "trunk_link"
 		var is_mid: bool = r_class == "primary" or r_class == "primary_link" or r_class == "secondary" or r_class == "secondary_link" or r_class == "tertiary"
-		if not is_major and not is_mid and zoom < 13:
-			continue
+		if is_major:
+			if zoom < 8:
+				continue
+		elif is_mid:
+			if zoom < 10:
+				continue
+		else:
+			if zoom < 11:
+				continue
 		var bbox: Rect2 = road.get("bbox", Rect2()) as Rect2
 		if not vis_rect.intersects(bbox):
 			continue
 		var r_pts: PackedVector2Array = road.get("pts", PackedVector2Array()) as PackedVector2Array
 		if r_pts.size() < 2:
 			continue
-		var r_poly := PackedVector2Array()
-		r_poly.resize(r_pts.size())
-		for i: int in range(r_pts.size()):
-			var pt: Vector2 = r_pts[i]
-			r_poly[i] = latlon_to_screen(pt.x, pt.y)
 		var r_col: Color = col_major if is_major else (col_mid if is_mid else col_minor)
 		var base_w: float = 2.2 if is_major else (1.5 if is_mid else 1.0)
-		var r_width: float = base_w * zoom_scale
-		draw_polyline(r_poly, r_col, r_width, true)
+		var half_w: float = (base_w * zoom_scale) * 0.5
+		var prev_pt: Vector2 = latlon_to_screen(r_pts[0].x, r_pts[0].y)
+		for i: int in range(1, r_pts.size()):
+			var curr_pt: Vector2 = latlon_to_screen(r_pts[i].x, r_pts[i].y)
+			var seg: Array[Vector2] = _clip_segment_to_rect(prev_pt, curr_pt, clip_rect)
+			if seg.size() == 2:
+				_append_road_quad(pts, cols, idxs, seg[0], seg[1], half_w + 0.8, casing_col)
+				road_cores.append({"a": seg[0], "b": seg[1], "hw": half_w, "col": r_col})
+			prev_pt = curr_pt
+
+	for rc: Dictionary in road_cores:
+		_append_road_quad(pts, cols, idxs, rc["a"] as Vector2, rc["b"] as Vector2, float(rc["hw"]), rc["col"] as Color)

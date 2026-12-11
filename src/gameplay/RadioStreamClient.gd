@@ -12,9 +12,11 @@ const STATIONS: Array[Dictionary] = [
 	{"name": "Anadolu Türkü FM", "url": "https://live.radyositesihazir.com/8078/stream", "fallback_show": "Anadolu Ezgileri & Folklor"},
 ]
 
-const CHUNK_TARGET_BYTES: int = 36864
+const MIN_FIRST_CHUNK_BYTES: int = 20480
+const CHUNK_BYTES: int = 40960
 const MAX_CHUNK_QUEUE: int = 4
 const MAX_REDIRECTS: int = 4
+const MAX_RETRIES: int = 2
 
 var volume_db: float = -18.0:
 	set(value):
@@ -29,6 +31,7 @@ var _player_b: AudioStreamPlayer = null
 var _active_player_is_a: bool = true
 var _using_live_mp3: bool = false
 var _chunk_queue: Array[AudioStreamMP3] = []
+var _fallback_wav: AudioStreamWAV = null
 
 var _thread: Thread = null
 var _mutex: Mutex = Mutex.new()
@@ -60,6 +63,7 @@ func play_station(station_id: String, stream_url: String, fallback_wav: AudioStr
 	_using_live_mp3 = false
 	_active_player_is_a = true
 	_active_station_id = station_id
+	_fallback_wav = fallback_wav
 
 	_ensure_players()
 	_player_a.stop()
@@ -89,6 +93,7 @@ func stop_stream() -> void:
 	_chunk_queue.clear()
 	_using_live_mp3 = false
 	_active_station_id = ""
+	_fallback_wav = null
 	if is_instance_valid(_player_a):
 		_player_a.stop()
 		_player_a.stream = null
@@ -199,22 +204,50 @@ func _emit_failed(gen: int, station_id: String, reason: String) -> void:
 	_mutex.unlock()
 	if not valid_gen or station_id != _active_station_id:
 		return
+	if _using_live_mp3:
+		_using_live_mp3 = false
+		_chunk_queue.clear()
+		if is_instance_valid(_player_a):
+			_player_a.stop()
+		if is_instance_valid(_player_b):
+			_player_b.stop()
+		if _fallback_wav != null and is_instance_valid(_player_a):
+			_player_a.stream = _fallback_wav
+			_player_a.volume_db = volume_db
+			_player_a.play()
+			_active_player_is_a = true
 	stream_failed.emit(station_id, reason)
 
 
 func _stream_worker_loop(station_id: String, initial_url: String, gen: int) -> void:
+	var last_reason: String = "Stream disconnected"
+	for attempt in range(MAX_RETRIES + 1):
+		if _should_stop(gen):
+			return
+		if attempt > 0:
+			OS.delay_msec(600)
+			if _should_stop(gen):
+				return
+
+		last_reason = _connect_and_stream(station_id, initial_url, gen)
+		if _should_stop(gen):
+			return
+
+	call_deferred("_emit_failed", gen, station_id, last_reason)
+
+
+func _connect_and_stream(station_id: String, initial_url: String, gen: int) -> String:
 	var current_url: String = initial_url
 	var http: HTTPClient = null
 	var connected: bool = false
 
 	for _redirect_idx in range(MAX_REDIRECTS + 1):
 		if _should_stop(gen):
-			return
+			return ""
 
 		var parsed: Dictionary = _parse_url(current_url)
 		if parsed.is_empty():
-			call_deferred("_emit_failed", gen, station_id, "Invalid stream URL")
-			return
+			return "Invalid stream URL"
 
 		var use_tls: bool = parsed["scheme"] == "https"
 		var host: String = parsed["host"]
@@ -225,20 +258,19 @@ func _stream_worker_loop(station_id: String, initial_url: String, gen: int) -> v
 		var tls_opts: TLSOptions = TLSOptions.client() if use_tls else null
 		var err: Error = http.connect_to_host(host, port, tls_opts)
 		if err != OK:
-			call_deferred("_emit_failed", gen, station_id, "Connect error: %d" % err)
-			return
+			return "Connect error: %d" % err
 
 		while http.get_status() == HTTPClient.STATUS_CONNECTING or http.get_status() == HTTPClient.STATUS_RESOLVING:
 			if _should_stop(gen):
 				http.close()
-				return
+				return ""
 			http.poll()
 			OS.delay_msec(10)
 
 		if http.get_status() != HTTPClient.STATUS_CONNECTED:
-			call_deferred("_emit_failed", gen, station_id, "Connection failed (%d)" % http.get_status())
+			var status_code: int = http.get_status()
 			http.close()
-			return
+			return "Connection failed (%d)" % status_code
 
 		var headers := PackedStringArray([
 			"User-Agent: StepOut/0.1",
@@ -248,21 +280,19 @@ func _stream_worker_loop(station_id: String, initial_url: String, gen: int) -> v
 		])
 		err = http.request(HTTPClient.METHOD_GET, path, headers)
 		if err != OK:
-			call_deferred("_emit_failed", gen, station_id, "Request error: %d" % err)
 			http.close()
-			return
+			return "Request error: %d" % err
 
 		while http.get_status() == HTTPClient.STATUS_REQUESTING:
 			if _should_stop(gen):
 				http.close()
-				return
+				return ""
 			http.poll()
 			OS.delay_msec(10)
 
 		if not http.has_response():
-			call_deferred("_emit_failed", gen, station_id, "No HTTP response")
 			http.close()
-			return
+			return "No HTTP response"
 
 		var code: int = http.get_response_code()
 		if code in [301, 302, 303, 307, 308]:
@@ -274,22 +304,24 @@ func _stream_worker_loop(station_id: String, initial_url: String, gen: int) -> v
 					break
 			http.close()
 			if location.is_empty():
-				call_deferred("_emit_failed", gen, station_id, "Redirect missing Location")
-				return
-			current_url = location
+				return "Redirect missing Location"
+			if location.begins_with("/"):
+				var default_port: int = 443 if use_tls else 80
+				var port_suffix: String = "" if port == default_port else (":%d" % port)
+				current_url = "%s://%s%s%s" % [parsed["scheme"], host, port_suffix, location]
+			else:
+				current_url = location
 			continue
 
 		if code < 200 or code >= 300:
-			call_deferred("_emit_failed", gen, station_id, "HTTP %d" % code)
 			http.close()
-			return
+			return "HTTP %d" % code
 
 		connected = true
 		break
 
 	if not connected or http == null:
-		call_deferred("_emit_failed", gen, station_id, "Too many redirects")
-		return
+		return "Too many redirects"
 
 	var icy_metaint: int = 0
 	var headers_dict: Dictionary = http.get_response_headers_as_dictionary()
@@ -305,6 +337,7 @@ func _stream_worker_loop(station_id: String, initial_url: String, gen: int) -> v
 	var audio_bytes_until_meta: int = icy_metaint
 	var reading_meta_len: bool = false
 	var meta_bytes_remaining: int = 0
+	var first_chunk_sent: bool = false
 
 	while not _should_stop(gen):
 		var status: int = http.get_status()
@@ -348,14 +381,17 @@ func _stream_worker_loop(station_id: String, initial_url: String, gen: int) -> v
 					if audio_bytes_until_meta == 0:
 						reading_meta_len = true
 
-		if audio_buf.size() >= CHUNK_TARGET_BYTES:
+		var target_bytes: int = CHUNK_BYTES if first_chunk_sent else MIN_FIRST_CHUNK_BYTES
+		if audio_buf.size() >= target_bytes:
 			var split_pos: int = _find_last_mpeg_sync(audio_buf)
 			if split_pos > 0:
 				var packet: PackedByteArray = audio_buf.slice(0, split_pos)
 				audio_buf = audio_buf.slice(split_pos, audio_buf.size())
+				first_chunk_sent = true
 				call_deferred("_enqueue_mp3_bytes", gen, station_id, packet)
 
 	http.close()
+	return "Stream disconnected"
 
 
 func _find_last_mpeg_sync(buf: PackedByteArray) -> int:

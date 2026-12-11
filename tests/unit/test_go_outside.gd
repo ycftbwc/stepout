@@ -324,3 +324,79 @@ func test_go_outside_hud_radio_signal_and_status_ui_zero_orphans() -> void:
 	if hud._radio_rds_label != null:
 		assert_str(hud._radio_rds_label.text).is_equal("♪ Barış Radyo · Test")
 	hud.free()
+
+
+func test_regional_pack_reader_extract_offline_map_vectors_buildings_schema() -> void:
+	var reader: RegionalPackReader = RegionalPackReader.new()
+	# Unloaded schema check
+	var empty_vecs: Dictionary = reader.extract_offline_map_vectors()
+	assert_bool(empty_vecs.has("buildings")).is_true()
+	assert_bool(empty_vecs.get("buildings") is Array).is_true()
+	assert_bool(empty_vecs.has("roads")).is_true()
+	assert_bool(empty_vecs.has("water")).is_true()
+	assert_bool(empty_vecs.has("parks")).is_true()
+	assert_bool(empty_vecs.has("districts")).is_true()
+
+	if reader.load_pack():
+		var vecs: Dictionary = reader.extract_offline_map_vectors()
+		assert_bool(vecs.has("buildings")).is_true()
+		var buildings: Array = vecs.get("buildings", []) as Array
+		assert_int(buildings.size()).is_greater(0)
+		assert_int(buildings.size()).is_less_equal(6500)
+
+
+func test_minimap_widget_size_and_no_police_zero_orphans() -> void:
+	assert_float(MinimapWidget.MAP_SIZE_PX).is_greater_equal(200.0)
+	assert_float(MinimapWidget.MAP_SIZE_PX).is_equal_approx(216.0, 0.01)
+	assert_float(MinimapWidget.MAP_SCALE).is_equal_approx(0.86, 0.01)
+
+	var mm: MinimapWidget = MinimapWidget.new()
+	mm.update_snapshot({
+		"player_xz": Vector2.ZERO,
+		"parks": [],
+		"water": [],
+		"buildings": [],
+		"roads": [],
+		"pois": [],
+		"cars": [],
+		"services": [],
+	}, 0.0)
+	var batch: Dictionary = mm.build_batched_canvas_data()
+	assert_bool(batch.has("points")).is_true()
+	assert_bool(batch.has("colors")).is_true()
+	assert_bool(batch.has("indices")).is_true()
+	assert_int((batch["indices"] as PackedInt32Array).size()).is_greater(0)
+	mm.free()
+
+
+func test_osm_world_map_clip_and_adana_vectors_zero_orphans() -> void:
+	var clip_rect: Rect2 = Rect2(0.0, 0.0, 100.0, 100.0)
+	# Empty / degenerate poly returns empty
+	assert_int(OsmWorldMapWidget._clip_poly_to_rect(PackedVector2Array(), clip_rect).size()).is_equal(0)
+	assert_int(OsmWorldMapWidget._clip_poly_to_rect(PackedVector2Array([Vector2(10.0, 10.0), Vector2(20.0, 20.0)]), clip_rect).size()).is_equal(0)
+	# Fully outside poly returns empty
+	var outside: PackedVector2Array = PackedVector2Array([Vector2(200.0, 200.0), Vector2(250.0, 200.0), Vector2(250.0, 250.0)])
+	assert_int(OsmWorldMapWidget._clip_poly_to_rect(outside, clip_rect).size()).is_equal(0)
+	# Overlapping quad clips cleanly into bounds
+	var overlap: PackedVector2Array = PackedVector2Array([
+		Vector2(-20.0, 20.0), Vector2(50.0, 20.0), Vector2(50.0, 120.0), Vector2(-20.0, 120.0)
+	])
+	var clipped: PackedVector2Array = OsmWorldMapWidget._clip_poly_to_rect(overlap, clip_rect)
+	assert_int(clipped.size()).is_greater_equal(3)
+	for p: Vector2 in clipped:
+		assert_float(p.x).is_between(0.0, 100.0)
+		assert_float(p.y).is_between(0.0, 100.0)
+
+	var map_w: OsmWorldMapWidget = OsmWorldMapWidget.new()
+	map_w.set_adana_vectors({
+		"roads": [
+			{"pts": PackedVector2Array([Vector2(36.990, 35.330), Vector2(36.992, 35.332)]), "cls": "primary"},
+		],
+		"buildings": [
+			PackedVector2Array([Vector2(36.991, 35.330), Vector2(36.9915, 35.330), Vector2(36.9915, 35.3305), Vector2(36.991, 35.3305)]),
+		],
+	})
+	assert_int(map_w._adana_roads.size()).is_equal(1)
+	assert_int(map_w._adana_buildings.size()).is_equal(1)
+	assert_bool(map_w._has_custom_adana_vectors).is_true()
+	map_w.free()

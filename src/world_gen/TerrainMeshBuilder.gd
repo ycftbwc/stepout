@@ -3,7 +3,8 @@ class_name TerrainMeshBuilder
 extends RefCounted
 
 const GRID_RES: int = 33
-const IMPOSTOR_RES: int = 5
+const VISUAL_GRID_RES: int = 17
+const IMPOSTOR_RES: int = 3
 const ROAD_Y_OFFSET_M: float = 0.075
 const SIDEWALK_Y_OFFSET_M: float = 0.20
 const ROAD_SLAB_THICKNESS_M: float = 0.20
@@ -71,7 +72,7 @@ static func build_chunk_terrain_buffers(
 		heights,
 		chunk_origin_local,
 		chunk_size_m,
-		GRID_RES,
+		VISUAL_GRID_RES,
 		bldg_aabbs,
 		road_aabbs,
 		verts,
@@ -463,9 +464,9 @@ static func _append_road_ribbons(
 
 	var width_m: float = maxf(float(road.get("width_m", 6.4)), 2.0)
 	var half_w: float = width_m * 0.5
-	var has_sidewalk: bool = bool(road.get("has_sidewalk", true))
-	var sidewalk_w: float = maxf(float(road.get("sidewalk_width_m", 1.5)), 0.5) if has_sidewalk else 0.0
 	var road_class: String = String(road.get("road_class", road.get("highway", "residential"))).to_lower()
+	var has_sidewalk: bool = bool(road.get("has_sidewalk", true)) and width_m >= 4.5 and (road_class in ["motorway", "trunk", "primary", "secondary", "tertiary", "residential", "unclassified"])
+	var sidewalk_w: float = maxf(float(road.get("sidewalk_width_m", 1.5)), 0.5) if has_sidewalk else 0.0
 	var is_marked_road: bool = road_class in ["primary", "secondary", "tertiary", "residential", "trunk"]
 	var is_primary: bool = road_class in ["primary", "trunk"]
 

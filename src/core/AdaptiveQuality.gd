@@ -125,7 +125,7 @@ func _step_down() -> void:
 		render_scale = SCALE_STEPS[_scale_idx]
 		_apply_viewport_scale()
 		changed = true
-	if not changed and shed_level >= 2 and ring1_enabled:
+	if not changed and shed_level >= 1 and ring1_enabled:
 		ring1_enabled = false
 		changed = true
 	if changed:

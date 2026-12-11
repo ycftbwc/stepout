@@ -281,13 +281,13 @@ func test_traffic_segment_chaining_and_hijack() -> void:
 	sim.free()
 
 
-func test_sandbox_systems_wanted_stars_and_radio_wav() -> void:
+func test_sandbox_systems_radio_and_no_police_orphans() -> void:
 	var sb: SandboxSystems = SandboxSystems.new()
 	sb._ready()
-	sb.report_crime(1, Vector3.ZERO, null)
-	assert_int(sb.wanted_stars).is_greater_equal(1)
-	sb.clear_wanted()
-	assert_int(sb.wanted_stars).is_equal(0)
+	assert_bool("wanted_stars" in sb).is_false()
+	assert_bool("_police_units" in sb).is_false()
+	assert_bool(sb.has_method(&"report_crime")).is_false()
+	assert_bool(sb.has_method(&"clear_wanted")).is_false()
 
 	var wav: AudioStreamWAV = SandboxSystems.create_station_wav(0)
 	assert_int(wav.format).is_equal(AudioStreamWAV.FORMAT_16_BITS)
@@ -303,6 +303,7 @@ func test_sandbox_systems_wanted_stars_and_radio_wav() -> void:
 	assert_float(absf(sum_s / float(n))).is_less(0.02)
 
 	sb.shutdown()
+	assert_int(sb.get_child_count()).is_equal(0)
 	sb.free()
 
 
@@ -332,7 +333,7 @@ func test_player_controller_weapons_armor_wasted_and_respawn() -> void:
 	player.free()
 
 
-func test_sandbox_systems_kebap_tamirhane_and_wasted_busted_signals() -> void:
+func test_sandbox_systems_kebap_tamirhane_and_wasted_signal() -> void:
 	var sb: SandboxSystems = SandboxSystems.new()
 	sb._ready()
 	var player: PlayerController = PlayerController.new()
@@ -340,32 +341,26 @@ func test_sandbox_systems_kebap_tamirhane_and_wasted_busted_signals() -> void:
 	var veh: VehicleController = VehicleController.new()
 	veh._ready()
 
+	player.apply_damage(40.0)
+	var hp_before: float = player.health
 	var kebap: Dictionary = sb.get_nearest_service_prompt(Vector3(62.0, 0.0, -48.0), false, Vector2i.ZERO, null)
 	assert_str(str(kebap.get("kind", ""))).is_equal("kebap")
 	var kebap_msg: String = sb.activate_service(kebap, player, null)
 	assert_bool(kebap_msg.is_empty()).is_false()
+	assert_float(player.health).is_greater(hp_before)
 
-	sb.report_crime(2, Vector3.ZERO, null)
-	assert_int(sb.wanted_stars).is_greater_equal(1)
 	var tamir: Dictionary = sb.get_nearest_service_prompt(Vector3(-115.0, 0.0, -34.0), true, Vector2i.ZERO, null)
 	assert_str(str(tamir.get("kind", ""))).is_equal("tamirhane")
 	var tamir_msg: String = sb.activate_service(tamir, player, veh)
 	assert_bool(tamir_msg.is_empty()).is_false()
-	assert_int(sb.wanted_stars).is_equal(0)
 
-	var counts: Dictionary = {"wasted": 0, "busted": 0}
+	var counts: Dictionary = {"wasted": 0}
 	sb.player_wasted.connect(func(_fine: int, _pos: Vector3) -> void:
 		counts["wasted"] = int(counts["wasted"]) + 1
-	)
-	sb.player_busted.connect(func(_fine: int, _pos: Vector3) -> void:
-		counts["busted"] = int(counts["busted"]) + 1
 	)
 
 	sb.trigger_wasted(player, null)
 	assert_int(int(counts["wasted"])).is_equal(1)
-	sb.is_wasted_or_busted = false
-	sb.trigger_busted(player, null)
-	assert_int(int(counts["busted"])).is_equal(1)
 
 	veh.shutdown_fx()
 	veh.free()
@@ -501,7 +496,7 @@ func test_osm_world_map_safe_polygons_and_zoom_bounds() -> void:
 	w.free()
 
 
-func test_vehicle_idle_and_sandbox_police_despawn_zero_orphans() -> void:
+func test_vehicle_idle_and_radio_offline_flag_zero_orphans() -> void:
 	var veh: VehicleController = VehicleController.new()
 	veh.configure_vehicle(VehicleMeshFactory.VehicleType.SEDAN, Color.WHITE)
 	veh._ensure_children()
@@ -516,14 +511,22 @@ func test_vehicle_idle_and_sandbox_police_despawn_zero_orphans() -> void:
 	veh.free()
 
 	var sb: SandboxSystems = SandboxSystems.new()
-	var cop: VehicleController = VehicleController.new()
-	cop.configure_vehicle(VehicleMeshFactory.VehicleType.POLICE, Color.WHITE)
-	sb._police_units.append(cop)
-	sb.wanted_stars = 0
-	sb.update_sandbox(6.5, Vector3.ZERO, null, null, null)
-	assert_int(sb._police_units.size()).is_equal(0)
+	sb._ready()
+	sb.set_radio_offline_mode(true)
+	assert_bool(sb.offline_radio_mode).is_true()
+	sb.set_radio_offline_mode(false)
+	assert_bool(sb.offline_radio_mode).is_false()
 	sb.shutdown()
+	assert_int(sb.get_child_count()).is_equal(0)
 	sb.free()
+
+	var client: RadioStreamClient = RadioStreamClient.new()
+	var fallback_wav: AudioStreamWAV = SandboxSystems.create_station_wav(1)
+	client.play_station("Barış Radyo 104.8 (Adana)", "https://yayin2.canliyayin.org:9350/stream?/;stream.mp3", fallback_wav, false)
+	assert_int(client.get_child_count()).is_equal(2)
+	client.shutdown()
+	assert_int(client.get_child_count()).is_equal(0)
+	client.free()
 
 
 func test_radio_stream_client_and_sandbox_radio_zero_orphans() -> void:

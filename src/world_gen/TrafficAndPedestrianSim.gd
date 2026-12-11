@@ -1,8 +1,8 @@
 class_name TrafficAndPedestrianSim
 extends Node3D
 
-const MAX_TRAFFIC_CARS: int = 10
-const MAX_PEDS: int = 14
+const MAX_TRAFFIC_CARS: int = 8
+const MAX_PEDS: int = 10
 const CAR_SPEED_MPS: float = 9.5
 const PED_SPEED_MPS: float = 1.45
 const HAZARD_DIST_M: float = 7.5
@@ -51,6 +51,7 @@ var _heights_lookup: Callable = Callable()
 var _traffic_light_t: float = 0.0
 var _scratch_type_xforms: Dictionary = {}
 var _scratch_type_cols: Dictionary = {}
+var _body_sync_accum: float = 0.035
 
 
 func _ready() -> void:
@@ -70,10 +71,9 @@ func _ensure_pools() -> void:
 
 		var types: Array[int] = [
 			VehicleMeshFactory.VehicleType.SEDAN,
-			VehicleMeshFactory.VehicleType.HATCHBACK,
+			VehicleMeshFactory.VehicleType.TAXI,
 			VehicleMeshFactory.VehicleType.DOLMUS_VAN,
 			VehicleMeshFactory.VehicleType.PICKUP,
-			VehicleMeshFactory.VehicleType.POLICE,
 		]
 		for vt: int in types:
 			var mm := MultiMesh.new()
@@ -184,6 +184,13 @@ func rebuild_paths(road_segments: Array[Dictionary], heights_lookup: Callable) -
 		var p1: Vector3 = seg.get("p1", Vector3.ZERO)
 		var flat_len: float = Vector2(p1.x - p0.x, p1.z - p0.z).length()
 		if flat_len >= 8.0:
+			var y0: float = p0.y
+			var y1: float = p1.y
+			if _heights_lookup.is_valid():
+				y0 = float(_heights_lookup.call(p0.x, p0.z, y0))
+				y1 = float(_heights_lookup.call(p1.x, p1.z, y1))
+			seg["y0"] = y0
+			seg["y1"] = y1
 			_valid_segs.append(seg)
 
 	if _valid_segs.is_empty():
@@ -198,26 +205,26 @@ func rebuild_paths(road_segments: Array[Dictionary], heights_lookup: Callable) -
 	var car_count: int = mini(MAX_TRAFFIC_CARS, _valid_segs.size())
 	var spawn_types: Array[int] = [
 		VehicleMeshFactory.VehicleType.SEDAN,
-		VehicleMeshFactory.VehicleType.HATCHBACK,
+		VehicleMeshFactory.VehicleType.TAXI,
 		VehicleMeshFactory.VehicleType.DOLMUS_VAN,
 		VehicleMeshFactory.VehicleType.PICKUP,
-		VehicleMeshFactory.VehicleType.SEDAN,
-		VehicleMeshFactory.VehicleType.DOLMUS_VAN,
-		VehicleMeshFactory.VehicleType.HATCHBACK,
-		VehicleMeshFactory.VehicleType.POLICE,
 	]
 	for i: int in range(car_count):
 		var seg: Dictionary = _valid_segs[(i * 7) % _valid_segs.size()]
 		var p0: Vector3 = seg.get("p0", Vector3.ZERO)
 		var p1: Vector3 = seg.get("p1", Vector3.ZERO)
+		var y0: float = float(seg.get("y0", p0.y))
+		var y1: float = float(seg.get("y1", p1.y))
 		var hw: float = float(seg.get("half_w", 3.5))
 		var vt: int = spawn_types[i % spawn_types.size()]
 		var t: float = fmod(0.15 + float(i) * 0.23, 1.0)
-		var col: Color = Color(0.92, 0.93, 0.95, 1.0) if vt == VehicleMeshFactory.VehicleType.POLICE else CAR_PALETTE[i % CAR_PALETTE.size()]
+		var col: Color = CAR_PALETTE[i % CAR_PALETTE.size()]
 		var init_pos: Vector3 = p0.lerp(p1, t)
 		_car_agents.append({
 			"p0": p0,
 			"p1": p1,
+			"y0": y0,
+			"y1": y1,
 			"hw": hw,
 			"t": t,
 			"dir": 1.0 if (i % 2 == 0) else -1.0,
@@ -238,12 +245,16 @@ func rebuild_paths(road_segments: Array[Dictionary], heights_lookup: Callable) -
 		var seg: Dictionary = _valid_segs[(i * 5) % _valid_segs.size()]
 		var p0: Vector3 = seg.get("p0", Vector3.ZERO)
 		var p1: Vector3 = seg.get("p1", Vector3.ZERO)
+		var y0: float = float(seg.get("y0", p0.y))
+		var y1: float = float(seg.get("y1", p1.y))
 		var hw: float = float(seg.get("half_w", 3.5))
 		var t: float = fmod(0.1 + float(i) * 0.19, 1.0)
 		var init_ped_pos: Vector3 = p0.lerp(p1, t)
 		_ped_agents.append({
 			"p0": p0,
 			"p1": p1,
+			"y0": y0,
+			"y1": y1,
 			"hw": hw,
 			"t": t,
 			"dir": 1.0 if (i % 2 == 0) else -1.0,
@@ -410,6 +421,8 @@ func _advance_to_connected_segment(a: Dictionary, exit_pos: Vector3, fwd2: Vecto
 		return false
 	a["p0"] = best_seg["p0"]
 	a["p1"] = best_seg["p1"]
+	a["y0"] = float(best_seg.get("y0", (best_seg["p0"] as Vector3).y))
+	a["y1"] = float(best_seg.get("y1", (best_seg["p1"] as Vector3).y))
 	a["hw"] = float(best_seg.get("half_w", 3.5))
 	a["dir"] = best_dir
 	a["t"] = 0.04 if best_dir > 0.0 else 0.96
@@ -424,17 +437,19 @@ static func _vehicle_box_dims(vtype: int) -> Vector3:
 			return Vector3(1.98, 2.05, 4.8)
 		VehicleMeshFactory.VehicleType.PICKUP:
 			return Vector3(1.95, 1.75, 4.7)
-		VehicleMeshFactory.VehicleType.POLICE:
-			return Vector3(1.88, 1.50, 4.4)
 		_:
 			return Vector3(1.85, 1.45, 4.3)
 
 
 func step(delta: float, player_pos: Vector3, parked_cars: Array[Vector3] = [], driver_veh_pos: Vector3 = Vector3(1e9, 0.0, 1e9), _driver_veh_fwd: Vector3 = Vector3.ZERO, _driver_veh_spd: float = 0.0) -> bool:
-	if _type_mmis.is_empty() or _ped_mm == null:
+	if delta <= 0.0 or _type_mmis.is_empty() or _ped_mm == null:
 		return false
 
 	_traffic_light_t += delta
+	_body_sync_accum += delta
+	var sync_bodies: bool = _body_sync_accum >= 0.032
+	if sync_bodies:
+		_body_sync_accum = 0.0
 	var ns_green: bool = fmod(_traffic_light_t, 18.0) < 9.0
 
 	var new_hazard_triggered: bool = false
@@ -463,14 +478,7 @@ func step(delta: float, player_pos: Vector3, parked_cars: Array[Vector3] = [], d
 
 		var t: float = float(a["t"])
 		var pos2: Vector2 = Vector2(lerpf(p0.x, p1.x, t), lerpf(p0.z, p1.z, t)) + perp2 * (hw * 0.42)
-		var y_base: float = float(a.get("y_base", lerpf(p0.y, p1.y, t)))
-		var last_sample: Vector2 = a.get("y_sample_pos", Vector2(1e9, 1e9)) as Vector2
-		if pos2.distance_squared_to(last_sample) >= 2.25:
-			y_base = lerpf(p0.y, p1.y, t)
-			if _heights_lookup.is_valid():
-				y_base = float(_heights_lookup.call(pos2.x, pos2.y, y_base))
-			a["y_base"] = y_base
-			a["y_sample_pos"] = pos2
+		var y_base: float = lerpf(float(a.get("y0", p0.y)), float(a.get("y1", p1.y)), clampf(t, 0.0, 1.0))
 
 		var to_player: Vector2 = Vector2(player_pos.x - pos2.x, player_pos.z - pos2.y)
 		var dist_to_player: float = to_player.length()
@@ -542,7 +550,7 @@ func step(delta: float, player_pos: Vector3, parked_cars: Array[Vector3] = [], d
 		var xform := Transform3D(Basis(Vector3.UP, yaw), world_p)
 		(_scratch_type_xforms[vt] as Array).append(xform)
 		(_scratch_type_cols[vt] as Array).append(a.get("color", Color.WHITE) as Color)
-		if i < _car_bodies.size():
+		if sync_bodies and i < _car_bodies.size():
 			var near_player: bool = world_p.distance_squared_to(player_pos) <= NEAR_CAR_COLLIDER_DIST_SQ
 			var near_driver: bool = driver_veh_pos.x < 1e8 and world_p.distance_squared_to(driver_veh_pos) <= NEAR_CAR_COLLIDER_DIST_SQ
 			if enabled_colliders < MAX_NEAR_CAR_COLLIDERS and (near_player or near_driver):
@@ -555,8 +563,9 @@ func step(delta: float, player_pos: Vector3, parked_cars: Array[Vector3] = [], d
 			else:
 				_car_col_shapes[i].disabled = true
 
-	for k_unused: int in range(_car_agents.size(), _car_col_shapes.size()):
-		_car_col_shapes[k_unused].disabled = true
+	if sync_bodies:
+		for k_unused: int in range(_car_agents.size(), _car_col_shapes.size()):
+			_car_col_shapes[k_unused].disabled = true
 
 	for vt_k: Variant in _type_mms.keys():
 		var mm: MultiMesh = _type_mms[vt_k] as MultiMesh
@@ -628,6 +637,8 @@ func step(delta: float, player_pos: Vector3, parked_cars: Array[Vector3] = [], d
 				if d0 < 144.0 or d1 < 144.0:
 					a["p0"] = sp0
 					a["p1"] = sp1
+					a["y0"] = float(seg.get("y0", sp0.y))
+					a["y1"] = float(seg.get("y1", sp1.y))
 					a["hw"] = float(seg.get("half_w", 3.5))
 					p0 = sp0
 					p1 = sp1
@@ -669,15 +680,7 @@ func step(delta: float, player_pos: Vector3, parked_cars: Array[Vector3] = [], d
 		a["sidestep"] = sidestep
 		var pos2: Vector2 = base_pos2 + perp2 * sidestep
 
-		# y_base caching (sample height lookup only when moved >= 1.5m)
-		var last_sample: Vector2 = a.get("y_sample_pos", Vector2(1e9, 1e9))
-		var y_base: float = float(a.get("y_base", lerpf(p0.y, p1.y, t)))
-		if pos2.distance_squared_to(last_sample) >= 2.25:
-			y_base = lerpf(p0.y, p1.y, t)
-			if _heights_lookup.is_valid():
-				y_base = float(_heights_lookup.call(pos2.x, pos2.y, y_base))
-			a["y_base"] = y_base
-			a["y_sample_pos"] = pos2
+		var y_base: float = lerpf(float(a.get("y0", p0.y)), float(a.get("y1", p1.y)), clampf(t, 0.0, 1.0))
 
 		var world_p: Vector3 = Vector3(pos2.x, y_base + 0.20, pos2.y)
 		a["pos"] = world_p

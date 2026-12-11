@@ -26,6 +26,8 @@ var _loc_hud_accum: float = 0.0
 var _env_sync_accum: float = 0.0
 var _interact_hud_accum: float = 0.0
 var _hud_vitals_accum: float = 0.0
+var _surf_accum: float = 0.0
+var _was_raining: bool = false
 var _map_vectors_loaded: bool = false
 var _map_vectors_loading: bool = false
 var _map_vector_delay_s: float = 2.0
@@ -117,11 +119,12 @@ func _process(delta: float) -> void:
 	if player != null and chunk_streamer != null:
 		if _active_vehicle != null and is_instance_valid(_active_vehicle):
 			player.global_position = _active_vehicle.global_position
-			if Input.is_action_just_pressed(&"horn"):
-				_active_vehicle.toggle_police_siren()
 			_active_vehicle.trigger_horn(Input.is_action_pressed(&"horn"))
 		else:
-			player.surface_type = chunk_streamer.get_surface_type_at(player.position)
+			_surf_accum += maxf(0.0, delta)
+			if _surf_accum >= 0.08:
+				_surf_accum = 0.0
+				player.surface_type = chunk_streamer.get_surface_type_at(player.position)
 			if player.landing_dip > 0.15 and _prev_landing_dip <= 0.15 and third_person_cam != null:
 				third_person_cam.add_trauma(0.28)
 			_prev_landing_dip = player.landing_dip
@@ -138,15 +141,15 @@ func _process(delta: float) -> void:
 					var dest_p: Vector3 = _sandbox_systems.active_gig.get("dest_pos", player.position) as Vector3
 					var d_m: int = int(roundf(player.position.distance_to(dest_p)))
 					gig_text = "%s (%dm)" % [str(_sandbox_systems.active_gig.get("title", "Gig")), d_m]
-				hud_node.set_player_sandbox_stats(player.health, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, gig_text)
+				hud_node.set_player_sandbox_stats(player.health, player.cash, gig_text)
 				if hud_node.has_method(&"set_player_gta_vitals"):
-					hud_node.set_player_gta_vitals(player.health, player.armor, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, player.get_weapon_name(), gig_text)
+					hud_node.set_player_gta_vitals(player.health, player.armor, player.cash, player.get_weapon_name(), gig_text)
 				if _active_vehicle != null and is_instance_valid(_active_vehicle):
 					hud_node.set_vehicle_hud(true, VehicleMeshFactory.type_name(_active_vehicle.vehicle_type), _active_vehicle.speed_kmh, _sandbox_systems.get_radio_display_text())
 				else:
 					hud_node.set_vehicle_hud(false, "", 0.0, _sandbox_systems.get_radio_display_text())
-		if touch_hud != null:
-			touch_hud.set_vehicle_button(_active_vehicle != null or _has_nearby_vehicle(), _active_vehicle != null)
+			if touch_hud != null and touch_hud.visible:
+				touch_hud.set_vehicle_button(_active_vehicle != null or _has_nearby_vehicle(), _active_vehicle != null)
 	if traffic_sim != null and player != null:
 		if _traffic_dirty:
 			_traffic_dirty = false
@@ -164,9 +167,6 @@ func _process(delta: float) -> void:
 			var bump: float = float(veh_hit.get("car_bump", 0.0))
 			if bump > 0.0 and third_person_cam != null:
 				third_person_cam.add_trauma(clampf(bump * 0.35, 0.12, 0.55))
-			var veh_sev: int = int(veh_hit.get("crime_severity", 0))
-			if veh_sev > 0 and _sandbox_systems != null:
-				_sandbox_systems.report_crime(veh_sev, player.position, chunk_streamer)
 	_interact_hud_accum += maxf(0.0, delta)
 	if _interact_hud_accum >= 0.18:
 		_interact_hud_accum = 0.0
@@ -177,9 +177,12 @@ func _process(delta: float) -> void:
 		_sync_environment()
 	if render_env_ctrl != null and third_person_cam != null and go_outside != null:
 		var rain_val: float = float(go_outside.current_weather.get("rain_intensity", 0.0))
-		render_env_ctrl.update_rain_camera(third_person_cam.get_camera(), rain_val)
-		_update_ambient_audio(rain_val)
-	if perf_overlay != null and chunk_streamer != null:
+		var is_raining: bool = rain_val > 0.05
+		if is_raining or _was_raining:
+			_was_raining = is_raining
+			render_env_ctrl.update_rain_camera(third_person_cam.get_camera(), rain_val)
+			_update_ambient_audio(rain_val)
+	if perf_overlay != null and perf_overlay.visible and chunk_streamer != null:
 		perf_overlay.set_active_chunks(chunk_streamer.get_active_chunk_count())
 
 
@@ -422,7 +425,6 @@ func _sync_interactive_hud() -> void:
 	if traffic_sim != null:
 		snap["cars"] = traffic_sim.get_car_blips_relative(player.position)
 	if _sandbox_systems != null:
-		snap["police"] = _sandbox_systems.get_police_blips_relative(player.position)
 		if _sandbox_systems.has_method(&"get_service_blips"):
 			snap["services"] = _sandbox_systems.get_service_blips(player.position, chunk_streamer.origin_chunk_offset, go_outside.geo_proj)
 		var obj: Variant = _sandbox_systems.get_objective_blip_relative(player.position)
@@ -700,12 +702,9 @@ func _build_scene_tree() -> void:
 	_sandbox_systems.name = "SandboxSystems"
 	add_child(_sandbox_systems)
 	_sandbox_systems.gig_completed.connect(_on_gig_completed)
-	_sandbox_systems.wanted_changed.connect(_on_wanted_changed)
 	_sandbox_systems.radio_changed.connect(_on_radio_changed)
 	if _sandbox_systems.has_signal(&"player_wasted"):
 		_sandbox_systems.player_wasted.connect(_on_player_wasted)
-	if _sandbox_systems.has_signal(&"player_busted"):
-		_sandbox_systems.player_busted.connect(_on_player_busted)
 
 	_chime_player = AudioStreamPlayer.new()
 	_chime_player.name = "DiscoveryChimePlayer"
@@ -1071,11 +1070,6 @@ func _on_gig_completed(title: String, reward: int) -> void:
 		hud_node.show_location_toast("Gig Complete: %s (+$%d)" % [title, reward])
 
 
-func _on_wanted_changed(stars: int, _flashing: bool) -> void:
-	if hud_node != null and stars > 0:
-		hud_node.show_location_toast("Wanted Level: %d ★" % stars)
-
-
 func _on_radio_changed(station_name: String) -> void:
 	if hud_node != null:
 		hud_node.show_location_toast("Radio: " + station_name)
@@ -1094,7 +1088,7 @@ func _on_weather_preset_requested(mode: String) -> void:
 func _sync_radio_context() -> void:
 	if _sandbox_systems == null or go_outside == null:
 		return
-	_sandbox_systems.set_radio_offline_mode(go_outside.offline_mode or _ci_phase1 or _ci_smoke or _ci_switch_test)
+	_sandbox_systems.set_radio_offline_mode(_ci_phase1 or _ci_smoke or _ci_switch_test or DisplayServer.get_name().to_lower().contains("headless"))
 	var ctx: String = "%s · %s %.0f°C" % [
 		go_outside.current_place_name,
 		str(go_outside.current_weather.get("weather_label", "Clear")),
@@ -1132,19 +1126,6 @@ func _on_player_wasted(fine: int = 100, _hospital_pos: Vector3 = Vector3.ZERO) -
 		hud_node.show_state_banner("WASTED", "Adana Şehir Hastanesi (-₺%d)" % fine)
 
 
-func _on_player_busted(fine: int = 120, _police_pos: Vector3 = Vector3.ZERO) -> void:
-	if _active_vehicle != null and is_instance_valid(_active_vehicle):
-		_active_vehicle.set_driver_active(false)
-		_active_vehicle = null
-	if third_person_cam != null and player != null:
-		third_person_cam.set_target_node(player, false)
-		third_person_cam.snap_to_target()
-	if _sandbox_systems != null:
-		_sandbox_systems.set_in_vehicle(false)
-	if hud_node != null and hud_node.has_method(&"show_state_banner"):
-		hud_node.show_state_banner("BUSTED", "Seyhan Emniyet (-₺%d)" % fine)
-
-
 func _handle_attack() -> void:
 	if player == null or _active_vehicle != null:
 		return
@@ -1164,9 +1145,6 @@ func _handle_attack() -> void:
 		var cash_drop: int = int(hit.get("cash_drop", 0))
 		if cash_drop > 0:
 			player.cash += cash_drop
-		var atk_sev: int = int(hit.get("crime_severity", 0))
-		if (atk_sev > 0 or int(hit.get("ped_hits", 0)) > 0) and _sandbox_systems != null:
-			_sandbox_systems.report_crime(maxi(1, atk_sev), player.position, chunk_streamer)
 
 
 func _spawn_starter_vehicle_if_needed() -> void:
@@ -1239,15 +1217,6 @@ func _toggle_vehicle() -> void:
 				best_d = d
 				target_veh = v
 
-	if target_veh == null and _sandbox_systems != null:
-		var cop: VehicleController = _sandbox_systems.take_nearest_police_for_hijack(player.position, 5.5)
-		if cop != null:
-			target_veh = cop
-			if not _spawned_vehicles.has(cop):
-				_spawned_vehicles.append(cop)
-			if not cop.collision_impact.is_connected(_on_vehicle_collision_impact):
-				cop.collision_impact.connect(_on_vehicle_collision_impact)
-
 	if target_veh == null and chunk_streamer != null:
 		var parked: Dictionary = chunk_streamer.get_nearest_parked_car(player.position, 5.5)
 		if bool(parked.get("found", false)):
@@ -1282,8 +1251,6 @@ func _toggle_vehicle() -> void:
 			veh.collision_impact.connect(_on_vehicle_collision_impact)
 			_spawned_vehicles.append(veh)
 			target_veh = veh
-			if _sandbox_systems != null:
-				_sandbox_systems.report_crime(1, player.position, chunk_streamer)
 			traffic_sim.trigger_panic_near(player.position, 24.0)
 
 	if target_veh != null:

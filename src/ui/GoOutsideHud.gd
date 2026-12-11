@@ -54,8 +54,6 @@ var _clock_label: Label
 var _cash_label: Label
 var _health_bar: ProgressBar
 var _armor_bar: ProgressBar
-var _wanted_label: Label
-var _wanted_evading: bool = false
 
 # Radio Tuner & Live RDS
 var _radio_select: OptionButton
@@ -85,7 +83,7 @@ var _district_banner_panel: PanelContainer
 var _district_banner_label: Label
 var _district_banner_tween: Tween
 
-# Centered WASTED/BUSTED state banner
+# Centered WASTED state banner
 var _state_banner_panel: PanelContainer
 var _state_title_label: Label
 var _state_subtitle_label: Label
@@ -142,18 +140,13 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	if _wanted_label != null and _wanted_label.visible:
-		if _wanted_evading:
-			var pulse: float = 0.55 + 0.45 * sin(float(Time.get_ticks_msec()) * 0.008)
-			_wanted_label.modulate = Color(0.95, 0.80, 0.32, pulse)
-		else:
-			var pulse: float = 0.65 + 0.35 * sin(float(Time.get_ticks_msec()) * 0.012)
-			_wanted_label.modulate = Color(1.0, 0.32, 0.28, pulse)
 	if _controls_panel == null or _controls_user_forced or _controls_auto_hidden:
+		set_process(false)
 		return
 	_controls_timer += delta
 	if _controls_timer >= 8.0:
 		_controls_auto_hidden = true
+		set_process(false)
 		var tw: Tween = create_tween()
 		tw.tween_property(_controls_panel, "modulate:a", 0.0, 0.45)
 		tw.tween_callback(func() -> void:
@@ -325,11 +318,11 @@ func set_explorer_stats(places_count: int, distance_m: float) -> void:
 	_explorer_label.text = "Explored: %d places · %.0f m" % [places_count, distance_m]
 
 
-func set_player_sandbox_stats(health: float, cash: int, wanted_stars: int, evading: bool, gig_text: String = "") -> void:
-	set_player_gta_vitals(health, 0.0, cash, wanted_stars, evading, "Fist", gig_text)
+func set_player_sandbox_stats(health: float, cash: int, gig_text: String = "") -> void:
+	set_player_gta_vitals(health, 0.0, cash, "Fist", gig_text)
 
 
-func set_player_gta_vitals(health: float, armor: float, cash: int, wanted_stars: int, evading: bool, weapon_name: String, gig_text: String) -> void:
+func set_player_gta_vitals(health: float, armor: float, cash: int, weapon_name: String = "Fist", gig_text: String = "") -> void:
 	var hp_val: float = clampf(health, 0.0, 100.0)
 	var ar_val: float = clampf(armor, 0.0, 100.0)
 	if _health_bar != null:
@@ -348,22 +341,6 @@ func set_player_gta_vitals(health: float, armor: float, cash: int, wanted_stars:
 		else:
 			_stats_label.visible = true
 			_stats_label.text = gig_text
-	if _wanted_label != null:
-		var stars: int = clampi(wanted_stars, 0, 5)
-		_wanted_evading = evading
-		if stars <= 0:
-			_wanted_label.visible = false
-		else:
-			_wanted_label.visible = true
-			var s: String = ""
-			for i: int in range(stars):
-				s += "★"
-			if evading:
-				s += " (Evading)"
-				_wanted_label.modulate = Color(0.95, 0.80, 0.32, 1.0)
-			else:
-				_wanted_label.modulate = Color(1.0, 0.32, 0.28, 1.0)
-			_wanted_label.text = s
 
 
 func set_vehicle_hud(in_vehicle: bool, vehicle_name: String, speed_kmh: float, station_name: String) -> void:
@@ -849,14 +826,6 @@ func _build_ui() -> void:
 	_armor_bar.add_theme_stylebox_override("background", bar_bg)
 	tr_vbox.add_child(_armor_bar)
 
-	_wanted_label = Label.new()
-	_wanted_label.visible = false
-	_wanted_label.text = ""
-	_wanted_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_wanted_label.add_theme_font_size_override("font_size", 15)
-	_wanted_label.modulate = Color(1.0, 0.32, 0.28, 1.0)
-	tr_vbox.add_child(_wanted_label)
-
 	# Bottom-center auto-fading controls hint (zero overlap with bottom-left minimap)
 	_controls_panel = PanelContainer.new()
 	_controls_panel.theme = _theme
@@ -975,8 +944,8 @@ func _build_ui() -> void:
 	_minimap.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_minimap.offset_left = 14.0
 	_minimap.offset_bottom = -14.0
-	_minimap.offset_right = 164.0
-	_minimap.offset_top = -164.0
+	_minimap.offset_right = 230.0
+	_minimap.offset_top = -230.0
 	add_child(_minimap)
 
 	# Bottom-right low-opacity attribution watermark
@@ -1010,7 +979,7 @@ func _build_ui() -> void:
 	_toast_label.add_theme_font_size_override("font_size", 14)
 	_toast_panel.add_child(_toast_label)
 
-	# Centered WASTED / BUSTED state banner
+	# Centered WASTED state banner
 	_state_banner_panel = PanelContainer.new()
 	_state_banner_panel.theme = _theme
 	_state_banner_panel.visible = false
@@ -1345,7 +1314,7 @@ func _build_ui() -> void:
 	right_vbox.add_child(net_row)
 
 	_offline_check = CheckButton.new()
-	_offline_check.text = "Offline World"
+	_offline_check.text = "Offline World Maps"
 	_offline_check.button_pressed = false
 	_offline_check.toggled.connect(func(on: bool) -> void:
 		if _world_map != null:
@@ -1356,7 +1325,7 @@ func _build_ui() -> void:
 	net_row.add_child(_offline_check)
 
 	_online_tiles_check = CheckButton.new()
-	_online_tiles_check.text = "Online Map Tiles"
+	_online_tiles_check.text = "Online Raster Tiles"
 	_online_tiles_check.button_pressed = false
 	_online_tiles_check.toggled.connect(func(on: bool) -> void:
 		if _world_map != null:

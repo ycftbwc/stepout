@@ -105,6 +105,8 @@ var _last_prop_sort_cell: Vector2i = Vector2i(999999, 999999)
 var _ring_dirty: bool = true
 var _collider_bubble_dirty: bool = true
 var _last_omni_night_factor: float = -1.0
+var _last_pos_update_v: Vector3 = Vector3(1e9, 0.0, 1e9)
+var _has_pending_commits: bool = false
 
 
 func _ready() -> void:
@@ -215,6 +217,8 @@ func reset_for_new_location(player_pos: Vector3) -> void:
 	_last_player_local_pos = player_pos
 	_ring_dirty = true
 	_collider_bubble_dirty = true
+	_last_pos_update_v = Vector3(1e9, 0.0, 1e9)
+	_has_pending_commits = false
 	_last_omni_night_factor = -1.0
 	_cached_surface_pos = Vector3(1e9, 0.0, 1e9)
 	_cached_surface_type = 0
@@ -334,6 +338,7 @@ func set_ring1_enabled(enabled: bool) -> void:
 		return
 	ring1_enabled = enabled
 	_ring_dirty = true
+	_last_pos_update_v = Vector3(1e9, 0.0, 1e9)
 	if not ring1_enabled:
 		var keys: Array = _chunks.keys()
 		for k: Variant in keys:
@@ -345,6 +350,11 @@ func set_ring1_enabled(enabled: bool) -> void:
 
 
 func update_player_position(local_pos: Vector3) -> void:
+	var delta: Vector2i = GeoProjection.compute_rebase_delta(local_pos)
+	var new_chunk_fast: Vector2i = GeoProjection.enu_to_chunk(local_pos, origin_chunk_offset)
+	if delta == Vector2i.ZERO and _chunks.has(new_chunk_fast) and not _ring_dirty and not _collider_bubble_dirty and not _global_props_dirty and not _has_pending_commits and local_pos.distance_squared_to(_last_pos_update_v) < 2.25:
+		return
+
 	if material_library == null:
 		material_library = MaterialLibrary.new()
 	_ensure_shared_prop_meshes()
@@ -356,7 +366,6 @@ func update_player_position(local_pos: Vector3) -> void:
 		_worker_provider = chunk_data_provider
 
 	var rebased_pos: Vector3 = local_pos
-	var delta: Vector2i = GeoProjection.compute_rebase_delta(local_pos)
 	if delta != Vector2i.ZERO:
 		origin_chunk_offset += delta
 		var shift: Vector3 = Vector3(
@@ -376,6 +385,7 @@ func update_player_position(local_pos: Vector3) -> void:
 		origin_rebased.emit(origin_chunk_offset)
 
 	_last_player_local_pos = rebased_pos
+	_last_pos_update_v = _last_player_local_pos
 	_update_horizon_skirt()
 	var sort_cell: Vector2i = Vector2i(int(floor(_last_player_local_pos.x / 45.0)), int(floor(_last_player_local_pos.z / 45.0)))
 	if sort_cell != _last_prop_sort_cell:
@@ -480,6 +490,7 @@ func _ensure_chunk_ring(chunk: Vector2i, ring: int) -> void:
 		entry["generation"] = gen
 		_chunks[chunk] = entry
 		var item: Dictionary = {"chunk": chunk, "generation": gen}
+		_has_pending_commits = true
 		if use_threads:
 			_mutex.lock()
 			_io_queue.append(item)
@@ -536,6 +547,7 @@ func step_commit_queue() -> int:
 				item = _commit_queue.pop_front()
 
 		if item.is_empty():
+			_has_pending_commits = false
 			break
 
 		var c: Vector2i = item["chunk"] as Vector2i
@@ -602,6 +614,7 @@ func _build_worker_loop() -> void:
 			_mutex.lock()
 			if not _shutting_down:
 				_commit_queue.append({"chunk": c, "generation": gen, "built": built})
+				_has_pending_commits = true
 			_mutex.unlock()
 
 
@@ -881,7 +894,7 @@ func _commit_chunk(chunk: Vector2i) -> void:
 		t_inst.name = "Terrain"
 		t_inst.mesh = t_mesh
 		t_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		t_inst.visibility_range_end = 310.0
+		t_inst.visibility_range_end = 265.0
 		if material_library != null and material_library.road_terrain_mat != null:
 			t_inst.material_override = material_library.road_terrain_mat
 		root.add_child(t_inst)
@@ -894,7 +907,8 @@ func _commit_chunk(chunk: Vector2i) -> void:
 		var b_inst: MeshInstance3D = MeshInstance3D.new()
 		b_inst.name = "Buildings"
 		b_inst.mesh = b_mesh
-		b_inst.visibility_range_end = 310.0
+		b_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _prop_shadows_enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		b_inst.visibility_range_end = 265.0
 		if material_library != null and material_library.building_mat != null:
 			b_inst.material_override = material_library.building_mat
 		root.add_child(b_inst)
@@ -908,7 +922,7 @@ func _commit_chunk(chunk: Vector2i) -> void:
 		i_inst.name = "Impostor"
 		i_inst.mesh = i_mesh
 		i_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		i_inst.visibility_range_end = 460.0
+		i_inst.visibility_range_end = 380.0
 		if material_library != null and material_library.impostor_mat != null:
 			i_inst.material_override = material_library.impostor_mat
 		root.add_child(i_inst)
@@ -1444,6 +1458,10 @@ func set_prop_shadows_enabled(enabled: bool) -> void:
 	for mmi: MultiMeshInstance3D in [_global_trees_mmi, _global_palms_mmi, _global_lamps_mmi, _global_signals_mmi, _global_benches_mmi, _global_cars_mmi]:
 		if mmi != null:
 			mmi.cast_shadow = mode
+	for d: Dictionary in _chunks.values():
+		var b_inst: MeshInstance3D = d.get("building_mesh_inst", null) as MeshInstance3D
+		if b_inst != null:
+			b_inst.cast_shadow = mode
 
 
 func _create_global_mmi(node_name: String, mesh_ref: ArrayMesh, mat_ref: Material, use_colors: bool, casts_shadow: bool, max_instances: int = 0) -> MultiMeshInstance3D:

@@ -1,19 +1,13 @@
 class_name SandboxSystems
 extends Node3D
 
-signal wanted_changed(stars: int, flashing: bool)
 signal radio_changed(station_name: String)
 signal radio_metadata_changed(display_text: String)
 signal gig_started(title: String, reward: int)
 signal gig_completed(title: String, reward: int)
 signal player_wasted(fine: int, hospital_pos: Vector3)
-signal player_busted(fine: int, police_pos: Vector3)
 
-const MAX_POLICE_UNITS: int = 2
-const HEAT_PER_STAR: float = 100.0
-const MAX_HEAT: float = 500.0
 const HOSPITAL_ENU_POS: Vector3 = Vector3(185.0, 2.0, -140.0)
-const POLICE_ENU_POS: Vector3 = Vector3(-160.0, 2.0, 115.0)
 const SERVICE_LOCATIONS: Array[Dictionary] = [
 	{"kind": "kebap", "name": "Kebapçı Mesut", "enu": Vector3(62.0, 0.0, -48.0), "cost": 25},
 	{"kind": "kebap", "name": "Şalgamcı Ali", "enu": Vector3(-88.0, 0.0, 54.0), "cost": 25},
@@ -33,21 +27,11 @@ const RADIO_STATIONS: Array[String] = [
 	"Anadolu Türkü FM",
 ]
 
-var wanted_stars: int = 0
-var wanted_heat: float = 0.0
-var evading_police: bool = false
 var current_station_idx: int = 0
 var is_wasted_or_busted: bool = false
 var state_banner_timer: float = 0.0
 
 var active_gig: Dictionary = {}
-
-var _crime_cooldown_s: float = 0.0
-var _police_spawn_cd_s: float = 0.0
-var _police_recovery_cd_s: float = 0.0
-var _police_idle_despawn_s: float = 0.0
-var _bust_timer: float = 0.0
-var _police_units: Array[VehicleController] = []
 
 var _radio_player: AudioStreamPlayer
 var _radio_client: RadioStreamClient = null
@@ -84,16 +68,6 @@ func shutdown() -> void:
 			remove_child(_radio_client)
 		_radio_client.free()
 		_radio_client = null
-	for p: VehicleController in _police_units:
-		if is_instance_valid(p):
-			p.set_siren_active(false)
-			p.shutdown_fx()
-			if p.get_parent() == self:
-				remove_child(p)
-			p.free()
-	_police_units.clear()
-	_police_idle_despawn_s = 0.0
-	_police_recovery_cd_s = 0.0
 	if _gig_beacon != null and is_instance_valid(_gig_beacon):
 		if _gig_beacon.get_parent() == self:
 			remove_child(_gig_beacon)
@@ -102,39 +76,11 @@ func shutdown() -> void:
 
 
 func rebase_origin(shift: Vector3) -> void:
-	for p: VehicleController in _police_units:
-		if is_instance_valid(p):
-			p.global_position += shift
-			p.rebase_fx(shift)
 	if not active_gig.is_empty():
 		var dest: Vector3 = (active_gig.get("dest_pos", Vector3.ZERO) as Vector3) + shift
 		active_gig["dest_pos"] = dest
 		if _gig_beacon != null and is_instance_valid(_gig_beacon):
 			_gig_beacon.position = dest + Vector3(0.0, 2.5, 0.0)
-
-
-func report_crime(severity: int, target_pos: Vector3, chunk_streamer: ChunkStreamer = null) -> void:
-	var gain: float = clampf(float(severity) * HEAT_PER_STAR, 50.0, 250.0)
-	wanted_heat = clampf(wanted_heat + gain, 0.0, MAX_HEAT)
-	_crime_cooldown_s = 14.0
-	var new_stars: int = _heat_to_stars(wanted_heat)
-	if new_stars != wanted_stars:
-		wanted_stars = new_stars
-		wanted_changed.emit(wanted_stars, wanted_stars > 0)
-	if wanted_stars > 0 and _police_units.is_empty() and chunk_streamer != null:
-		_try_spawn_police_unit(target_pos, chunk_streamer)
-
-
-func clear_wanted() -> void:
-	wanted_heat = 0.0
-	wanted_stars = 0
-	evading_police = false
-	_crime_cooldown_s = 0.0
-	for p: VehicleController in _police_units:
-		if is_instance_valid(p):
-			p.set_siren_active(false)
-			p.ai_active = false
-	wanted_changed.emit(0, false)
 
 
 func cycle_radio() -> String:
@@ -260,48 +206,11 @@ func get_objective_blip_relative(player_pos: Vector3) -> Variant:
 	return Vector2(d.x - player_pos.x, d.z - player_pos.z)
 
 
-func get_police_blips_relative(player_pos: Vector3, max_radius_m: float = 200.0) -> Array[Vector2]:
-	var out: Array[Vector2] = []
-	var max_sq: float = max_radius_m * max_radius_m
-	for p: VehicleController in _police_units:
-		if not is_instance_valid(p) or not p.is_inside_tree():
-			continue
-		var rel: Vector2 = Vector2(p.global_position.x - player_pos.x, p.global_position.z - player_pos.z)
-		if rel.length_squared() <= max_sq:
-			out.append(rel)
-	return out
-
-
-func take_nearest_police_for_hijack(player_pos: Vector3, max_dist_m: float = 5.5) -> VehicleController:
-	var best_idx: int = -1
-	var best_d: float = max_dist_m
-	for i: int in range(_police_units.size()):
-		var p: VehicleController = _police_units[i]
-		if not is_instance_valid(p):
-			continue
-		var d: float = Vector2(p.global_position.x - player_pos.x, p.global_position.z - player_pos.z).length()
-		if d < best_d:
-			best_d = d
-			best_idx = i
-	if best_idx == -1:
-		return null
-	var picked: VehicleController = _police_units[best_idx]
-	_police_units.remove_at(best_idx)
-	picked.ai_active = false
-	picked.ai_throttle = 0.0
-	picked.ai_steer = 0.0
-	picked.ai_handbrake = false
-	picked.set_siren_active(true)
-	return picked
-
-
 func trigger_wasted(player: Node, _active_veh: Node) -> void:
 	if is_wasted_or_busted:
 		return
 	is_wasted_or_busted = true
 	state_banner_timer = 2.8
-	_bust_timer = 0.0
-	clear_wanted()
 	if player != null and is_instance_valid(player):
 		if player is Node3D:
 			var pn: Node3D = player as Node3D
@@ -314,23 +223,6 @@ func trigger_wasted(player: Node, _active_veh: Node) -> void:
 		elif player.has_method("heal"):
 			player.call("heal", 100.0)
 	player_wasted.emit(100, HOSPITAL_ENU_POS)
-
-
-func trigger_busted(player: Node, _active_veh: Node) -> void:
-	if is_wasted_or_busted:
-		return
-	is_wasted_or_busted = true
-	state_banner_timer = 2.8
-	_bust_timer = 0.0
-	clear_wanted()
-	if player != null and is_instance_valid(player):
-		if player is Node3D:
-			var pn: Node3D = player as Node3D
-			if pn.is_inside_tree():
-				pn.global_position = POLICE_ENU_POS
-			else:
-				pn.position = POLICE_ENU_POS
-	player_busted.emit(120, POLICE_ENU_POS)
 
 
 func get_nearest_service_prompt(
@@ -372,7 +264,6 @@ func activate_service(service_dict: Dictionary, player: Node, active_veh: Node) 
 	if kind == "tamirhane":
 		if active_veh != null and is_instance_valid(active_veh) and active_veh.has_method("repair_and_repaint"):
 			active_veh.call("repair_and_repaint", Color(0.92, 0.24, 0.18))
-		clear_wanted()
 		return "Tamirhane: Repaired & Repainted (-₺100)"
 	return ""
 
@@ -412,166 +303,6 @@ func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStre
 			active_gig.clear()
 			_update_gig_beacon(false, Vector3.ZERO)
 			gig_completed.emit(done_title, reward)
-
-	# 2. Police Pursuit & Wanted Heat Decay
-	_crime_cooldown_s = maxf(0.0, _crime_cooldown_s - delta)
-	_police_spawn_cd_s = maxf(0.0, _police_spawn_cd_s - delta)
-	_police_recovery_cd_s = maxf(0.0, _police_recovery_cd_s - delta)
-	if wanted_stars > 0:
-		_police_idle_despawn_s = 0.0
-	else:
-		_police_idle_despawn_s += delta
-
-	var desired_police: int = clampi(wanted_stars, 0, MAX_POLICE_UNITS)
-	if desired_police > _police_units.size() and _police_spawn_cd_s <= 0.0 and chunk_streamer != null:
-		if _try_spawn_police_unit(target_pos, chunk_streamer):
-			_police_spawn_cd_s = 5.5
-
-	var any_close_cop: bool = false
-	var any_bust_cop: bool = false
-	var kept_police: Array[VehicleController] = []
-	var needs_compact: bool = false
-	for p: VehicleController in _police_units:
-		if not is_instance_valid(p):
-			needs_compact = true
-			continue
-		if not p.is_inside_tree():
-			if wanted_stars <= 0 and _police_idle_despawn_s >= 6.0:
-				p.set_siren_active(false)
-				p.shutdown_fx()
-				if p.get_parent() == self:
-					remove_child(p)
-				p.free()
-				needs_compact = true
-			else:
-				kept_police.append(p)
-			continue
-		var rel: Vector3 = target_pos - p.global_position
-		var dist: float = Vector2(rel.x, rel.z).length()
-		if dist < 95.0:
-			any_close_cop = true
-		if dist <= 7.5:
-			any_bust_cop = true
-		if wanted_stars <= 0:
-			if _police_idle_despawn_s >= 6.0 or dist > 140.0:
-				p.set_siren_active(false)
-				p.shutdown_fx()
-				if p.get_parent() == self:
-					remove_child(p)
-				p.free()
-				needs_compact = true
-				continue
-			p.ai_active = false
-			p.ai_throttle = 0.0
-			p.ai_handbrake = true
-			p.set_siren_active(false)
-			kept_police.append(p)
-			continue
-
-		kept_police.append(p)
-		if dist > 230.0 and chunk_streamer != null:
-			_relocate_police_near(p, target_pos, chunk_streamer)
-			continue
-
-		# Upright recovery if flipped
-		if p.global_transform.basis.y.y < 0.35 and _police_recovery_cd_s <= 0.0:
-			p.global_position.y += 1.2
-			p.rotation.z = 0.0
-			p.rotation.x = 0.0
-			_police_recovery_cd_s = 1.5
-
-		var fwd: Vector3 = -p.global_transform.basis.z
-		fwd.y = 0.0
-		var flat_dir: Vector3 = Vector3(rel.x, 0.0, rel.z)
-		if flat_dir.length_squared() > 1.0:
-			flat_dir = flat_dir.normalized()
-			var signed_ang: float = fwd.signed_angle_to(flat_dir, Vector3.UP)
-			p.ai_active = true
-			p.ai_steer = clampf(signed_ang * 1.45, -1.0, 1.0)
-			if dist < 11.0:
-				p.ai_throttle = 0.0
-				p.ai_handbrake = true
-			elif absf(signed_ang) > 1.35 and p.speed_kmh > 28.0:
-				p.ai_throttle = 0.35
-				p.ai_handbrake = true
-			else:
-				p.ai_throttle = 0.85 if dist > 35.0 else 0.58
-				p.ai_handbrake = false
-			p.set_siren_active(true)
-
-	if needs_compact:
-		_police_units = kept_police
-
-	var stopped_or_on_foot: bool = (active_veh == null) or (not is_instance_valid(active_veh)) or (float(active_veh.get("speed_kmh")) < 4.0)
-	if wanted_stars >= 1 and any_bust_cop and stopped_or_on_foot and not is_wasted_or_busted:
-		_bust_timer += delta
-		if _bust_timer >= 2.8:
-			trigger_busted(player, active_veh)
-	else:
-		_bust_timer = 0.0
-
-	evading_police = (wanted_stars > 0) and not any_close_cop
-	if wanted_stars > 0 and _crime_cooldown_s <= 0.0 and not any_close_cop:
-		wanted_heat = maxf(0.0, wanted_heat - 11.0 * delta)
-		var updated_stars: int = _heat_to_stars(wanted_heat)
-		if updated_stars != wanted_stars:
-			wanted_stars = updated_stars
-			wanted_changed.emit(wanted_stars, wanted_stars > 0 and not evading_police)
-			if wanted_stars == 0:
-				clear_wanted()
-
-
-static func _heat_to_stars(heat: float) -> int:
-	if heat <= 1.0:
-		return 0
-	return clampi(int(ceil(heat / HEAT_PER_STAR)), 1, 5)
-
-
-func _try_spawn_police_unit(target_pos: Vector3, chunk_streamer: ChunkStreamer) -> bool:
-	var segs: Array[Dictionary] = chunk_streamer.get_active_road_segments_near(target_pos, 115.0)
-	var chosen: Dictionary = {}
-	var best_score: float = 1e9
-	for seg: Dictionary in segs:
-		var p0: Vector3 = seg["p0"] as Vector3
-		var p1: Vector3 = seg["p1"] as Vector3
-		var mid: Vector3 = (p0 + p1) * 0.5
-		var d: float = Vector2(mid.x - target_pos.x, mid.z - target_pos.z).length()
-		if d >= 52.0 and d <= 105.0:
-			var sc: float = absf(d - 75.0)
-			if sc < best_score:
-				best_score = sc
-				chosen = seg
-	if chosen.is_empty():
-		return false
-	var p0_c: Vector3 = chosen["p0"] as Vector3
-	var p1_c: Vector3 = chosen["p1"] as Vector3
-	var mid_c: Vector3 = (p0_c + p1_c) * 0.5
-	var dir_xz: Vector3 = Vector3(p1_c.x - p0_c.x, 0.0, p1_c.z - p0_c.z)
-	if (target_pos - mid_c).dot(dir_xz) < 0.0:
-		dir_xz = -dir_xz
-	var yaw: float = atan2(-dir_xz.x, -dir_xz.z) if dir_xz.length_squared() > 0.01 else 0.0
-	var cop: VehicleController = VehicleController.new()
-	cop.name = "PoliceUnit_%d" % _police_units.size()
-	cop.configure_vehicle(VehicleMeshFactory.VehicleType.POLICE, Color(0.95, 0.96, 0.98))
-	add_child(cop)
-	cop.global_position = Vector3(mid_c.x, chunk_streamer.get_terrain_height_at(mid_c.x, mid_c.z) + 0.65, mid_c.z)
-	cop.rotation = Vector3(0.0, yaw, 0.0)
-	cop.ai_active = true
-	cop.set_siren_active(true)
-	_police_units.append(cop)
-	return true
-
-
-func _relocate_police_near(cop: VehicleController, target_pos: Vector3, chunk_streamer: ChunkStreamer) -> void:
-	var segs: Array[Dictionary] = chunk_streamer.get_active_road_segments_near(target_pos, 105.0)
-	for seg: Dictionary in segs:
-		var mid: Vector3 = ((seg["p0"] as Vector3) + (seg["p1"] as Vector3)) * 0.5
-		var d: float = Vector2(mid.x - target_pos.x, mid.z - target_pos.z).length()
-		if d >= 55.0 and d <= 98.0:
-			cop.linear_velocity = Vector3.ZERO
-			cop.angular_velocity = Vector3.ZERO
-			cop.global_position = Vector3(mid.x, chunk_streamer.get_terrain_height_at(mid.x, mid.z) + 0.65, mid.z)
-			return
 
 
 func _closest_district_name(world_pos: Vector3, origin_chunk_offset: Vector2i, districts: Array, geo_proj: GeoProjection) -> String:

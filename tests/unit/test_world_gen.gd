@@ -38,7 +38,7 @@ func test_building_and_terrain_mesh_buffers_from_fixture() -> void:
 	var terrain_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("mesh_buffers", {}), false)
 	assert_int(terrain_arrays.size()).is_equal(Mesh.ARRAY_MAX)
 	var t_verts: PackedVector3Array = terrain_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-	assert_int(t_verts.size()).is_greater(1089)
+	assert_int(t_verts.size()).is_greater(TerrainMeshBuilder.VISUAL_GRID_RES * TerrainMeshBuilder.VISUAL_GRID_RES)
 	assert_int((terrain_res.get("road_slabs", []) as Array).size()).is_equal(0)
 	var road_faces: PackedVector3Array = terrain_res.get("road_trimesh_faces", PackedVector3Array()) as PackedVector3Array
 	assert_int(road_faces.size()).is_greater(0)
@@ -192,7 +192,7 @@ func test_terrain_exact_polygon_water_not_sunken_at_aabb_corners() -> void:
 	var terrain_res: Dictionary = TerrainMeshBuilder.build_chunk_terrain_buffers(heights, [], Vector3.ZERO, 200.0, [], [], water_polys)
 	var terrain_arrays: Array = TerrainMeshBuilder.buffers_to_surface_arrays(terrain_res.get("mesh_buffers", {}), false)
 	var t_verts: PackedVector3Array = terrain_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-	assert_int(t_verts.size()).is_greater_equal(1089)
+	assert_int(t_verts.size()).is_greater_equal(TerrainMeshBuilder.VISUAL_GRID_RES * TerrainMeshBuilder.VISUAL_GRID_RES)
 
 	for v: Vector3 in t_verts:
 		if v.x > 140.0 and v.z > 140.0:
@@ -426,7 +426,8 @@ func test_terrain_steep_hillside_excludes_water_and_valid_indices() -> void:
 	var normals: PackedVector3Array = mb.get("normals", PackedVector3Array()) as PackedVector3Array
 	var indices: PackedInt32Array = mb.get("indices", PackedInt32Array()) as PackedInt32Array
 
-	assert_int(verts.size()).is_greater_equal(1089)
+	var vis_res: int = TerrainMeshBuilder.VISUAL_GRID_RES
+	assert_int(verts.size()).is_greater_equal(vis_res * vis_res)
 	assert_int(normals.size()).is_equal(verts.size())
 	assert_int(indices.size() % 3).is_equal(0)
 	for idx: int in indices:
@@ -436,8 +437,28 @@ func test_terrain_steep_hillside_excludes_water_and_valid_indices() -> void:
 	for n: Vector3 in normals:
 		assert_bool(is_finite(n.x) and is_finite(n.y) and is_finite(n.z)).is_true()
 
-	# Verify steep hillside cells (ix = 15..17, iz = 16) are NOT depressed by -0.45m water
-	for ix: int in [15, 16, 17]:
-		var v: Vector3 = verts[16 * 33 + ix]
-		var expected_h: float = float(ix - 14) * 5.0
+	# Verify steep hillside cells (around x = 87.5..112.5, z = 100.0) are NOT depressed by -0.45m water
+	var mid_z: int = vis_res / 2
+	for ix_vis: int in [7, 8, 9]:
+		var v: Vector3 = verts[mid_z * vis_res + ix_vis]
+		var expected_h: float = TerrainMeshBuilder.sample_heightgrid_bilinear(heights, v.x, v.z, Vector3.ZERO, 200.0)
 		assert_float(v.y).is_equal_approx(expected_h, 0.05)
+
+
+func test_traffic_sim_spawns_zero_police_cars_and_zero_orphans() -> void:
+	var sim: TrafficAndPedestrianSim = TrafficAndPedestrianSim.new()
+	var segs: Array[Dictionary] = []
+	for i: int in range(12):
+		var z_off: float = float(i) * 15.0
+		segs.append({
+			"p0": Vector3(0.0, 0.0, z_off),
+			"p1": Vector3(40.0, 0.0, z_off),
+			"half_w": 3.5,
+		})
+	sim.rebuild_paths(segs, func(_x: float, _z: float, fallback: float) -> float: return fallback)
+	assert_int(sim._car_agents.size()).is_equal(TrafficAndPedestrianSim.MAX_TRAFFIC_CARS)
+	assert_bool(sim._type_mms.has(VehicleMeshFactory.VehicleType.POLICE)).is_false()
+	for a: Dictionary in sim._car_agents:
+		assert_int(int(a.get("vtype", -1))).is_not_equal(VehicleMeshFactory.VehicleType.POLICE)
+	sim.shutdown()
+	sim.free()

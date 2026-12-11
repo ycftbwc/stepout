@@ -1,8 +1,8 @@
 class_name MinimapWidget
 extends Control
 
-const MAP_SIZE_PX: float = 150.0
-const MAP_SCALE: float = 0.68
+const MAP_SIZE_PX: float = 216.0
+const MAP_SCALE: float = 0.86
 const BG_COLOR: Color = Color(0.063, 0.082, 0.110, 0.722) # #10151CB8
 const PARK_COLOR: Color = Color(0.24, 0.48, 0.28, 0.72)
 const WATER_COLOR: Color = Color(0.18, 0.46, 0.68, 0.82)
@@ -12,8 +12,6 @@ const ROAD_MINOR_COLOR: Color = Color(0.62, 0.66, 0.72, 0.80)
 const POI_OPEN_COLOR: Color = Color(0.95, 0.72, 0.32, 0.96)
 const POI_CLOSED_COLOR: Color = Color(0.45, 0.48, 0.54, 0.68)
 const CAR_BLIP_COLOR: Color = Color(0.76, 0.80, 0.86, 0.88)
-const POLICE_RED_COLOR: Color = Color(0.98, 0.20, 0.20, 0.98)
-const POLICE_BLUE_COLOR: Color = Color(0.22, 0.56, 1.0, 0.98)
 const OBJECTIVE_COLOR: Color = Color(0.98, 0.78, 0.22, 0.98)
 const SERVICE_KEBAP_COLOR: Color = Color(0.96, 0.44, 0.22, 0.96)
 const SERVICE_TAMIRHANE_COLOR: Color = Color(0.28, 0.78, 0.96, 0.96)
@@ -326,17 +324,6 @@ func build_batched_canvas_data() -> Dictionary:
 			var sc: Vector2 = _world_to_minimap(car_rel_v as Vector2, center, cos_y, sin_y)
 			if sc.distance_to(center) <= clip_r - 3.0:
 				_append_circle(pts, cols, idxs, sc, 2.3, CAR_BLIP_COLOR, 6)
-
-	var police: Array = _snapshot.get("police", []) as Array
-	var cop_flash_a: bool = (Time.get_ticks_msec() / 220) % 2 == 0
-	var cop_col: Color = POLICE_RED_COLOR if cop_flash_a else POLICE_BLUE_COLOR
-	for cop_rel_v: Variant in police:
-		if cop_rel_v is Vector2:
-			var sp_cop: Vector2 = _world_to_minimap(cop_rel_v as Vector2, center, cos_y, sin_y)
-			var cop_off: Vector2 = sp_cop - center
-			if cop_off.length() > clip_r - 4.0:
-				sp_cop = center + cop_off.normalized() * (clip_r - 4.0)
-			_append_circle(pts, cols, idxs, sp_cop, 3.3, cop_col, 6)
 
 	var obj_v: Variant = _snapshot.get("objective", null)
 	if obj_v is Vector2:
