@@ -633,3 +633,22 @@ func test_chunk_streamer_hero_landmark_and_water_prop_exclusion() -> void:
 	assert_int((wet_props["lamps"] as Array).size()).is_equal(0)
 	assert_int((wet_props["trees"] as Array).size()).is_equal(0)
 	assert_int((wet_props["benches"] as Array).size()).is_equal(0)
+
+
+func test_vehicle_nitro_drain_regen_and_shutdown_zero_orphans() -> void:
+	var vc: VehicleController = VehicleController.new()
+	vc.configure(VehicleMeshFactory.VehicleType.SEDAN)
+	vc.driver_active = true
+	vc._grounded_wheels = 2
+
+	vc.step_physics(0.15, 1.0, 0.0, false, true)
+	assert_bool(vc.nitro_active).is_true()
+	assert_float(vc.nitro_fuel).is_less(100.0)
+	var after_drain: float = vc.nitro_fuel
+
+	vc.step_physics(0.25, 1.0, 0.0, false, false)
+	assert_bool(vc.nitro_active).is_false()
+	assert_float(vc.nitro_fuel).is_greater(after_drain)
+
+	vc.shutdown_fx()
+	vc.free()

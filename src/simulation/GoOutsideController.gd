@@ -1840,3 +1840,56 @@ func get_minimap_snapshot(local_pos: Vector3, origin_offset: Vector2i = Vector2i
 		"water": water_out,
 		"pois": pois_out,
 	}
+
+
+func get_regional_pack_reader() -> RegionalPackReader:
+	return _regional_pack if ensure_regional_pack_loaded() else null
+
+
+func local_pos_to_pack_xz(local_pos: Vector3, origin_offset: Vector2i = Vector2i.ZERO) -> Vector2:
+	return Vector2(local_pos.x, local_pos.z) + Vector2(
+		float(_regional_spawn_chunk.x + origin_offset.x),
+		float(_regional_spawn_chunk.y + origin_offset.y)
+	) * GeoProjection.CHUNK_SIZE_M
+
+
+func latlon_to_local_xz(lat: float, lon: float, origin_offset: Vector2i = Vector2i.ZERO) -> Vector2:
+	if _use_regional_pack and _regional_pack != null and _regional_pack.is_loaded():
+		var wp: Vector2 = _regional_pack.wgs84_to_adana_world(lat, lon)
+		return wp - Vector2(
+			float(_regional_spawn_chunk.x + origin_offset.x),
+			float(_regional_spawn_chunk.y + origin_offset.y)
+		) * GeoProjection.CHUNK_SIZE_M
+	elif geo_proj != null:
+		var p: Vector3 = geo_proj.wgs84_to_enu(lat, lon, 0.0, origin_offset)
+		return Vector2(p.x, p.z)
+	return Vector2.ZERO
+
+
+func get_navigation_rel_data(
+	pack_world_pts: PackedVector2Array,
+	dest_lat: float,
+	dest_lon: float,
+	player_pos: Vector3,
+	origin_offset: Vector2i = Vector2i.ZERO
+) -> Dictionary:
+	var dest_local_xz: Vector2 = latlon_to_local_xz(dest_lat, dest_lon, origin_offset)
+	var player_xz: Vector2 = Vector2(player_pos.x, player_pos.z)
+	var nav_target: Vector2 = dest_local_xz - player_xz
+	var rel_pts: PackedVector2Array = PackedVector2Array()
+	if _use_regional_pack and not pack_world_pts.is_empty():
+		var shift: Vector2 = Vector2(
+			float(_regional_spawn_chunk.x + origin_offset.x),
+			float(_regional_spawn_chunk.y + origin_offset.y)
+		) * GeoProjection.CHUNK_SIZE_M + player_xz
+		rel_pts.resize(pack_world_pts.size())
+		for i: int in range(pack_world_pts.size()):
+			rel_pts[i] = pack_world_pts[i] - shift
+	else:
+		rel_pts.append(Vector2.ZERO)
+		rel_pts.append(nav_target)
+	return {
+		"route": rel_pts,
+		"nav_target": nav_target,
+		"dest_local_xz": dest_local_xz,
+	}

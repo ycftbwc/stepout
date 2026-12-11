@@ -52,9 +52,11 @@ var _prop_mat: StandardMaterial3D
 var _car_mat: StandardMaterial3D
 var _lamp_glow_mat: StandardMaterial3D
 var _omni_pool: Array[OmniLight3D] = []
+var _omni_lights_enabled: bool = false
 var _night_factor: float = 0.0
 var _last_lamp_xforms: Array[Transform3D] = []
 var _cached_parked_positions: Array[Vector3] = []
+var _parked_cache_dirty: bool = true
 var _prop_shadows_enabled: bool = false
 
 const MAX_LAMP_LIGHTS: int = 2
@@ -193,6 +195,7 @@ func shutdown() -> void:
 	_horizon_skirt = null
 	_last_lamp_xforms.clear()
 	_cached_parked_positions.clear()
+	_parked_cache_dirty = true
 	_global_props_dirty = false
 
 	if _mutex != null:
@@ -223,6 +226,7 @@ func reset_for_new_location(player_pos: Vector3) -> void:
 	_cached_surface_pos = Vector3(1e9, 0.0, 1e9)
 	_cached_surface_type = 0
 	_cached_parked_positions.clear()
+	_parked_cache_dirty = true
 	if _mutex != null:
 		_mutex.lock()
 		_worker_provider = chunk_data_provider
@@ -380,6 +384,7 @@ func update_player_position(local_pos: Vector3) -> void:
 			if root != null:
 				root.position += shift
 		_global_props_dirty = true
+		_parked_cache_dirty = true
 		_ring_dirty = true
 		_collider_bubble_dirty = true
 		origin_rebased.emit(origin_chunk_offset)
@@ -959,6 +964,7 @@ func _apply_ring_visibility(_chunk: Vector2i, d: Dictionary) -> void:
 		_set_chunk_colliders_active(d, false)
 
 	_global_props_dirty = true
+	_parked_cache_dirty = true
 
 
 func _flush_global_multimeshes_if_dirty() -> void:
@@ -1016,6 +1022,7 @@ func _flush_global_multimeshes_if_dirty() -> void:
 	for car_xf: Transform3D in all_cars:
 		car_positions.append(car_xf.origin)
 	_cached_parked_positions = car_positions
+	_parked_cache_dirty = false
 	var capped_cars: Dictionary = _cap_nearest_cars(all_cars, all_car_colors, _last_player_local_pos, MAX_GLOBAL_CARS)
 	all_pools = _cap_nearest_transforms(all_pools, _last_player_local_pos, MAX_GLOBAL_POOLS)
 
@@ -1033,6 +1040,7 @@ func _flush_global_multimeshes_if_dirty() -> void:
 
 func _clear_global_multimeshes() -> void:
 	_cached_parked_positions.clear()
+	_parked_cache_dirty = true
 	for mmi: MultiMeshInstance3D in [_global_trees_mmi, _global_palms_mmi, _global_lamps_mmi, _global_signals_mmi, _global_benches_mmi, _global_cars_mmi, _global_pools_mmi]:
 		if mmi != null and mmi.multimesh != null:
 			mmi.multimesh.visible_instance_count = 0
@@ -1134,9 +1142,16 @@ func set_night_factor(nf: float) -> void:
 					l.light_energy = energy
 
 
+func set_omni_lights_enabled(enabled: bool) -> void:
+	if _omni_lights_enabled == enabled:
+		return
+	_omni_lights_enabled = enabled
+	_update_omni_pool(_last_lamp_xforms)
+
+
 func _update_omni_pool(lamp_xforms: Array[Transform3D]) -> void:
 	_last_omni_night_factor = _night_factor
-	if _night_factor <= 0.05:
+	if not _omni_lights_enabled or _night_factor <= 0.05:
 		for l: OmniLight3D in _omni_pool:
 			if is_instance_valid(l):
 				l.visible = false
@@ -1181,7 +1196,7 @@ func _update_collider_bubble() -> void:
 		var player_xz: Vector2 = Vector2(_last_player_local_pos.x, _last_player_local_pos.z)
 		var dist_sq: float = center_xz.distance_squared_to(player_xz)
 		var should_enable: bool = dist_sq <= max_dist_sq
-		var allow_road_trimesh: bool = dist_sq <= (118.0 * 118.0)
+		var allow_road_trimesh: bool = dist_sq <= (92.0 * 92.0)
 		_set_chunk_colliders_active(d, should_enable, allow_road_trimesh)
 
 
@@ -1271,6 +1286,7 @@ func _unload_chunk(chunk: Vector2i) -> void:
 	_chunks.erase(chunk)
 	_ring_dirty = true
 	_global_props_dirty = true
+	_parked_cache_dirty = true
 
 
 func _ensure_shared_prop_meshes() -> void:
@@ -2080,6 +2096,7 @@ func remove_parked_car(chunk: Vector2i, idx: int) -> void:
 	cars.remove_at(idx)
 	d["car_transforms"] = cars
 	_global_props_dirty = true
+	_parked_cache_dirty = true
 	_flush_global_multimeshes_if_dirty()
 
 
@@ -2106,7 +2123,7 @@ func get_parked_car_blips_relative(local_pos: Vector3, max_radius_m: float = 105
 
 
 func get_parked_car_positions() -> Array[Vector3]:
-	if not _global_props_dirty and (not _cached_parked_positions.is_empty() or _chunks.is_empty()):
+	if not _parked_cache_dirty:
 		return _cached_parked_positions
 	var out: Array[Vector3] = []
 	for c_v: Variant in _chunks.keys():
@@ -2122,6 +2139,7 @@ func get_parked_car_positions() -> Array[Vector3]:
 			if xf_v is Transform3D:
 				out.append(c_origin + (xf_v as Transform3D).origin)
 	_cached_parked_positions = out
+	_parked_cache_dirty = false
 	return _cached_parked_positions
 
 

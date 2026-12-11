@@ -39,6 +39,16 @@ var _last_district_name: String = ""
 var _cached_minimap_base_snap: Dictionary = {}
 var _cached_minimap_pos: Vector3 = Vector3.ZERO
 var _cached_minimap_chunk: Vector2i = Vector2i.ZERO
+var _navigator: RoadNavigator = RoadNavigator.new()
+var _nav_active: bool = false
+var _nav_dest_lat: float = 0.0
+var _nav_dest_lon: float = 0.0
+var _nav_dest_label: String = ""
+var _nav_pack_pts: PackedVector2Array = PackedVector2Array()
+var _nav_latlon_pts: PackedVector2Array = PackedVector2Array()
+var _nav_beacon: MeshInstance3D = null
+var _pending_nav_req: Dictionary = {}
+var _last_stream_pos: Vector3 = Vector3(1e9, 0.0, 1e9)
 var _ci_phase1: bool = false
 var _ci_smoke: bool = false
 var _ci_switch_test: bool = false
@@ -125,11 +135,13 @@ func _process(delta: float) -> void:
 			if _surf_accum >= 0.08:
 				_surf_accum = 0.0
 				player.surface_type = chunk_streamer.get_surface_type_at(player.position)
+				player.floor_safety_y = chunk_streamer.get_chunk_height_at(player.position)
 			if player.landing_dip > 0.15 and _prev_landing_dip <= 0.15 and third_person_cam != null:
 				third_person_cam.add_trauma(0.28)
 			_prev_landing_dip = player.landing_dip
-		player.floor_safety_y = chunk_streamer.get_chunk_height_at(player.position)
-		chunk_streamer.update_player_position(player.position)
+		if player.position.distance_squared_to(_last_stream_pos) >= 1.5:
+			_last_stream_pos = player.position
+			chunk_streamer.update_player_position(player.position)
 	if _sandbox_systems != null and player != null:
 		_sandbox_systems.update_sandbox(delta, player.position, chunk_streamer, player, _active_vehicle)
 		_hud_vitals_accum += maxf(0.0, delta)
@@ -145,9 +157,20 @@ func _process(delta: float) -> void:
 				if hud_node.has_method(&"set_player_gta_vitals"):
 					hud_node.set_player_gta_vitals(player.health, player.armor, player.cash, player.get_weapon_name(), gig_text)
 				if _active_vehicle != null and is_instance_valid(_active_vehicle):
-					hud_node.set_vehicle_hud(true, VehicleMeshFactory.type_name(_active_vehicle.vehicle_type), _active_vehicle.speed_kmh, _sandbox_systems.get_radio_display_text())
+					hud_node.set_vehicle_hud(
+						true,
+						VehicleMeshFactory.type_name(_active_vehicle.vehicle_type),
+						_active_vehicle.speed_kmh,
+						_sandbox_systems.get_radio_display_text(),
+						_active_vehicle.nitro_fuel,
+						_active_vehicle.nitro_active
+					)
+					if third_person_cam != null and third_person_cam.has_method(&"set_nitro_boost"):
+						third_person_cam.set_nitro_boost(_active_vehicle.nitro_active)
 				else:
-					hud_node.set_vehicle_hud(false, "", 0.0, _sandbox_systems.get_radio_display_text())
+					hud_node.set_vehicle_hud(false, "", 0.0, _sandbox_systems.get_radio_display_text(), 100.0, false)
+					if third_person_cam != null and third_person_cam.has_method(&"set_nitro_boost"):
+						third_person_cam.set_nitro_boost(false)
 			if touch_hud != null and touch_hud.visible:
 				touch_hud.set_vehicle_button(_active_vehicle != null or _has_nearby_vehicle(), _active_vehicle != null)
 	if traffic_sim != null and player != null:
@@ -159,7 +182,7 @@ func _process(delta: float) -> void:
 		var driver_spd_mps: float = _active_vehicle.speed_kmh / 3.6 if (_active_vehicle != null and is_instance_valid(_active_vehicle)) else 0.0
 		var parked_car_positions: Array[Vector3] = chunk_streamer.get_parked_car_positions() if chunk_streamer != null else ([] as Array[Vector3])
 		traffic_sim.step(delta, player.position, parked_car_positions, driver_pos, driver_fwd, driver_spd_mps)
-		if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		if _active_vehicle != null and is_instance_valid(_active_vehicle) and driver_spd_mps >= 0.8:
 			var veh_hit: Dictionary = traffic_sim.interact_with_world(_active_vehicle, player.position, Vector3.ZERO, Vector3.FORWARD, 0.0, 0.0)
 			var veh_cash: int = int(veh_hit.get("cash_drop", 0))
 			if veh_cash > 0:
@@ -235,11 +258,13 @@ func _on_location_loading(_label: String) -> void:
 
 func _on_location_ready(status_text: String, _is_live_osm: bool) -> void:
 	_cached_minimap_base_snap.clear()
+	_clear_navigation_target()
 	if player != null and go_outside != null:
 		player.position = go_outside.doorstep_local_pos
 		player.floor_safety_y = go_outside.doorstep_local_pos.y - 0.5
 		if chunk_streamer != null:
 			chunk_streamer.reset_for_new_location(player.position)
+			_last_stream_pos = player.position
 			_last_origin_offset = Vector2i.ZERO
 		player.physics_frozen = false
 	if third_person_cam != null:
@@ -314,6 +339,9 @@ func _on_origin_rebased(new_offset: Vector2i) -> void:
 		if is_instance_valid(v):
 			v.global_position += shift
 			v.rebase_fx(shift)
+	_last_stream_pos += shift
+	if _nav_beacon != null and is_instance_valid(_nav_beacon) and _nav_beacon.visible:
+		_nav_beacon.position += shift
 	if _sandbox_systems != null:
 		_sandbox_systems.rebase_origin(shift)
 
@@ -333,7 +361,11 @@ func _ensure_adana_map_vectors_async() -> void:
 		return
 	_map_vectors_loading = true
 	var go_ref: GoOutsideController = go_outside
+	var nav_ref: RoadNavigator = _navigator
+	var reader: RegionalPackReader = go_outside.get_regional_pack_reader()
 	WorkerThreadPool.add_task(func() -> void:
+		if reader != null and nav_ref != null:
+			nav_ref.build_from_pack_reader(reader)
 		var vec_data: Dictionary = go_ref.get_offline_adana_map_vectors()
 		call_deferred(&"_on_map_vectors_ready", vec_data)
 	)
@@ -344,8 +376,108 @@ func _on_map_vectors_ready(vec_data: Dictionary) -> void:
 	_map_vectors_loaded = true
 	if hud_node != null and is_instance_valid(hud_node):
 		hud_node.set_offline_adana_vectors(vec_data)
+		if go_outside != null and hud_node.has_method(&"set_map_pack_reader"):
+			hud_node.set_map_pack_reader(go_outside.get_regional_pack_reader())
 		if hud_node.is_modal_open():
 			hud_node.queue_redraw()
+	if not _pending_nav_req.is_empty():
+		var req: Dictionary = _pending_nav_req.duplicate()
+		_pending_nav_req.clear()
+		_on_navigate_to_pin_requested(
+			float(req.get("lat", 0.0)),
+			float(req.get("lon", 0.0)),
+			str(req.get("label", "Map Pin"))
+		)
+
+
+func _ensure_nav_beacon() -> void:
+	if _nav_beacon != null and is_instance_valid(_nav_beacon):
+		return
+	_nav_beacon = MeshInstance3D.new()
+	_nav_beacon.name = "NavBeacon"
+	var cyl: CylinderMesh = CylinderMesh.new()
+	cyl.top_radius = 0.65
+	cyl.bottom_radius = 1.1
+	cyl.height = 42.0
+	cyl.radial_segments = 12
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(0.65, 0.35, 1.0, 0.42)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_nav_beacon.mesh = cyl
+	_nav_beacon.material_override = mat
+	_nav_beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_nav_beacon.visible = false
+	add_child(_nav_beacon)
+
+
+func _on_navigate_to_pin_requested(dest_lat: float, dest_lon: float, label: String) -> void:
+	if go_outside == null or player == null or chunk_streamer == null:
+		return
+	var ctx: Dictionary = go_outside.get_live_location_context(player.position, chunk_streamer.origin_chunk_offset)
+	var start_lat: float = float(ctx.get("lat", go_outside.current_lat_deg))
+	var start_lon: float = float(ctx.get("lon", go_outside.current_lon_deg))
+	var reader: RegionalPackReader = go_outside.get_regional_pack_reader()
+	var route_res: Dictionary = {}
+	if _navigator != null and _navigator.is_ready():
+		route_res = _navigator.find_route_latlon(start_lat, start_lon, dest_lat, dest_lon, reader)
+	else:
+		_pending_nav_req = {"lat": dest_lat, "lon": dest_lon, "label": label}
+		_ensure_adana_map_vectors_async()
+		var p_pts: PackedVector2Array = PackedVector2Array()
+		var ll_pts: PackedVector2Array = PackedVector2Array()
+		if reader != null and reader.is_loaded():
+			p_pts.append(reader.wgs84_to_adana_world(start_lat, start_lon))
+			p_pts.append(reader.wgs84_to_adana_world(dest_lat, dest_lon))
+		ll_pts.append(Vector2(start_lat, start_lon))
+		ll_pts.append(Vector2(dest_lat, dest_lon))
+		route_res = {
+			"pack_world_pts": p_pts,
+			"latlon_pts": ll_pts,
+			"distance_m": GeoProjection.haversine_m(start_lat, start_lon, dest_lat, dest_lon),
+		}
+	_nav_active = true
+	_nav_dest_lat = dest_lat
+	_nav_dest_lon = dest_lon
+	_nav_dest_label = label if not label.is_empty() else "Map Pin"
+	_nav_pack_pts = route_res.get("pack_world_pts", PackedVector2Array()) as PackedVector2Array
+	_nav_latlon_pts = route_res.get("latlon_pts", PackedVector2Array()) as PackedVector2Array
+	var dist_m: float = float(route_res.get("distance_m", 0.0))
+	if hud_node != null and is_instance_valid(hud_node):
+		hud_node.set_navigation_route(_nav_latlon_pts, _nav_dest_lat, _nav_dest_lon, _nav_dest_label, dist_m)
+		hud_node.show_location_toast("GPS Route: %s (%.0fm)" % [_nav_dest_label, dist_m])
+	_ensure_nav_beacon()
+	if _nav_beacon != null:
+		var dest_xz: Vector2 = go_outside.latlon_to_local_xz(_nav_dest_lat, _nav_dest_lon, chunk_streamer.origin_chunk_offset)
+		var hy: float = chunk_streamer.get_chunk_height_at(Vector3(dest_xz.x, 0.0, dest_xz.y))
+		_nav_beacon.position = Vector3(dest_xz.x, hy + 21.0, dest_xz.y)
+		_nav_beacon.visible = true
+
+
+func _clear_navigation_target() -> void:
+	_nav_active = false
+	_nav_dest_lat = 0.0
+	_nav_dest_lon = 0.0
+	_nav_dest_label = ""
+	_nav_pack_pts = PackedVector2Array()
+	_nav_latlon_pts = PackedVector2Array()
+	_pending_nav_req.clear()
+	if _nav_beacon != null and is_instance_valid(_nav_beacon):
+		_nav_beacon.visible = false
+	if hud_node != null and is_instance_valid(hud_node):
+		hud_node.clear_navigation_route()
+		hud_node.set_navigation_status(false, "")
+
+
+static func _cardinal_dir(dx: float, dz: float) -> String:
+	var ang: float = rad_to_deg(atan2(dx, -dz))
+	if ang < 0.0:
+		ang += 360.0
+	var dirs: Array[String] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+	var idx: int = int(roundf(ang / 45.0)) % 8
+	return dirs[idx]
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -430,11 +562,38 @@ func _sync_interactive_hud() -> void:
 		var obj: Variant = _sandbox_systems.get_objective_blip_relative(player.position)
 		if obj != null:
 			snap["objective"] = obj
+	if _nav_active:
+		var rel_nav: Dictionary = go_outside.get_navigation_rel_data(
+			_nav_pack_pts,
+			_nav_dest_lat,
+			_nav_dest_lon,
+			player.position,
+			chunk_streamer.origin_chunk_offset
+		)
+		snap["route"] = rel_nav["route"]
+		var nav_target: Vector2 = rel_nav["nav_target"] as Vector2
+		snap["nav_target"] = nav_target
+		var dest_local_xz: Vector2 = rel_nav["dest_local_xz"] as Vector2
+		if _nav_beacon != null and is_instance_valid(_nav_beacon) and _nav_beacon.visible:
+			var hy: float = chunk_streamer.get_chunk_height_at(Vector3(dest_local_xz.x, 0.0, dest_local_xz.y))
+			_nav_beacon.position = Vector3(dest_local_xz.x, hy + 21.0, dest_local_xz.y)
+		var dist_m: float = nav_target.length()
+		if dist_m <= 20.0:
+			var arrived_lbl: String = _nav_dest_label
+			_play_discovery_chime()
+			hud_node.show_location_toast("Arrived: %s" % arrived_lbl)
+			_clear_navigation_target()
+		else:
+			var dist_str: String = "%dm" % int(roundf(dist_m)) if dist_m < 1000.0 else "%.1fkm" % (dist_m / 1000.0)
+			var card: String = _cardinal_dir(nav_target.x, nav_target.y)
+			hud_node.set_navigation_status(true, "GPS · %s · %s %s" % [_nav_dest_label, dist_str, card])
 	hud_node.update_minimap(snap, yaw)
 	_update_interact_prompt()
 
 	if not (_ci_phase1 or _ci_smoke or _ci_switch_test):
 		var ctx: Dictionary = go_outside.get_live_location_context(player.position, chunk_streamer.origin_chunk_offset)
+		if hud_node.has_method(&"set_current_coordinates"):
+			hud_node.set_current_coordinates(float(ctx.get("lat", go_outside.current_lat_deg)), float(ctx.get("lon", go_outside.current_lon_deg)), yaw)
 		var district_name: String = str(ctx.get("district", "")).strip_edges()
 		if not district_name.is_empty() and district_name != _last_district_name:
 			_last_district_name = district_name
@@ -689,7 +848,11 @@ func _build_scene_tree() -> void:
 		if third_person_cam != null:
 			third_person_cam.add_look_delta(d.x, d.y)
 	)
-	touch_hud.sprint_toggled.connect(player.set_touch_sprint)
+	touch_hud.sprint_toggled.connect(func(active: bool) -> void:
+		player.set_touch_sprint(active)
+		if _active_vehicle != null and is_instance_valid(_active_vehicle):
+			_active_vehicle.set_touch_nitro(active)
+	)
 	touch_hud.crouch_toggled.connect(player.set_touch_crouch)
 	touch_hud.jump_pressed.connect(player.trigger_touch_jump)
 	touch_hud.interact_pressed.connect(_handle_interact)
@@ -703,6 +866,11 @@ func _build_scene_tree() -> void:
 	add_child(_sandbox_systems)
 	_sandbox_systems.gig_completed.connect(_on_gig_completed)
 	_sandbox_systems.radio_changed.connect(_on_radio_changed)
+	if hud_node != null:
+		if hud_node.has_signal(&"navigate_to_pin_requested"):
+			hud_node.navigate_to_pin_requested.connect(_on_navigate_to_pin_requested)
+		if hud_node.has_signal(&"clear_navigation_requested"):
+			hud_node.clear_navigation_requested.connect(_clear_navigation_target)
 	if _sandbox_systems.has_signal(&"player_wasted"):
 		_sandbox_systems.player_wasted.connect(_on_player_wasted)
 
@@ -717,6 +885,8 @@ func _on_preset_applied(effective_preset: int, _render_scale: float) -> void:
 		render_env_ctrl.apply_preset(effective_preset)
 	if chunk_streamer != null and chunk_streamer.has_method(&"set_prop_shadows_enabled"):
 		chunk_streamer.set_prop_shadows_enabled(effective_preset >= AdaptiveQuality.Preset.HIGH)
+	if chunk_streamer != null and chunk_streamer.has_method(&"set_omni_lights_enabled"):
+		chunk_streamer.set_omni_lights_enabled(effective_preset >= AdaptiveQuality.Preset.MEDIUM)
 	if traffic_sim != null and chunk_streamer != null:
 		var car_data: Dictionary = chunk_streamer.get_car_mesh_and_mat()
 		var use_mesh: ArrayMesh = null if effective_preset == AdaptiveQuality.Preset.LOW else car_data.get("mesh", null)
@@ -757,6 +927,7 @@ func _setup_input_map() -> void:
 	_ensure_key_action(&"move_left", KEY_A)
 	_ensure_key_action(&"move_right", KEY_D)
 	_ensure_key_action(&"sprint", KEY_SHIFT)
+	_ensure_key_action(&"nitro", KEY_SHIFT)
 	_ensure_key_action(&"jump", KEY_SPACE)
 	_ensure_key_action(&"crouch", KEY_C)
 	_ensure_key_action(&"crouch", KEY_CTRL)
@@ -797,6 +968,7 @@ func _run_ci_switch_test() -> void:
 	go_outside.load_adana_offline(36.9866, 35.3347, GoOutsideController.DEFAULT_FIXTURE_UNIX_UTC, false)
 	player.position = go_outside.doorstep_local_pos
 	chunk_streamer.reset_for_new_location(player.position)
+	_last_stream_pos = player.position
 	third_person_cam.snap_to_target()
 	_sync_environment()
 	_sync_hud_status()
@@ -1031,6 +1203,9 @@ func _exit_tree() -> void:
 	if _chime_player != null and is_instance_valid(_chime_player):
 		_chime_player.stop()
 		_chime_player = null
+	if _nav_beacon != null and is_instance_valid(_nav_beacon):
+		_nav_beacon.queue_free()
+		_nav_beacon = null
 
 
 func _on_adana_district_selected(idx: int) -> void:
@@ -1197,15 +1372,20 @@ func _toggle_vehicle() -> void:
 		if chunk_streamer != null:
 			exit_pos.y = maxf(exit_pos.y, chunk_streamer.get_chunk_height_at(exit_pos) + 0.25)
 		_active_vehicle.set_driver_active(false)
+		_active_vehicle.set_touch_nitro(false)
 		_active_vehicle.trigger_horn(false)
 		_active_vehicle = null
 		player.exit_vehicle_seat(exit_pos)
+		if chunk_streamer != null:
+			player.floor_safety_y = chunk_streamer.get_chunk_height_at(exit_pos)
 		if third_person_cam != null:
 			third_person_cam.set_target_node(player, false)
+			if third_person_cam.has_method(&"set_nitro_boost"):
+				third_person_cam.set_nitro_boost(false)
 		if _sandbox_systems != null:
 			_sandbox_systems.set_in_vehicle(false)
 		if hud_node != null:
-			hud_node.set_vehicle_hud(false, "", 0.0, "")
+			hud_node.set_vehicle_hud(false, "", 0.0, "", 100.0, false)
 		return
 
 	var target_veh: VehicleController = null

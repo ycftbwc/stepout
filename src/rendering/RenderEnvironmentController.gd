@@ -176,6 +176,10 @@ func apply_preset(preset_index: int) -> void:
 			env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 			env.adjustment_enabled = false
+			env.glow_enabled = false
+			env.ssao_enabled = false
+			env.ssil_enabled = false
+			env.ssr_enabled = false
 			env.fog_depth_begin = 58.0
 			_base_fog_end = 180.0
 		else:

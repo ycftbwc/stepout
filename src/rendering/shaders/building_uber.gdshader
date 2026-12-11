@@ -97,7 +97,7 @@ void fragment() {
 
 	ALBEDO = min(vec3(0.92), sky_tinted);
 	ROUGHNESS = orm.g;
-	SPECULAR = mix(0.25, 0.78, win_mask);
+	SPECULAR = (u_detail_level <= 0.5) ? mix(0.05, 0.35, win_mask) : mix(0.25, 0.78, win_mask);
 	METALLIC = 0.0;
 
 	float night_power = u_night_factor * (1.0 - u_power_cut);
@@ -108,15 +108,15 @@ void fragment() {
 		float temp_rand = hash31(vec3(cell + vec2(7.3, 19.1), v_bldg_seed));
 		float lit = step(cell_rand, v_open_ratio) * win_mask * night_power;
 
-		// Procedural Venetian-blind / ceiling-bounce vertical gradient & horizontal curtain variance
-		vec2 win_uv = fract(UV * vec2(2.0, 1.0));
-		float blind_stripes = 1.0;
+		float interior_grad = 0.92;
 		if (u_detail_level > 0.5) {
-			blind_stripes = mix(0.84, 1.0, sin(win_uv.y * 34.0) * 0.5 + 0.5);
+			// Procedural Venetian-blind / ceiling-bounce vertical gradient & horizontal curtain variance
+			vec2 win_uv = fract(UV * vec2(2.0, 1.0));
+			float blind_stripes = mix(0.84, 1.0, sin(win_uv.y * 34.0) * 0.5 + 0.5);
+			float ceiling_bounce = mix(0.72, 1.08, smoothstep(0.10, 0.85, win_uv.y));
+			float curtain_side = mix(0.78, 1.0, smoothstep(0.05, 0.35, abs(win_uv.x - 0.5)));
+			interior_grad = mix(0.76, 1.12, clamp(1.0 - abs(VIEW.y) * 0.5, 0.0, 1.0)) * blind_stripes * ceiling_bounce * curtain_side;
 		}
-		float ceiling_bounce = mix(0.72, 1.08, smoothstep(0.10, 0.85, win_uv.y));
-		float curtain_side = mix(0.78, 1.0, smoothstep(0.05, 0.35, abs(win_uv.x - 0.5)));
-		float interior_grad = mix(0.76, 1.12, clamp(1.0 - abs(VIEW.y) * 0.5, 0.0, 1.0)) * blind_stripes * ceiling_bounce * curtain_side;
 
 		// Vary lit window color temperatures: 2700K warm amber, 3500K soft indoor, 4600K cool screen tint
 		vec3 col_2700k = vec3(1.0, 0.68, 0.36);

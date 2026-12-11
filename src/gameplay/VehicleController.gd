@@ -14,6 +14,12 @@ const BRAKE_FORCE_MAX: float = 14500.0
 const TOP_SPEED_MPS: float = 34.0 # ~122 km/h
 const MAX_SKID_MARKS: int = 64
 const MAX_SMOKE_PUFFS: int = 20
+const NITRO_MAX: float = 100.0
+const NITRO_DRAIN_PER_S: float = 28.0
+const NITRO_REGEN_PER_S: float = 11.0
+const NITRO_DRIFT_REGEN_PER_S: float = 18.0
+const NITRO_ENGINE_MULT: float = 1.85
+const NITRO_TOP_SPEED_MULT: float = 1.48
 
 @export var vehicle_type: int = VehicleMeshFactory.VehicleType.SEDAN
 @export var paint_color: Color = Color(0.84, 0.84, 0.82, 1.0)
@@ -29,6 +35,14 @@ var is_wrecked: bool = false
 var speed_kmh: float = 0.0
 var is_drifting: bool = false
 var last_impact_intensity: float = 0.0
+var nitro_fuel: float = 100.0
+var nitro_active: bool = false
+var _nitro_lockout: bool = false
+var _touch_nitro: bool = false
+var _nitro_flame_l: MeshInstance3D
+var _nitro_flame_r: MeshInstance3D
+var _nitro_mat: StandardMaterial3D
+var _nitro_smoke_accum: float = 0.0
 
 var _dims: Dictionary = {}
 var _stats: Dictionary = {}
@@ -223,12 +237,24 @@ func rebase_fx(shift: Vector3) -> void:
 			rec["pos"] = (rec["pos"] as Vector3) + shift
 
 
+func set_touch_nitro(active: bool) -> void:
+	_touch_nitro = active
+
+
 func shutdown_fx() -> void:
 	for m: MultiMeshInstance3D in [_skid_mmi, _smoke_mmi]:
 		if m != null and is_instance_valid(m):
 			if m.get_parent() == self:
 				remove_child(m)
 			m.free()
+	for f: MeshInstance3D in [_nitro_flame_l, _nitro_flame_r]:
+		if f != null and is_instance_valid(f):
+			if f.get_parent() != null:
+				f.get_parent().remove_child(f)
+			f.free()
+	_nitro_flame_l = null
+	_nitro_flame_r = null
+	_nitro_mat = null
 	_skid_mmi = null
 	_smoke_mmi = null
 	_skid_mm = null
@@ -240,6 +266,9 @@ func _exit_tree() -> void:
 	for p: AudioStreamPlayer in [_engine_player, _screech_player, _impact_player, _horn_player, _siren_player]:
 		if p != null and is_instance_valid(p) and p.playing:
 			p.stop()
+	_nitro_flame_l = null
+	_nitro_flame_r = null
+	_nitro_mat = null
 	_skid_mmi = null
 	_smoke_mmi = null
 	_skid_mm = null
@@ -254,6 +283,15 @@ func _physics_process(delta: float) -> void:
 	if (not driver_active) and (not ai_active) and (not siren_active) and not is_drifting and health >= 40.0 and _active_smoke_count <= 0 and _grounded_wheels >= 2 and linear_velocity.length_squared() < 0.04 and angular_velocity.length_squared() < 0.02:
 		_prev_vel = linear_velocity
 		speed_kmh = 0.0
+		nitro_active = false
+		if _nitro_flame_l != null:
+			_nitro_flame_l.visible = false
+		if _nitro_flame_r != null:
+			_nitro_flame_r.visible = false
+		if nitro_fuel < NITRO_MAX:
+			nitro_fuel = minf(NITRO_MAX, nitro_fuel + NITRO_REGEN_PER_S * delta)
+			if nitro_fuel >= 12.0:
+				_nitro_lockout = false
 		_impact_cooldown_s = maxf(0.0, _impact_cooldown_s - delta)
 		if _screech_player != null and _screech_player.playing:
 			_screech_player.stop()
@@ -267,6 +305,7 @@ func _physics_process(delta: float) -> void:
 	var throttle: float = 0.0
 	var steer_in: float = 0.0
 	var handbrake: bool = false
+	var nitro_in: bool = false
 	if driver_active:
 		var vp: Viewport = get_viewport() if is_inside_tree() else null
 		var focus_ctrl: Control = vp.gui_get_focus_owner() if vp != null else null
@@ -274,15 +313,16 @@ func _physics_process(delta: float) -> void:
 			throttle = Input.get_action_strength(&"move_forward") - Input.get_action_strength(&"move_back")
 			steer_in = Input.get_action_strength(&"move_left") - Input.get_action_strength(&"move_right")
 			handbrake = Input.is_action_pressed(&"jump")
+			nitro_in = Input.is_action_pressed(&"nitro") or Input.is_action_pressed(&"sprint") or _touch_nitro
 	elif ai_active:
 		throttle = ai_throttle
 		steer_in = ai_steer
 		handbrake = ai_handbrake
 
-	step_physics(delta, throttle, steer_in, handbrake)
+	step_physics(delta, throttle, steer_in, handbrake, nitro_in)
 
 
-func step_physics(delta: float, throttle: float, steer_in: float, handbrake: bool) -> void:
+func step_physics(delta: float, throttle: float, steer_in: float, handbrake: bool, nitro_in: bool = false) -> void:
 	if delta <= 0.0:
 		return
 	if _stats.is_empty():
@@ -307,7 +347,22 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 	var lat_speed: float = linear_velocity.dot(right)
 	speed_kmh = absf(fwd_speed) * 3.6
 
-	var spd_norm: float = clampf(absf(fwd_speed) / maxf(1.0, stat_top_spd), 0.0, 1.0)
+	var can_nitro: bool = driver_active and not is_wrecked and nitro_in and (throttle > 0.1 or fwd_speed > 2.5) and not _nitro_lockout and nitro_fuel > 0.5
+	nitro_active = can_nitro
+	if nitro_active:
+		nitro_fuel = maxf(0.0, nitro_fuel - NITRO_DRAIN_PER_S * delta)
+		if nitro_fuel <= 0.5:
+			_nitro_lockout = true
+	else:
+		var regen_rate: float = NITRO_DRIFT_REGEN_PER_S if is_drifting else NITRO_REGEN_PER_S
+		nitro_fuel = minf(NITRO_MAX, nitro_fuel + regen_rate * delta)
+		if nitro_fuel >= 12.0:
+			_nitro_lockout = false
+
+	var eff_top_spd: float = stat_top_spd * (NITRO_TOP_SPEED_MULT if nitro_active else 1.0)
+	var eff_engine: float = stat_engine * (NITRO_ENGINE_MULT if nitro_active else 1.0)
+
+	var spd_norm: float = clampf(absf(fwd_speed) / maxf(1.0, eff_top_spd), 0.0, 1.0)
 	var max_steer: float = lerpf(0.52, 0.22, spd_norm)
 	_cur_steer_rad = move_toward(_cur_steer_rad, steer_in * max_steer, 2.8 * delta)
 
@@ -385,8 +440,8 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 					if handbrake and not is_front:
 						long_f = -clampf(w_fwd_spd * 3200.0, -BRAKE_FORCE_MAX, BRAKE_FORCE_MAX)
 					elif throttle > 0.05:
-						if w_fwd_spd < stat_top_spd:
-							long_f = throttle * (stat_engine * 0.25) * (1.0 - spd_norm * 0.45)
+						if w_fwd_spd < eff_top_spd:
+							long_f = throttle * (eff_engine * 0.25) * (1.0 - spd_norm * 0.45)
 					elif throttle < -0.05:
 						if w_fwd_spd > 1.2:
 							long_f = -BRAKE_FORCE_MAX * 0.25
@@ -419,8 +474,8 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 				wn.rotation.x = _wheel_spin_rad
 	else:
 		# Headless/out-of-tree fallback kinematic step for unit testing
-		var sim_accel: float = throttle * 14.0 if not is_wrecked else 0.0
-		var v_f: float = clampf(fwd_speed + sim_accel * delta, -12.0, stat_top_spd)
+		var sim_accel: float = throttle * (14.0 * (NITRO_ENGINE_MULT if nitro_active else 1.0)) if not is_wrecked else 0.0
+		var v_f: float = clampf(fwd_speed + sim_accel * delta, -12.0, eff_top_spd)
 		if absf(throttle) < 0.05 or is_wrecked:
 			v_f = move_toward(v_f, 0.0, 6.0 * delta)
 		linear_velocity = fwd * v_f
@@ -431,6 +486,29 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 			var wn: Node3D = _wheel_nodes[wi]
 			wn.rotation.y = _cur_steer_rad if wi < 2 else 0.0
 			wn.rotation.x = _wheel_spin_rad
+
+	if nitro_active and _grounded_wheels > 0:
+		apply_central_force(fwd * stat_mass * 4.5)
+
+	if nitro_active:
+		var flicker: float = 0.85 + 0.35 * sin(float(Time.get_ticks_msec()) * 0.045)
+		if _nitro_flame_l != null:
+			_nitro_flame_l.visible = true
+			_nitro_flame_l.scale = Vector3(1.0, flicker, 1.0)
+		if _nitro_flame_r != null:
+			_nitro_flame_r.visible = true
+			_nitro_flame_r.scale = Vector3(1.0, flicker, 1.0)
+		if is_inside_tree():
+			_nitro_smoke_accum += delta
+			if _nitro_smoke_accum >= 0.08:
+				_nitro_smoke_accum = 0.0
+				var hl_n: float = float(_dims.get("half_l", 2.18))
+				_spawn_smoke(global_position - fwd * (hl_n + 0.35) + Vector3.UP * 0.28, 0.28)
+	else:
+		if _nitro_flame_l != null:
+			_nitro_flame_l.visible = false
+		if _nitro_flame_r != null:
+			_nitro_flame_r.visible = false
 
 	# Visual chassis roll & pitch weight transfer
 	var lat_accel: float = accel_vec.dot(right)
@@ -533,7 +611,7 @@ func _update_audio(abs_spd: float, throttle: float, drift_intensity: float) -> v
 		var norm_spd: float = clampf(abs_spd / TOP_SPEED_MPS, 0.0, 1.0)
 		var gear_rpm: float = fmod(norm_spd * 3.4, 1.0)
 		var base_rpm: float = clampf(0.20 + norm_spd * 0.45 + gear_rpm * 0.45 + absf(throttle) * 0.14, 0.15, 1.0)
-		_engine_player.pitch_scale = lerpf(0.75, 2.05, base_rpm)
+		_engine_player.pitch_scale = lerpf(0.75, 2.05, base_rpm) + (0.28 if nitro_active else 0.0)
 		_engine_player.volume_db = lerpf(-24.0, -16.0, clampf(absf(throttle) * 0.6 + norm_spd * 0.4, 0.0, 1.0))
 
 	if _screech_player != null:
@@ -575,6 +653,39 @@ func _ensure_children() -> void:
 		_chassis_pivot = Node3D.new()
 		_chassis_pivot.name = "ChassisPivot"
 		_visual_root.add_child(_chassis_pivot)
+
+	if _nitro_flame_l == null or _nitro_flame_r == null:
+		if _nitro_mat == null:
+			_nitro_mat = StandardMaterial3D.new()
+			_nitro_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_nitro_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			_nitro_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_nitro_mat.albedo_color = Color(0.25, 0.85, 1.0, 0.92)
+		var flame_mesh: CylinderMesh = CylinderMesh.new()
+		flame_mesh.top_radius = 0.02
+		flame_mesh.bottom_radius = 0.11
+		flame_mesh.height = 0.65
+		flame_mesh.radial_segments = 8
+		if _nitro_flame_l == null:
+			_nitro_flame_l = MeshInstance3D.new()
+			_nitro_flame_l.name = "NitroFlameL"
+			_nitro_flame_l.mesh = flame_mesh
+			_nitro_flame_l.material_override = _nitro_mat
+			_nitro_flame_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_nitro_flame_l.rotation.x = deg_to_rad(90.0)
+			_nitro_flame_l.position = Vector3(-0.48, 0.28, hl + 0.14)
+			_nitro_flame_l.visible = false
+			_visual_root.add_child(_nitro_flame_l)
+		if _nitro_flame_r == null:
+			_nitro_flame_r = MeshInstance3D.new()
+			_nitro_flame_r.name = "NitroFlameR"
+			_nitro_flame_r.mesh = flame_mesh
+			_nitro_flame_r.material_override = _nitro_mat
+			_nitro_flame_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_nitro_flame_r.rotation.x = deg_to_rad(90.0)
+			_nitro_flame_r.position = Vector3(0.48, 0.28, hl + 0.14)
+			_nitro_flame_r.visible = false
+			_visual_root.add_child(_nitro_flame_r)
 
 	if _engine_player == null:
 		_engine_player = AudioStreamPlayer.new()

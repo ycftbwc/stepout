@@ -96,7 +96,7 @@ void fragment() {
 				: textureLod(tex_albedo, gr_uv, v_mip_lod);
 			albedo = tex_g.rgb * COLOR.rgb * mix(1.0, 0.94, v_wear) * COLOR.a;
 			rough = 0.88;
-			spec = 0.18;
+			spec = 0.0;
 		} else if (urban_blend > 0.98) {
 			vec4 tex_c;
 			vec4 orm_c = vec4(1.0, 0.78, 0.0, 1.0);

@@ -400,3 +400,60 @@ func test_osm_world_map_clip_and_adana_vectors_zero_orphans() -> void:
 	assert_int(map_w._adana_buildings.size()).is_equal(1)
 	assert_bool(map_w._has_custom_adana_vectors).is_true()
 	map_w.free()
+
+
+func test_regional_pack_superblocks_and_routing_segments() -> void:
+	var reader: RegionalPackReader = RegionalPackReader.new()
+	var ok: bool = reader.load_pack()
+	assert_bool(ok).is_true()
+	assert_bool(reader.is_loaded()).is_true()
+
+	var bounds: Array[Dictionary] = reader.get_map_superblock_bounds()
+	assert_int(bounds.size()).is_greater(0)
+
+	var first_sb: Vector2i = bounds[0].get("sb", Vector2i.ZERO)
+	var detail: Dictionary = reader.get_map_superblock_detail(first_sb)
+	assert_bool(detail is Dictionary).is_true()
+	assert_bool(detail.has("roads") or detail.has("buildings") or detail.has("water")).is_true()
+
+	var segs: Array[Dictionary] = reader.extract_offline_routing_segments()
+	assert_int(segs.size()).is_greater(0)
+
+
+func test_osm_world_map_navigation_and_axis_bbox_zero_orphans() -> void:
+	var map_w: OsmWorldMapWidget = OsmWorldMapWidget.new()
+	var vertical_pts: PackedVector2Array = PackedVector2Array([
+		Vector2(35.330, 36.990),
+		Vector2(35.330, 36.995),
+	])
+	var bbox: Rect2 = map_w._pts_bbox(vertical_pts)
+	assert_bool(bbox.size.x > 0.0 and bbox.size.y > 0.0).is_true()
+
+	var route_pts: PackedVector2Array = PackedVector2Array([
+		Vector2(36.990, 35.330),
+		Vector2(36.992, 35.332),
+		Vector2(36.994, 35.334),
+	])
+	map_w.set_navigation_route(route_pts, 36.994, 35.334, "Seyhan", 450.0)
+	map_w.set_player_location(36.99, 35.33, 0.7)
+	map_w.clear_navigation_route()
+	map_w.free()
+
+	var mm: MinimapWidget = MinimapWidget.new()
+	mm.set_snapshot({
+		"player_pos": Vector2(0.0, 0.0),
+		"player_yaw": 0.0,
+		"route": PackedVector2Array([Vector2(0.0, 0.0), Vector2(30.0, 40.0)]),
+		"nav_target": Vector2(30.0, 40.0),
+	})
+	var data: Dictionary = mm.build_batched_canvas_data()
+	assert_bool(data is Dictionary).is_true()
+	mm.free()
+
+
+func test_go_outside_hud_nitro_bar_and_nav_status_zero_orphans() -> void:
+	var hud: GoOutsideHud = GoOutsideHud.new()
+	hud.set_vehicle_hud(true, "Sedan", 110.0, "Barış Radyo", 65.0, true)
+	hud.set_navigation_status(true, "GPS · 450m")
+	hud.clear_navigation_route()
+	hud.free()

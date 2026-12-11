@@ -44,7 +44,12 @@ func _init() -> void:
 	blob_shadow_mat.shader = blob_shader
 	blob_shadow_mat.set_shader_parameter("tex_blob", blob_tex)
 
-	impostor_mat = building_mat.duplicate() as ShaderMaterial
+	var impostor_shader: Shader = load("res://src/rendering/shaders/impostor_simple.gdshader") as Shader
+	impostor_mat = ShaderMaterial.new()
+	if impostor_shader != null:
+		impostor_mat.shader = impostor_shader
+	else:
+		impostor_mat = building_mat.duplicate() as ShaderMaterial
 
 	lamp_pool_mat = ShaderMaterial.new()
 	if lamp_shader != null:

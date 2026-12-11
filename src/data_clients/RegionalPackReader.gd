@@ -8,7 +8,7 @@ const CHUNK_SIZE_M: float = 200.0
 const DEM_STEP_M: float = 6.25
 const LAT_M_PER_DEG: float = 111320.0
 const MAX_CACHED_SUPERBLOCKS: int = 12
-const MAP_VECTOR_CACHE_PATH: String = "user://adana_map_vectors_v4.json"
+const MAP_VECTOR_CACHE_PATH: String = "user://adana_map_vectors_v5.json"
 
 var loaded: bool = false
 var pack_path: String = DEFAULT_PACK_PATH
@@ -625,11 +625,11 @@ func extract_offline_map_vectors() -> Dictionary:
 					for idx: int in range(fp_b.size()):
 						fp_b[idx] += chunk_world_off
 					var b_ll: PackedVector2Array = _world_pts_to_latlon(fp_b)
-					if _is_valid_polygon(b_ll, 0.00009):
+					if _is_valid_polygon(b_ll, 0.00007):
 						raw_buildings.append(b_ll)
 
-	const MAX_MAJOR_ROADS: int = 5000
-	const MAX_MINOR_ROADS: int = 3500
+	const MAX_MAJOR_ROADS: int = 20000
+	const MAX_MINOR_ROADS: int = 8000
 	var roads: Array[Dictionary] = []
 	if major_roads.size() <= MAX_MAJOR_ROADS:
 		roads.append_array(major_roads)
@@ -645,7 +645,7 @@ func extract_offline_map_vectors() -> Dictionary:
 		for i: int in range(MAX_MINOR_ROADS):
 			roads.append(minor_roads[int(floor(float(i) * step_min))])
 
-	const MAX_MAP_BUILDINGS: int = 6500
+	const MAX_MAP_BUILDINGS: int = 12000
 	var buildings: Array[PackedVector2Array] = []
 	if raw_buildings.size() <= MAX_MAP_BUILDINGS:
 		buildings.append_array(raw_buildings)
@@ -694,3 +694,167 @@ func extract_offline_map_vectors() -> Dictionary:
 		"buildings": buildings,
 		"districts": districts.duplicate(),
 	}
+
+
+func get_map_superblock_bounds() -> Array[Dictionary]:
+	## Returns [{"sb": Vector2i, "bbox_ll": Rect2}] for every superblock in _block_index.
+	## Rect2 is in (lat, lon) coordinates, padded by 0.001 deg. Thread-safe.
+	var out: Array[Dictionary] = []
+	if not loaded:
+		return out
+	_mutex.lock()
+	var sb_keys: Array = _block_index.keys()
+	_mutex.unlock()
+
+	var sb_size_m: float = float(SUPERBLOCK_CHUNKS) * CHUNK_SIZE_M
+	const PAD_DEG: float = 0.001
+	for sb_v: Variant in sb_keys:
+		if not (sb_v is Vector2i):
+			continue
+		var sb: Vector2i = sb_v as Vector2i
+		var min_wx: float = float(sb.x) * sb_size_m
+		var max_wx: float = float(sb.x + 1) * sb_size_m
+		var min_wz: float = float(sb.y) * sb_size_m
+		var max_wz: float = float(sb.y + 1) * sb_size_m
+		var ll_nw: Dictionary = adana_world_to_wgs84(min_wx, min_wz)
+		var ll_se: Dictionary = adana_world_to_wgs84(max_wx, max_wz)
+		var min_lat: float = minf(float(ll_nw["lat"]), float(ll_se["lat"])) - PAD_DEG
+		var max_lat: float = maxf(float(ll_nw["lat"]), float(ll_se["lat"])) + PAD_DEG
+		var min_lon: float = minf(float(ll_nw["lon"]), float(ll_se["lon"])) - PAD_DEG
+		var max_lon: float = maxf(float(ll_nw["lon"]), float(ll_se["lon"])) + PAD_DEG
+		out.append({
+			"sb": sb,
+			"bbox_ll": Rect2(min_lat, min_lon, max_lat - min_lat, max_lon - min_lon),
+		})
+	return out
+
+
+func get_map_superblock_detail(sb: Vector2i) -> Dictionary:
+	## Extracts ALL minor/local roads and ALL buildings (>= 3 verts) in superblock `sb`
+	## using the thread-safe LRU-cached _get_superblock_dict(sb).
+	var roads: Array[Dictionary] = []
+	var buildings: Array[PackedVector2Array] = []
+	if not loaded:
+		return {"roads": roads, "buildings": buildings}
+
+	var sb_dict: Dictionary = _get_superblock_dict(sb)
+	if sb_dict.is_empty():
+		return {"roads": roads, "buildings": buildings}
+
+	var detail_road_classes: PackedStringArray = PackedStringArray([
+		"residential", "unclassified", "living_street", "service", "pedestrian",
+	])
+
+	for key_v: Variant in sb_dict.keys():
+		var ckey: String = str(key_v)
+		var parts: PackedStringArray = ckey.split("_")
+		if parts.size() != 2:
+			continue
+		var cx: int = int(parts[0])
+		var cz: int = int(parts[1])
+		var chunk_world_off: Vector2 = Vector2(float(cx) * CHUNK_SIZE_M, float(cz) * CHUNK_SIZE_M)
+		var chunk_v: Variant = sb_dict[key_v]
+		if not (chunk_v is Dictionary):
+			continue
+		var cd: Dictionary = chunk_v as Dictionary
+
+		for rv: Variant in (cd.get("r", []) as Array):
+			if not (rv is Array):
+				continue
+			var rarr: Array = rv as Array
+			if rarr.size() < 7:
+				continue
+			var cls_s: String = str(rarr[1])
+			if not (cls_s in detail_road_classes):
+				continue
+			var pts_enu: PackedVector2Array = _decode_vec2_list(rarr[6] as Array)
+			if pts_enu.size() < 2:
+				continue
+			for idx: int in range(pts_enu.size()):
+				pts_enu[idx] += chunk_world_off
+			roads.append({
+				"pts": _world_pts_to_latlon(pts_enu),
+				"cls": cls_s,
+			})
+
+		for bv: Variant in (cd.get("b", []) as Array):
+			if not (bv is Array):
+				continue
+			var barr: Array = bv as Array
+			if barr.size() < 5:
+				continue
+			var fp_b: PackedVector2Array = _decode_vec2_list(barr[4] as Array)
+			if fp_b.size() >= 3:
+				for idx: int in range(fp_b.size()):
+					fp_b[idx] += chunk_world_off
+				buildings.append(_world_pts_to_latlon(fp_b))
+
+	return {"roads": roads, "buildings": buildings}
+
+
+func extract_offline_routing_segments() -> Array[Dictionary]:
+	## Scans all superblocks via _decode_superblock_nocache for drivable road classes.
+	## Returns [{"pts_world": PackedVector2Array, "weight": float}] in Adana world (wx, wz).
+	var out: Array[Dictionary] = []
+	if not loaded:
+		return out
+
+	var weights: Dictionary = {
+		"motorway": 0.55,
+		"motorway_link": 0.55,
+		"trunk": 0.65,
+		"trunk_link": 0.65,
+		"primary": 0.75,
+		"primary_link": 0.75,
+		"secondary": 0.85,
+		"secondary_link": 0.85,
+		"tertiary": 0.95,
+		"tertiary_link": 0.95,
+		"residential": 1.15,
+		"unclassified": 1.15,
+		"living_street": 1.15,
+	}
+
+	_mutex.lock()
+	var sb_keys: Array = _block_index.keys()
+	_mutex.unlock()
+
+	for sb_v: Variant in sb_keys:
+		if not (sb_v is Vector2i):
+			continue
+		var sb_dict: Dictionary = _decode_superblock_nocache(sb_v as Vector2i)
+		if sb_dict.is_empty():
+			continue
+		for key_v: Variant in sb_dict.keys():
+			var ckey: String = str(key_v)
+			var parts: PackedStringArray = ckey.split("_")
+			if parts.size() != 2:
+				continue
+			var cx: int = int(parts[0])
+			var cz: int = int(parts[1])
+			var chunk_world_off: Vector2 = Vector2(float(cx) * CHUNK_SIZE_M, float(cz) * CHUNK_SIZE_M)
+			var chunk_v: Variant = sb_dict[key_v]
+			if not (chunk_v is Dictionary):
+				continue
+			var cd: Dictionary = chunk_v as Dictionary
+
+			for rv: Variant in (cd.get("r", []) as Array):
+				if not (rv is Array):
+					continue
+				var rarr: Array = rv as Array
+				if rarr.size() < 7:
+					continue
+				var cls_s: String = str(rarr[1])
+				if not weights.has(cls_s):
+					continue
+				var pts_enu: PackedVector2Array = _decode_vec2_list(rarr[6] as Array)
+				if pts_enu.size() < 2:
+					continue
+				for idx: int in range(pts_enu.size()):
+					pts_enu[idx] += chunk_world_off
+				out.append({
+					"pts_world": pts_enu,
+					"weight": float(weights[cls_s]),
+				})
+
+	return out

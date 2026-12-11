@@ -463,3 +463,41 @@ func test_traffic_sim_spawns_zero_police_cars_and_zero_orphans() -> void:
 		assert_int(int(a.get("vtype", -1))).is_not_equal(VehicleMeshFactory.VehicleType.POLICE)
 	sim.shutdown()
 	sim.free()
+
+
+func test_road_navigator_astar_and_fallback_zero_orphans() -> void:
+	var nav: RoadNavigator = RoadNavigator.new()
+	var segs: Array[Dictionary] = [
+		{"pts_world": PackedVector2Array([Vector2(0.0, 0.0), Vector2(50.0, 0.0), Vector2(100.0, 0.0)])},
+		{"pts_world": PackedVector2Array([Vector2(100.0, 0.0), Vector2(100.0, 50.0), Vector2(100.0, 100.0)])},
+		{"pts_world": PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.0, 100.0), Vector2(100.0, 100.0)])},
+		{"pts_world": PackedVector2Array([Vector2(5000.0, 5000.0), Vector2(5050.0, 5000.0)])},
+	]
+	nav.build_from_segments(segs)
+	assert_bool(nav.is_ready()).is_true()
+
+	var route: Dictionary = nav.find_route_pack_world(Vector2(2.0, 2.0), Vector2(98.0, 98.0))
+	assert_bool(bool(route.get("found", false))).is_true()
+	assert_float(float(route.get("distance_m", 0.0))).is_greater(0.0)
+	var pts: PackedVector2Array = route.get("pack_world_pts", PackedVector2Array())
+	assert_int(pts.size()).is_greater_equal(3)
+
+	var fallback: Dictionary = nav.find_route_pack_world(Vector2(2.0, 2.0), Vector2(5025.0, 5000.0))
+	assert_bool(bool(fallback.get("found", true))).is_false()
+	var fb_pts: PackedVector2Array = fallback.get("pack_world_pts", PackedVector2Array())
+	assert_int(fb_pts.size()).is_equal(2)
+
+
+func test_chunk_streamer_omni_toggle_and_parked_cache_zero_orphans() -> void:
+	var cs: ChunkStreamer = ChunkStreamer.new()
+	cs.set_omni_lights_enabled(false)
+	assert_bool(cs._omni_lights_enabled).is_false()
+	cs.set_omni_lights_enabled(true)
+	assert_bool(cs._omni_lights_enabled).is_true()
+
+	var p1: Array[Vector3] = cs.get_parked_car_positions()
+	var p2: Array[Vector3] = cs.get_parked_car_positions()
+	assert_int(p1.size()).is_equal(p2.size())
+
+	cs.shutdown()
+	cs.free()

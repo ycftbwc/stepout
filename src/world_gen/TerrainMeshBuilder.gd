@@ -465,6 +465,7 @@ static func _append_road_ribbons(
 	var width_m: float = maxf(float(road.get("width_m", 6.4)), 2.0)
 	var half_w: float = width_m * 0.5
 	var road_class: String = String(road.get("road_class", road.get("highway", "residential"))).to_lower()
+	var add_road_collision: bool = width_m >= 3.0 and not (road_class in ["footway", "path", "steps", "cycleway", "pedestrian"])
 	var has_sidewalk: bool = bool(road.get("has_sidewalk", true)) and width_m >= 4.5 and (road_class in ["motorway", "trunk", "primary", "secondary", "tertiary", "residential", "unclassified"])
 	var sidewalk_w: float = maxf(float(road.get("sidewalk_width_m", 1.5)), 0.5) if has_sidewalk else 0.0
 	var is_marked_road: bool = road_class in ["primary", "secondary", "tertiary", "residential", "trunk"]
@@ -537,13 +538,14 @@ static func _append_road_ribbons(
 				asphalt_col,
 				verts, normals, uvs, colors, indices
 			)
-			_append_collision_quad(
-				Vector3(l0.x, yl0_eff + ROAD_Y_OFFSET_M, l0.y),
-				Vector3(r0.x, yr0_eff + ROAD_Y_OFFSET_M, r0.y),
-				Vector3(l1.x, yl1_eff + ROAD_Y_OFFSET_M, l1.y),
-				Vector3(r1.x, yr1_eff + ROAD_Y_OFFSET_M, r1.y),
-				road_trimesh_faces
-			)
+			if add_road_collision:
+				_append_collision_quad(
+					Vector3(l0.x, yl0_eff + ROAD_Y_OFFSET_M, l0.y),
+					Vector3(r0.x, yr0_eff + ROAD_Y_OFFSET_M, r0.y),
+					Vector3(l1.x, yl1_eff + ROAD_Y_OFFSET_M, l1.y),
+					Vector3(r1.x, yr1_eff + ROAD_Y_OFFSET_M, r1.y),
+					road_trimesh_faces
+				)
 
 			if has_sidewalk:
 				var mid_seg: Vector2 = (p0 + p1) * 0.5

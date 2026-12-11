@@ -13,6 +13,8 @@ signal optional_weather_toggled(enabled: bool)
 signal time_changed_requested(unix_utc: int)
 signal weather_preset_requested(mode: String)
 signal radio_station_selected(idx: int)
+signal navigate_to_pin_requested(lat: float, lon: float, label: String)
+signal clear_navigation_requested()
 
 const WEATHER_PRESETS: Array[Array] = [
 	["sunny", "Weather: Sunny / Clear"],
@@ -38,6 +40,7 @@ var _top_left_panel: PanelContainer
 var _street_label: Label
 var _place_gps_label: Label
 var _explorer_label: Label
+var _nav_label: Label
 var _stats_label: Label
 
 # Top-center compass & weather pill
@@ -79,6 +82,8 @@ var _minimap: MinimapWidget
 var _attribution_label: Label
 var _vehicle_panel: PanelContainer
 var _vehicle_label: Label
+var _nitro_row: HBoxContainer
+var _nitro_bar: ProgressBar
 var _district_banner_panel: PanelContainer
 var _district_banner_label: Label
 var _district_banner_tween: Tween
@@ -206,8 +211,9 @@ func set_modal_visible(show_modal: bool) -> void:
 	if _modal_panel != null:
 		_modal_panel.visible = show_modal
 		if show_modal and _world_map != null:
-			_world_map.tiles_enabled = (_online_tiles_check != null and _online_tiles_check.button_pressed) and not (_offline_check != null and _offline_check.button_pressed)
-			_world_map.center_on(_active_lat, _active_lon)
+			_world_map.tiles_enabled = _online_tiles_check != null and _online_tiles_check.button_pressed
+			var target_zoom: int = maxi(_world_map.zoom, 13) if _world_map.zoom < 10 else _world_map.zoom
+			_world_map.center_on(_active_lat, _active_lon, target_zoom)
 			_world_map.set_pin(_active_lat, _active_lon)
 			if _world_map.tiles_enabled:
 				_world_map.request_visible_tiles()
@@ -343,19 +349,50 @@ func set_player_gta_vitals(health: float, armor: float, cash: int, weapon_name: 
 			_stats_label.text = gig_text
 
 
-func set_vehicle_hud(in_vehicle: bool, vehicle_name: String, speed_kmh: float, station_name: String) -> void:
+func set_vehicle_hud(in_vehicle: bool, vehicle_name: String, speed_kmh: float, radio_station: String = "", nitro_pct: float = 100.0, nitro_active: bool = false) -> void:
 	if _vehicle_panel == null or _vehicle_label == null:
 		return
 	if not in_vehicle:
-		if not station_name.is_empty() and station_name != "Radio Off":
+		if _nitro_row != null:
+			_nitro_row.visible = false
+		if not radio_station.is_empty() and radio_station != "Radio Off":
 			_vehicle_panel.visible = true
-			_vehicle_label.text = "♪ " + station_name
+			_vehicle_label.text = "♪ " + radio_station
 		else:
 			_vehicle_panel.visible = false
 		return
 	_vehicle_panel.visible = true
-	var radio_txt: String = station_name if not station_name.is_empty() else "Radio Off"
+	var radio_txt: String = radio_station if not radio_station.is_empty() else "Radio Off"
 	_vehicle_label.text = "%s · %d km/h · ♪ %s" % [vehicle_name, int(roundf(speed_kmh)), radio_txt]
+	if _nitro_row != null:
+		_nitro_row.visible = true
+	if _nitro_bar != null:
+		_nitro_bar.value = clampf(nitro_pct, 0.0, 100.0)
+		_nitro_bar.modulate = Color(1.0, 0.85, 0.35, 1.0) if nitro_active else Color(0.35, 0.88, 1.0, 0.92)
+
+
+func set_navigation_status(active: bool, text: String = "") -> void:
+	if _nav_label == null:
+		return
+	_nav_label.visible = active and not text.is_empty()
+	_nav_label.text = text
+
+
+func set_navigation_route(latlon_pts: PackedVector2Array, dest_lat: float, dest_lon: float, dest_name: String = "", distance_m: float = 0.0) -> void:
+	if _world_map != null:
+		_world_map.set_navigation_route(latlon_pts, dest_lat, dest_lon, dest_name, distance_m)
+
+
+func clear_navigation_route() -> void:
+	if _world_map != null:
+		_world_map.clear_navigation_route()
+	if _nav_label != null:
+		_nav_label.visible = false
+
+
+func set_map_pack_reader(reader: RegionalPackReader) -> void:
+	if _world_map != null and _world_map.has_method(&"set_pack_reader"):
+		_world_map.set_pack_reader(reader)
 
 
 func set_radio_status_ui(station_idx: int, display_text: String) -> void:
@@ -382,7 +419,7 @@ func populate_adana_districts(districts: Array) -> void:
 		_district_option.selected = 0
 
 
-func set_current_coordinates(lat: float, lon: float) -> void:
+func set_current_coordinates(lat: float, lon: float, yaw_rad: float = 0.0) -> void:
 	_active_lat = lat
 	_active_lon = lon
 	if _lat_edit != null and not _lat_edit.has_focus():
@@ -390,7 +427,7 @@ func set_current_coordinates(lat: float, lon: float) -> void:
 	if _lon_edit != null and not _lon_edit.has_focus():
 		_lon_edit.text = "%.4f" % lon
 	if _world_map != null:
-		_world_map.set_player_location(lat, lon)
+		_world_map.set_player_location(lat, lon, yaw_rad)
 
 
 func show_osm_error(title: String, detail: String) -> void:
@@ -712,6 +749,13 @@ func _build_ui() -> void:
 	_explorer_label.modulate = Color(0.72, 0.88, 0.78, 0.92)
 	tl_vbox.add_child(_explorer_label)
 
+	_nav_label = Label.new()
+	_nav_label.visible = false
+	_nav_label.text = ""
+	_nav_label.add_theme_font_size_override("font_size", 11)
+	_nav_label.modulate = Color(0.84, 0.56, 1.0, 0.98)
+	tl_vbox.add_child(_nav_label)
+
 	_stats_label = Label.new()
 	_stats_label.text = ""
 	_stats_label.visible = false
@@ -839,7 +883,7 @@ func _build_ui() -> void:
 	add_child(_controls_panel)
 
 	var controls_lbl: Label = Label.new()
-	controls_lbl.text = "WASD Move/Drive · F Car · G Horn/Siren · R Radio · Space Brake/Jump · V Cam · H Hints · Tab Map"
+	controls_lbl.text = "WASD Move/Drive · Shift Sprint/Nitro · F Car · G Horn · R Radio · Tab Map/GPS · H Hints"
 	controls_lbl.add_theme_font_size_override("font_size", 11)
 	controls_lbl.modulate = Color(0.86, 0.88, 0.90, 0.9)
 	_controls_panel.add_child(controls_lbl)
@@ -907,11 +951,36 @@ func _build_ui() -> void:
 	_vehicle_panel.offset_bottom = -32.0
 	add_child(_vehicle_panel)
 
+	var veh_vbox: VBoxContainer = VBoxContainer.new()
+	veh_vbox.add_theme_constant_override("separation", 3)
+	_vehicle_panel.add_child(veh_vbox)
+
 	_vehicle_label = Label.new()
 	_vehicle_label.text = ""
 	_vehicle_label.add_theme_font_size_override("font_size", 12)
 	_vehicle_label.modulate = Color(0.95, 0.85, 0.55, 0.96)
-	_vehicle_panel.add_child(_vehicle_label)
+	veh_vbox.add_child(_vehicle_label)
+
+	_nitro_row = HBoxContainer.new()
+	_nitro_row.add_theme_constant_override("separation", 6)
+	_nitro_row.visible = false
+	veh_vbox.add_child(_nitro_row)
+
+	var nitro_lbl: Label = Label.new()
+	nitro_lbl.text = "N2O"
+	nitro_lbl.add_theme_font_size_override("font_size", 10)
+	nitro_lbl.modulate = Color(0.55, 0.92, 1.0, 0.95)
+	_nitro_row.add_child(nitro_lbl)
+
+	_nitro_bar = ProgressBar.new()
+	_nitro_bar.min_value = 0.0
+	_nitro_bar.max_value = 100.0
+	_nitro_bar.value = 100.0
+	_nitro_bar.show_percentage = false
+	_nitro_bar.custom_minimum_size = Vector2(110.0, 8.0)
+	_nitro_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_nitro_bar.modulate = Color(0.35, 0.88, 1.0, 0.92)
+	_nitro_row.add_child(_nitro_bar)
 
 	# Bottom-right transient District Arrival Banner
 	_district_banner_panel = PanelContainer.new()
@@ -1069,6 +1138,7 @@ func _build_ui() -> void:
 	_world_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_world_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_world_map.coordinate_picked.connect(_sync_pin_to_edits)
+	_world_map.route_requested.connect(func(lat: float, lon: float, lbl: String) -> void: navigate_to_pin_requested.emit(lat, lon, lbl))
 	_world_map.teleport_requested.connect(func(lat: float, lon: float) -> void:
 		if _lat_edit != null:
 			_lat_edit.text = "%.4f" % lat
@@ -1117,6 +1187,26 @@ func _build_ui() -> void:
 	teleport_pin_btn.add_theme_color_override("font_hover_color", Color(0.04, 0.05, 0.06, 1.0))
 	teleport_pin_btn.pressed.connect(_on_go_to_place_pressed)
 	map_bar.add_child(teleport_pin_btn)
+
+	var route_pin_btn: Button = Button.new()
+	route_pin_btn.text = "Route to Pin"
+	var rt_norm: StyleBoxFlat = _make_glass_style(Color(0.22, 0.714, 1.0, 0.90), Color(1.0, 1.0, 1.0, 0.25), 6, 10, 5)
+	var rt_hover: StyleBoxFlat = _make_glass_style(Color(0.32, 0.78, 1.0, 1.0), Color(1.0, 1.0, 1.0, 0.4), 6, 10, 5)
+	route_pin_btn.add_theme_stylebox_override("normal", rt_norm)
+	route_pin_btn.add_theme_stylebox_override("hover", rt_hover)
+	route_pin_btn.add_theme_color_override("font_color", Color(0.06, 0.07, 0.09, 1.0))
+	route_pin_btn.add_theme_color_override("font_hover_color", Color(0.04, 0.05, 0.06, 1.0))
+	route_pin_btn.pressed.connect(func() -> void:
+		var lat: float = float(_lat_edit.text) if _lat_edit != null and _lat_edit.text.is_valid_float() else _world_map.pin_lat
+		var lon: float = float(_lon_edit.text) if _lon_edit != null and _lon_edit.text.is_valid_float() else _world_map.pin_lon
+		navigate_to_pin_requested.emit(lat, lon, "Map Pin")
+	)
+	map_bar.add_child(route_pin_btn)
+
+	var clear_nav_btn: Button = Button.new()
+	clear_nav_btn.text = "Clear Nav"
+	clear_nav_btn.pressed.connect(func() -> void: clear_navigation_requested.emit())
+	map_bar.add_child(clear_nav_btn)
 
 	# Right Column: ScrollContainer with Teleport, Weather, Time & Quality Controls
 	var right_scroll: ScrollContainer = ScrollContainer.new()
@@ -1314,24 +1404,24 @@ func _build_ui() -> void:
 	right_vbox.add_child(net_row)
 
 	_offline_check = CheckButton.new()
-	_offline_check.text = "Offline World Maps"
-	_offline_check.button_pressed = false
-	_offline_check.toggled.connect(func(on: bool) -> void:
+	_offline_check.text = "Offline Adana Map"
+	_offline_check.button_pressed = true
+	_offline_check.toggled.connect(func(_on: bool) -> void:
 		if _world_map != null:
-			_world_map.tiles_enabled = not on and (_online_tiles_check != null and _online_tiles_check.button_pressed)
-			if _world_map.tiles_enabled:
-				_world_map.request_visible_tiles()
+			_world_map.queue_redraw()
 	)
 	net_row.add_child(_offline_check)
 
 	_online_tiles_check = CheckButton.new()
-	_online_tiles_check.text = "Online Raster Tiles"
+	_online_tiles_check.text = "OSM Online Tiles"
 	_online_tiles_check.button_pressed = false
 	_online_tiles_check.toggled.connect(func(on: bool) -> void:
 		if _world_map != null:
-			_world_map.tiles_enabled = on and not (_offline_check != null and _offline_check.button_pressed)
-			if _world_map.tiles_enabled:
+			_world_map.tiles_enabled = on
+			if on:
 				_world_map.request_visible_tiles()
+			else:
+				_world_map.queue_redraw()
 	)
 	net_row.add_child(_online_tiles_check)
 

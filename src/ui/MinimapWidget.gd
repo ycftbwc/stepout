@@ -347,6 +347,28 @@ func build_batched_canvas_data() -> Dictionary:
 				var svc_col: Color = SERVICE_KEBAP_COLOR if kind == "kebap" else SERVICE_TAMIRHANE_COLOR
 				_append_circle(pts, cols, idxs, sp_svc, 3.2, svc_col, 6)
 
+	# GTA GPS route & destination ring (drawn before player chevron)
+	var route_pts: Variant = _snapshot.get("route", null)
+	if route_pts != null:
+		var r_screen: PackedVector2Array = _to_screen_poly(route_pts, center, cos_y, sin_y)
+		if r_screen.size() >= 2:
+			var route_casing := Color(0.141, 0.031, 0.231, 0.95)
+			var route_core := Color(0.75, 0.34, 1.0, 0.96)
+			for i: int in range(r_screen.size() - 1):
+				_append_segment(pts, cols, idxs, r_screen[i], r_screen[i + 1], 3.2, route_casing, center, clip_r)
+			for i: int in range(r_screen.size() - 1):
+				_append_segment(pts, cols, idxs, r_screen[i], r_screen[i + 1], 1.9, route_core, center, clip_r)
+
+	var nav_target_v: Variant = _snapshot.get("nav_target", null)
+	if nav_target_v is Vector2:
+		var sp_nav: Vector2 = _world_to_minimap(nav_target_v as Vector2, center, cos_y, sin_y)
+		var nav_off: Vector2 = sp_nav - center
+		if nav_off.length() > clip_r - 5.0:
+			sp_nav = center + nav_off.normalized() * (clip_r - 5.0)
+		var nav_col := Color(0.83, 0.37, 1.0, 1.0)
+		_append_circle(pts, cols, idxs, sp_nav, 5.5, Color(0.83, 0.37, 1.0, 0.28), 12)
+		_append_ring(pts, cols, idxs, sp_nav, 3.2, 4.8, nav_col, 14)
+
 	# Player directional triangle at center (pointing up)
 	var base_p: int = pts.size()
 	pts.append_array(PackedVector2Array([

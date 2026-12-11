@@ -62,6 +62,8 @@ func set_vehicle_button(show_btn: bool, in_vehicle: bool) -> void:
 		_vehicle_btn.text = "Exit [F]" if in_vehicle else "Car [F]"
 	if _jump_btn != null:
 		_jump_btn.text = "Brake" if in_vehicle else "Jump"
+	if _sprint_btn != null:
+		_sprint_btn.text = "Nitro" if in_vehicle else "Sprint"
 
 
 func _get_safe_margin_bottom_right() -> Vector2:

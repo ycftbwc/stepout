@@ -18,6 +18,7 @@ var pitch_rad: float = -0.22
 var orbit_enabled: bool = true
 var chase_mode: bool = false
 var look_back: bool = false
+var boost_fov_active: bool = false
 
 var _spring_arm: SpringArm3D
 var _camera: Camera3D
@@ -41,6 +42,10 @@ var _cached_clamped_len: float = 5.2
 
 func add_trauma(amount: float) -> void:
 	_trauma = clampf(_trauma + amount, 0.0, 1.0)
+
+
+func set_nitro_boost(active: bool) -> void:
+	boost_fov_active = active
 
 
 func set_target_node(new_target: Node3D, is_vehicle: bool = false) -> void:
@@ -195,6 +200,8 @@ func _process(delta: float) -> void:
 			if chase_mode and target is RigidBody3D:
 				var car_spd: float = (target as RigidBody3D).linear_velocity.length()
 				target_fov = clampf(67.0 + car_spd * 0.52, 67.0, 83.0)
+				if boost_fov_active:
+					target_fov += 11.0
 			elif target is PlayerController:
 				var pc2: PlayerController = target as PlayerController
 				var horiz_speed: float = Vector2(pc2.velocity.x, pc2.velocity.z).length()
