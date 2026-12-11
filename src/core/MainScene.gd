@@ -436,7 +436,7 @@ func _on_navigate_to_pin_requested(dest_lat: float, dest_lon: float, label: Stri
 		route_res = {
 			"pack_world_pts": p_pts,
 			"latlon_pts": ll_pts,
-			"distance_m": GeoProjection.haversine_m(start_lat, start_lon, dest_lat, dest_lon),
+			"distance_m": _approx_geo_dist_m(start_lat, start_lon, dest_lat, dest_lon),
 		}
 	_nav_active = true
 	_nav_dest_lat = dest_lat
@@ -469,6 +469,13 @@ func _clear_navigation_target() -> void:
 	if hud_node != null and is_instance_valid(hud_node):
 		hud_node.clear_navigation_route()
 		hud_node.set_navigation_status(false, "")
+
+
+static func _approx_geo_dist_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+	var dlat: float = deg_to_rad(lat2 - lat1)
+	var dlon: float = deg_to_rad(lon2 - lon1)
+	var a: float = sin(dlat * 0.5) * sin(dlat * 0.5) + cos(deg_to_rad(lat1)) * cos(deg_to_rad(lat2)) * sin(dlon * 0.5) * sin(dlon * 0.5)
+	return 6371000.0 * 2.0 * atan2(sqrt(a), sqrt(maxf(0.0, 1.0 - a)))
 
 
 static func _cardinal_dir(dx: float, dz: float) -> String:
