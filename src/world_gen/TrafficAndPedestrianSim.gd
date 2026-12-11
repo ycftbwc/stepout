@@ -71,7 +71,7 @@ func _ensure_pools() -> void:
 
 		var types: Array[int] = [
 			VehicleMeshFactory.VehicleType.SEDAN,
-			VehicleMeshFactory.VehicleType.TAXI,
+			VehicleMeshFactory.VehicleType.HATCHBACK,
 			VehicleMeshFactory.VehicleType.DOLMUS_VAN,
 			VehicleMeshFactory.VehicleType.PICKUP,
 		]
@@ -205,7 +205,7 @@ func rebuild_paths(road_segments: Array[Dictionary], heights_lookup: Callable) -
 	var car_count: int = mini(MAX_TRAFFIC_CARS, _valid_segs.size())
 	var spawn_types: Array[int] = [
 		VehicleMeshFactory.VehicleType.SEDAN,
-		VehicleMeshFactory.VehicleType.TAXI,
+		VehicleMeshFactory.VehicleType.HATCHBACK,
 		VehicleMeshFactory.VehicleType.DOLMUS_VAN,
 		VehicleMeshFactory.VehicleType.PICKUP,
 	]
