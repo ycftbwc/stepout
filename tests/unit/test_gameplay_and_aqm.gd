@@ -196,6 +196,7 @@ func test_chunk_streamer_car_color_invariance_and_lamp_cleanup() -> void:
 
 	# Night factor spawns pooled OmniLight3D nodes and shutdown() frees them with 0 orphans
 	cs._last_lamp_xforms = [xf_a, xf_b]
+	cs.set_omni_lights_enabled(true)
 	cs.set_night_factor(1.0)
 	assert_int(cs._omni_pool.size()).is_equal(2)
 	cs.set_night_factor(0.0)
@@ -637,7 +638,7 @@ func test_chunk_streamer_hero_landmark_and_water_prop_exclusion() -> void:
 
 func test_vehicle_nitro_drain_regen_and_shutdown_zero_orphans() -> void:
 	var vc: VehicleController = VehicleController.new()
-	vc.configure(VehicleMeshFactory.VehicleType.SEDAN)
+	vc.configure_vehicle(VehicleMeshFactory.VehicleType.SEDAN, Color.WHITE)
 	vc.driver_active = true
 	vc._grounded_wheels = 2
 

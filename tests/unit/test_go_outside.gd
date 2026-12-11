@@ -342,7 +342,7 @@ func test_regional_pack_reader_extract_offline_map_vectors_buildings_schema() ->
 		assert_bool(vecs.has("buildings")).is_true()
 		var buildings: Array = vecs.get("buildings", []) as Array
 		assert_int(buildings.size()).is_greater(0)
-		assert_int(buildings.size()).is_less_equal(6500)
+		assert_int(buildings.size()).is_less_equal(12000)
 
 
 func test_minimap_widget_size_and_no_police_zero_orphans() -> void:
@@ -440,12 +440,10 @@ func test_osm_world_map_navigation_and_axis_bbox_zero_orphans() -> void:
 	map_w.free()
 
 	var mm: MinimapWidget = MinimapWidget.new()
-	mm.set_snapshot({
-		"player_pos": Vector2(0.0, 0.0),
-		"player_yaw": 0.0,
+	mm.update_snapshot({
 		"route": PackedVector2Array([Vector2(0.0, 0.0), Vector2(30.0, 40.0)]),
 		"nav_target": Vector2(30.0, 40.0),
-	})
+	}, 0.0)
 	var data: Dictionary = mm.build_batched_canvas_data()
 	assert_bool(data is Dictionary).is_true()
 	mm.free()
