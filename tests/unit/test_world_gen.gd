@@ -290,3 +290,47 @@ func test_traffic_and_pedestrian_sim_pools_and_zero_orphans() -> void:
 	assert_int(sim.get_child_count()).is_equal(0)
 
 	sim.free()
+
+
+func test_chunk_streamer_prop_shadows_and_cached_parked_positions() -> void:
+	var mat_lib: MaterialLibrary = MaterialLibrary.new()
+	var streamer: ChunkStreamer = ChunkStreamer.new()
+	streamer.use_threads = false
+	streamer.material_library = mat_lib
+	streamer._ensure_shared_prop_meshes()
+
+	streamer.set_prop_shadows_enabled(false)
+	assert_int(streamer._global_trees_mmi.cast_shadow).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	streamer.set_prop_shadows_enabled(true)
+	assert_int(streamer._global_trees_mmi.cast_shadow).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+
+	streamer._chunks[Vector2i.ZERO] = {
+		"state": ChunkStreamer.ChunkState.ACTIVE,
+		"car_transforms": [Transform3D(Basis.IDENTITY, Vector3(12.0, 0.0, 18.0))],
+	}
+	var parked: Array[Vector3] = streamer.get_parked_car_positions()
+	assert_int(parked.size()).is_equal(1)
+
+	streamer.shutdown()
+	streamer.free()
+
+
+func test_traffic_sim_12_segments_collider_cap_and_zero_orphans() -> void:
+	var sim: TrafficAndPedestrianSim = TrafficAndPedestrianSim.new()
+	var segs: Array[Dictionary] = []
+	for i: int in range(12):
+		segs.append({
+			"p0": Vector3(float(i) * 25.0, 0.0, 0.0),
+			"p1": Vector3(float(i) * 25.0 + 22.0, 0.0, 0.0),
+			"half_w": 3.5,
+		})
+	sim.rebuild_paths(segs, Callable())
+	sim.step(0.05, Vector3.ZERO)
+	var active_cols: int = 0
+	for cs: CollisionShape3D in sim._car_col_shapes:
+		if not cs.disabled:
+			active_cols += 1
+	assert_int(active_cols).is_less_equal(TrafficAndPedestrianSim.MAX_NEAR_CAR_COLLIDERS)
+	sim.shutdown()
+	assert_int(sim.get_child_count()).is_equal(0)
+	sim.free()

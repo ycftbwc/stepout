@@ -42,6 +42,8 @@ var active_gig: Dictionary = {}
 
 var _crime_cooldown_s: float = 0.0
 var _police_spawn_cd_s: float = 0.0
+var _police_recovery_cd_s: float = 0.0
+var _police_idle_despawn_s: float = 0.0
 var _bust_timer: float = 0.0
 var _police_units: Array[VehicleController] = []
 
@@ -71,6 +73,8 @@ func shutdown() -> void:
 				remove_child(p)
 			p.free()
 	_police_units.clear()
+	_police_idle_despawn_s = 0.0
+	_police_recovery_cd_s = 0.0
 	if _gig_beacon != null and is_instance_valid(_gig_beacon):
 		if _gig_beacon.get_parent() == self:
 			remove_child(_gig_beacon)
@@ -339,6 +343,11 @@ func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStre
 	# 2. Police Pursuit & Wanted Heat Decay
 	_crime_cooldown_s = maxf(0.0, _crime_cooldown_s - delta)
 	_police_spawn_cd_s = maxf(0.0, _police_spawn_cd_s - delta)
+	_police_recovery_cd_s = maxf(0.0, _police_recovery_cd_s - delta)
+	if wanted_stars > 0:
+		_police_idle_despawn_s = 0.0
+	else:
+		_police_idle_despawn_s += delta
 
 	var desired_police: int = clampi(wanted_stars, 0, MAX_POLICE_UNITS)
 	if desired_police > _police_units.size() and _police_spawn_cd_s <= 0.0 and chunk_streamer != null:
@@ -347,8 +356,22 @@ func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStre
 
 	var any_close_cop: bool = false
 	var any_bust_cop: bool = false
+	var kept_police: Array[VehicleController] = []
+	var needs_compact: bool = false
 	for p: VehicleController in _police_units:
-		if not is_instance_valid(p) or not p.is_inside_tree():
+		if not is_instance_valid(p):
+			needs_compact = true
+			continue
+		if not p.is_inside_tree():
+			if wanted_stars <= 0 and _police_idle_despawn_s >= 6.0:
+				p.set_siren_active(false)
+				p.shutdown_fx()
+				if p.get_parent() == self:
+					remove_child(p)
+				p.free()
+				needs_compact = true
+			else:
+				kept_police.append(p)
 			continue
 		var rel: Vector3 = target_pos - p.global_position
 		var dist: float = Vector2(rel.x, rel.z).length()
@@ -357,21 +380,32 @@ func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStre
 		if dist <= 7.5:
 			any_bust_cop = true
 		if wanted_stars <= 0:
+			if _police_idle_despawn_s >= 6.0 or dist > 140.0:
+				p.set_siren_active(false)
+				p.shutdown_fx()
+				if p.get_parent() == self:
+					remove_child(p)
+				p.free()
+				needs_compact = true
+				continue
 			p.ai_active = false
 			p.ai_throttle = 0.0
 			p.ai_handbrake = true
 			p.set_siren_active(false)
+			kept_police.append(p)
 			continue
 
+		kept_police.append(p)
 		if dist > 230.0 and chunk_streamer != null:
 			_relocate_police_near(p, target_pos, chunk_streamer)
 			continue
 
 		# Upright recovery if flipped
-		if p.global_transform.basis.y.y < 0.35:
+		if p.global_transform.basis.y.y < 0.35 and _police_recovery_cd_s <= 0.0:
 			p.global_position.y += 1.2
 			p.rotation.z = 0.0
 			p.rotation.x = 0.0
+			_police_recovery_cd_s = 1.5
 
 		var fwd: Vector3 = -p.global_transform.basis.z
 		fwd.y = 0.0
@@ -391,6 +425,9 @@ func update_sandbox(delta: float, target_pos: Vector3, chunk_streamer: ChunkStre
 				p.ai_throttle = 0.85 if dist > 35.0 else 0.58
 				p.ai_handbrake = false
 			p.set_siren_active(true)
+
+	if needs_compact:
+		_police_units = kept_police
 
 	var stopped_or_on_foot: bool = (active_veh == null) or (not is_instance_valid(active_veh)) or (float(active_veh.get("speed_kmh")) < 4.0)
 	if wanted_stars >= 1 and any_bust_cop and stopped_or_on_foot and not is_wasted_or_busted:

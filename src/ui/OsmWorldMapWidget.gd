@@ -618,36 +618,95 @@ func _gui_input(event: InputEvent) -> void:
 				accept_event()
 
 
+func _draw_safe_polygon(spts: PackedVector2Array, fill_col: Color, outline_col: Color) -> void:
+	if spts.size() < 3:
+		return
+	for pt: Vector2 in spts:
+		if is_nan(pt.x) or is_nan(pt.y) or absf(pt.x) >= 32000.0 or absf(pt.y) >= 32000.0:
+			return
+	var tris: PackedInt32Array = Geometry2D.triangulate_polygon(spts)
+	if not tris.is_empty():
+		draw_colored_polygon(spts, fill_col)
+	else:
+		var closed := PackedVector2Array(spts)
+		closed.append(spts[0])
+		draw_polyline(closed, outline_col, 1.5, true)
+
+
+func _can_place_label(pt: Vector2, text_len: int, placed_rects: Array[Rect2]) -> bool:
+	if pt.x < 8.0 or pt.y < 14.0 or pt.x > size.x - 16.0 or pt.y > size.y - 36.0:
+		return false
+	var w: float = float(maxi(1, text_len)) * 7.0 + 10.0
+	var h: float = 16.0
+	var candidate := Rect2(pt.x, pt.y - 12.0, w, h)
+	for r: Rect2 in placed_rects:
+		if r.intersects(candidate):
+			return false
+	placed_rects.append(candidate)
+	return true
+
+
 func _draw() -> void:
 	var rect := Rect2(Vector2.ZERO, size)
-	draw_rect(rect, Color("#0D1B2A"), true)
+	var bg_col: Color = Color(0.08, 0.12, 0.18) if zoom <= 6 else Color(0.10, 0.13, 0.15)
+	draw_rect(rect, bg_col, true)
+	if size.x < 24.0 or size.y < 24.0:
+		return
+
+	if zoom >= 7:
+		draw_rect(rect, Color(0.11, 0.14, 0.16), true)
 
 	# Graticule gridlines
 	var grid_col := Color(0.25, 0.38, 0.50, 0.25)
-	var lat_step: float = 30.0 if zoom <= 4 else (10.0 if zoom <= 7 else (2.0 if zoom <= 10 else 0.5))
-	var lon_step: float = lat_step
-	for lat_i in range(-60, 61, int(maxf(1.0, lat_step))):
-		var y: float = latlon_to_screen(float(lat_i), center_lon).y
-		if y >= -2.0 and y <= size.y + 2.0:
-			draw_line(Vector2(0.0, y), Vector2(size.x, y), grid_col, 1.0)
-	for lon_i in range(-180, 181, int(maxf(1.0, lon_step))):
-		var x: float = latlon_to_screen(center_lat, float(lon_i)).x
-		if x >= -2.0 and x <= size.x + 2.0:
-			draw_line(Vector2(x, 0.0), Vector2(x, size.y), grid_col, 1.0)
+	if zoom <= 6:
+		var lat_step_i: int = 30 if zoom <= 4 else 10
+		for lat_i: int in range(-60, 61, lat_step_i):
+			var y: float = latlon_to_screen(float(lat_i), center_lon).y
+			if y >= -2.0 and y <= size.y + 2.0:
+				draw_line(Vector2(0.0, y), Vector2(size.x, y), grid_col, 1.0)
+		for lon_i: int in range(-180, 181, lat_step_i):
+			var x: float = latlon_to_screen(center_lat, float(lon_i)).x
+			if x >= -2.0 and x <= size.x + 2.0:
+				draw_line(Vector2(x, 0.0), Vector2(x, size.y), grid_col, 1.0)
+	else:
+		var step_deg: float = 1.0 if zoom < 9 else 0.1
+		var nw_ll: Vector2 = screen_to_latlon(Vector2.ZERO)
+		var se_ll: Vector2 = screen_to_latlon(size)
+		var min_lat: float = floor(minf(nw_ll.x, se_ll.x) / step_deg) * step_deg
+		var max_lat: float = ceil(maxf(nw_ll.x, se_ll.x) / step_deg) * step_deg
+		var min_lon: float = floor(minf(nw_ll.y, se_ll.y) / step_deg) * step_deg
+		var max_lon: float = ceil(maxf(nw_ll.y, se_ll.y) / step_deg) * step_deg
+		var lat_v: float = min_lat
+		var guard: int = 0
+		while lat_v <= max_lat + step_deg * 0.5 and guard < 200:
+			var y: float = latlon_to_screen(lat_v, center_lon).y
+			if y >= -2.0 and y <= size.y + 2.0:
+				draw_line(Vector2(0.0, y), Vector2(size.x, y), grid_col, 1.0)
+			lat_v += step_deg
+			guard += 1
+		var lon_v: float = min_lon
+		guard = 0
+		while lon_v <= max_lon + step_deg * 0.5 and guard < 200:
+			var x: float = latlon_to_screen(center_lat, lon_v).x
+			if x >= -2.0 and x <= size.x + 2.0:
+				draw_line(Vector2(x, 0.0), Vector2(x, size.y), grid_col, 1.0)
+			lon_v += step_deg
+			guard += 1
 
-	# World continent polygons
+	# World continent polygons (only at low zoom <= 6)
 	var land_fill := Color("#1E3027")
 	var land_outline := Color("#355444")
-	for cont in CONTINENTS:
-		var pts_ll: Array = cont["pts"]
-		var poly := PackedVector2Array()
-		for pt in pts_ll:
-			poly.append(latlon_to_screen(pt.x, pt.y))
-		if poly.size() >= 3:
-			draw_colored_polygon(poly, land_fill)
-			var outline := PackedVector2Array(poly)
-			outline.append(poly[0])
-			draw_polyline(outline, land_outline, 1.5, true)
+	if zoom <= 6:
+		for cont in CONTINENTS:
+			var pts_ll: Array = cont["pts"]
+			var poly := PackedVector2Array()
+			for pt in pts_ll:
+				poly.append(latlon_to_screen(pt.x, pt.y))
+			_draw_safe_polygon(poly, land_fill, land_outline)
+			if poly.size() >= 3:
+				var outline := PackedVector2Array(poly)
+				outline.append(poly[0])
+				draw_polyline(outline, land_outline, 1.5, true)
 
 	# Cached OSM raster tiles
 	var center_px: Vector2 = latlon_to_pixel_f64(center_lat, center_lon, zoom)
@@ -675,14 +734,20 @@ func _draw() -> void:
 
 	# City/District pins
 	var font: Font = ThemeDB.fallback_font
+	var placed_rects: Array[Rect2] = []
 	for cpin in CITY_PINS:
 		if zoom < int(cpin["min_z"]):
+			continue
+		var cname: String = str(cpin["name"])
+		if cname == "Adana" and zoom >= 10 and not _adana_districts.is_empty():
 			continue
 		var sp: Vector2 = latlon_to_screen(float(cpin["lat"]), float(cpin["lon"]))
 		if sp.x < -40.0 or sp.x > size.x + 40.0 or sp.y < -20.0 or sp.y > size.y + 20.0:
 			continue
 		draw_circle(sp, 3.0, Color(0.85, 0.92, 1.0, 0.85))
-		draw_string(font, sp + Vector2(6.0, 4.0), str(cpin["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.90, 0.95, 1.0, 0.9))
+		var label_pt: Vector2 = sp + Vector2(6.0, 4.0)
+		if _can_place_label(label_pt, cname.length(), placed_rects):
+			draw_string(font, label_pt, cname, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.90, 0.95, 1.0, 0.9))
 
 	if zoom >= 8 and zoom <= 16 and not _adana_districts.is_empty():
 		for dist in _adana_districts:
@@ -696,7 +761,9 @@ func _draw() -> void:
 				continue
 			var d_name: String = str(dist.get("name", ""))
 			if not d_name.is_empty():
-				draw_string(font, d_sp + Vector2(6.0, 4.0), d_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.9))
+				var d_label_pt: Vector2 = d_sp + Vector2(6.0, 4.0)
+				if _can_place_label(d_label_pt, d_name.length(), placed_rects):
+					draw_string(font, d_label_pt, d_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.9))
 
 	# Player marker (cyan)
 	var player_sp: Vector2 = latlon_to_screen(player_lat, player_lon)
@@ -735,14 +802,12 @@ func _draw_adana_vectors() -> void:
 			var p_pts: Array = park["pts"]
 			for pt in p_pts:
 				p_poly.append(latlon_to_screen(pt.x, pt.y))
-			if p_poly.size() >= 3:
-				draw_colored_polygon(p_poly, park_col)
+			_draw_safe_polygon(p_poly, park_col, park_col.lightened(0.2))
 
 		var lake_poly := PackedVector2Array()
 		for lpt in FALLBACK_SEYHAN_LAKE_POLY:
 			lake_poly.append(latlon_to_screen(lpt.x, lpt.y))
-		if lake_poly.size() >= 3:
-			draw_colored_polygon(lake_poly, water_col)
+		_draw_safe_polygon(lake_poly, water_col, water_col.lightened(0.2))
 
 		var river_pts := PackedVector2Array()
 		for rpt in SEYHAN_RIVER_PTS:
@@ -784,7 +849,7 @@ func _draw_adana_vectors() -> void:
 		for i: int in range(p_pts.size()):
 			var pt: Vector2 = p_pts[i]
 			p_poly[i] = latlon_to_screen(pt.x, pt.y)
-		draw_colored_polygon(p_poly, park_col)
+		_draw_safe_polygon(p_poly, park_col, park_col.lightened(0.2))
 
 	for water: Dictionary in _adana_water:
 		var bbox: Rect2 = water.get("bbox", Rect2()) as Rect2
@@ -800,15 +865,16 @@ func _draw_adana_vectors() -> void:
 			w_poly[i] = latlon_to_screen(pt.x, pt.y)
 		var is_poly: bool = bool(water.get("is_poly", w_poly.size() >= 3))
 		if is_poly and w_poly.size() >= 3:
-			draw_colored_polygon(w_poly, water_col)
+			_draw_safe_polygon(w_poly, water_col, water_col.lightened(0.2))
 		elif w_poly.size() >= 2:
 			draw_polyline(w_poly, water_col, maxf(2.0, float(zoom - 7) * 0.7), true)
 
+	var zoom_scale: float = clampf(float(zoom - 8) * 0.25, 0.75, 2.2)
 	for road: Dictionary in _adana_roads:
 		var r_class: String = str(road.get("cls", road.get("class", "residential")))
 		var is_major: bool = r_class == "motorway" or r_class == "motorway_link" or r_class == "trunk" or r_class == "trunk_link"
 		var is_mid: bool = r_class == "primary" or r_class == "primary_link" or r_class == "secondary" or r_class == "secondary_link" or r_class == "tertiary"
-		if not is_major and not is_mid and zoom < 12:
+		if not is_major and not is_mid and zoom < 13:
 			continue
 		var bbox: Rect2 = road.get("bbox", Rect2()) as Rect2
 		if not vis_rect.intersects(bbox):
@@ -822,5 +888,6 @@ func _draw_adana_vectors() -> void:
 			var pt: Vector2 = r_pts[i]
 			r_poly[i] = latlon_to_screen(pt.x, pt.y)
 		var r_col: Color = col_major if is_major else (col_mid if is_mid else col_minor)
-		var r_width: float = 2.4 if is_major else (1.7 if is_mid else 1.1)
+		var base_w: float = 2.2 if is_major else (1.5 if is_mid else 1.0)
+		var r_width: float = base_w * zoom_scale
 		draw_polyline(r_poly, r_col, r_width, true)

@@ -60,6 +60,21 @@ void fragment() {
 		albedo = tex.rgb * COLOR.rgb * mix(1.0, 0.92, v_wear) * mix(1.0, 0.90, tire_track) * v_patch_var * COLOR.a * darken;
 		rough = mix(orm.g, 0.04, puddle);
 		spec = mix(0.32, 0.92, clamp(u_wetness * 0.7 + puddle * 0.6, 0.0, 1.0));
+		if (u_wetness > 0.08) {
+			vec2 r_uv = v_wpos_xz * 1.15;
+			vec2 cell = floor(r_uv);
+			vec2 f = fract(r_uv);
+			float h1 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+			float h2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
+			vec2 drop_pos = vec2(0.25 + 0.5 * h1, 0.25 + 0.5 * h2);
+			float phase = fract(TIME * 1.65 + h1 * 6.2831);
+			float r = length(f - drop_pos);
+			float env = (1.0 - phase) * smoothstep(0.0, 0.08, phase) * smoothstep(0.45, 0.05, r);
+			float ring = max(0.0, sin((r - phase * 0.42) * 28.0)) * env;
+			float ripple = ring * puddle;
+			rough = clamp(rough - ripple * 0.03, 0.02, 1.0);
+			albedo += vec3(0.11, 0.14, 0.18) * ripple * u_wetness;
+		}
 	} else if (UV.y > 0.50) {
 		float urban_blend = smoothstep(0.36, 0.64, UV.x);
 		vec2 gr_uv = vec2(0.02, 0.52) + fract(v_wpos_xz * 0.14) * 0.46;

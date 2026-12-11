@@ -12,6 +12,7 @@ var _rain_mat: ShaderMaterial
 var _base_fog_end: float = 180.0
 var _shadows_allowed: bool = true
 var _preset_wants_shadows: bool = false
+var _lut_tex: ImageTexture3D
 
 
 func _ready() -> void:
@@ -51,22 +52,77 @@ func _setup_environment() -> void:
 	env.fog_depth_end = 180.0
 	env.fog_sky_affect = 0.78
 
-	var lut_tex: ImageTexture3D = _load_lut_3d(lut_path)
-	if lut_tex != null:
+	_lut_tex = _load_lut_3d(lut_path)
+	if _lut_tex != null:
 		env.adjustment_enabled = true
-		env.adjustment_color_correction = lut_tex
+		env.adjustment_color_correction = _lut_tex
 		env.adjustment_saturation = 1.16
 
 
+func _add_open_cylinder_to_st(
+	st: SurfaceTool,
+	radius: float,
+	height: float,
+	segments: int,
+	rings: int,
+	v_color: Color
+) -> void:
+	var half_h: float = height * 0.5
+	for r: int in range(rings):
+		var v0: float = float(r) / float(rings)
+		var v1: float = float(r + 1) / float(rings)
+		var y0: float = lerpf(-half_h, half_h, v0)
+		var y1: float = lerpf(-half_h, half_h, v1)
+		for s: int in range(segments):
+			var u0: float = float(s) / float(segments)
+			var u1: float = float(s + 1) / float(segments)
+			var a0: float = u0 * TAU
+			var a1: float = u1 * TAU
+			var n0: Vector3 = Vector3(cos(a0), 0.0, sin(a0))
+			var n1: Vector3 = Vector3(cos(a1), 0.0, sin(a1))
+
+			var p00: Vector3 = Vector3(n0.x * radius, y0, n0.z * radius)
+			var p10: Vector3 = Vector3(n1.x * radius, y0, n1.z * radius)
+			var p01: Vector3 = Vector3(n0.x * radius, y1, n0.z * radius)
+			var p11: Vector3 = Vector3(n1.x * radius, y1, n1.z * radius)
+
+			st.set_color(v_color)
+			st.set_normal(n0)
+			st.set_uv(Vector2(u0, v0))
+			st.add_vertex(p00)
+
+			st.set_color(v_color)
+			st.set_normal(n1)
+			st.set_uv(Vector2(u1, v0))
+			st.add_vertex(p10)
+
+			st.set_color(v_color)
+			st.set_normal(n1)
+			st.set_uv(Vector2(u1, v1))
+			st.add_vertex(p11)
+
+			st.set_color(v_color)
+			st.set_normal(n0)
+			st.set_uv(Vector2(u0, v0))
+			st.add_vertex(p00)
+
+			st.set_color(v_color)
+			st.set_normal(n1)
+			st.set_uv(Vector2(u1, v1))
+			st.add_vertex(p11)
+
+			st.set_color(v_color)
+			st.set_normal(n0)
+			st.set_uv(Vector2(u0, v1))
+			st.add_vertex(p01)
+
+
 func _setup_rain_cylinder() -> void:
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 8.0
-	cyl.bottom_radius = 8.0
-	cyl.height = 14.0
-	cyl.cap_top = false
-	cyl.cap_bottom = false
-	cyl.radial_segments = 16
-	cyl.rings = 1
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_open_cylinder_to_st(st, 3.8, 10.0, 20, 2, Color(0.0, 1.0, 1.0, 1.0))
+	_add_open_cylinder_to_st(st, 8.8, 14.5, 24, 2, Color(1.0, 1.0, 1.0, 1.0))
+	var rain_array_mesh: ArrayMesh = st.commit()
 
 	var rain_shader: Shader = load("res://src/rendering/shaders/rain_cylinder.gdshader") as Shader
 	_rain_mat = ShaderMaterial.new()
@@ -75,7 +131,8 @@ func _setup_rain_cylinder() -> void:
 
 	_rain_mesh = MeshInstance3D.new()
 	_rain_mesh.name = "RainCylinder"
-	_rain_mesh.mesh = cyl
+	_rain_mesh.mesh = rain_array_mesh
+	_rain_mesh.rotation = Vector3(0.055, 0.0, 0.085)
 	_rain_mesh.material_override = _rain_mat
 	_rain_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_rain_mesh.visible = false
@@ -111,7 +168,7 @@ func apply_preset(preset_index: int) -> void:
 
 	if world_environment != null and world_environment.environment != null:
 		var env: Environment = world_environment.environment
-		env.adjustment_enabled = true
+		env.adjustment_enabled = (preset_index >= 1) and (_lut_tex != null)
 		if preset_index <= 0:
 			env.fog_depth_begin = 58.0
 			_base_fog_end = 180.0
@@ -147,6 +204,7 @@ func update_from_sim(
 	var sun_dir_enu: Vector3 = astro_state.get("sun_dir_enu", Vector3(0.4, 0.7, -0.5)) as Vector3
 	var moon_dir_enu: Vector3 = astro_state.get("moon_dir_enu", Vector3(-0.3, 0.6, 0.4)) as Vector3
 	var cloud_cover: float = clampf(float(weather_state.get("cloud_cover", 0.2)), 0.0, 1.0)
+	var rain_intensity: float = clampf(float(weather_state.get("rain_intensity", 0.0)), 0.0, 1.0)
 	var wetness: float = clampf(float(weather_state.get("wetness", 0.0)), 0.0, 1.0)
 	var visibility_m: float = maxf(250.0, float(weather_state.get("visibility_m", 24000.0)))
 
@@ -171,7 +229,7 @@ func update_from_sim(
 		var up_vec: Vector3 = Vector3.FORWARD if absf(light_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		sun_light.transform = Transform3D(Basis.looking_at(-light_dir, up_vec), Vector3.ZERO)
 
-		var day_energy: float = 1.36 * lerpf(1.0, 0.54, cloud_cover)
+		var day_energy: float = 1.36 * lerpf(1.0, 0.54, cloud_cover) * lerpf(1.0, 0.68, rain_intensity)
 		var night_energy: float = 0.58
 		sun_light.light_energy = lerpf(day_energy, night_energy, night_factor)
 		sun_light.light_color = active_light_col
@@ -179,6 +237,7 @@ func update_from_sim(
 	var day_horizon: Color = Color(0.76, 0.72, 0.64).lerp(Color(0.84, 0.52, 0.38), dusk_factor * 0.75)
 	var horizon_col: Color = day_horizon.lerp(Color(0.11, 0.16, 0.28), night_factor)
 	horizon_col = horizon_col.lerp(Color(0.58, 0.56, 0.54), cloud_cover * 0.45 * day_factor)
+	horizon_col = horizon_col.lerp(Color(0.36, 0.42, 0.50), rain_intensity * 0.55 * day_factor)
 	horizon_col = Color(maxf(horizon_col.r, 0.11), maxf(horizon_col.g, 0.16), maxf(horizon_col.b, 0.28))
 
 	var sky_top_col: Color = Color(0.16, 0.42, 0.78).lerp(Color(0.05, 0.09, 0.18), night_factor)
@@ -204,7 +263,9 @@ func update_from_sim(
 			env.ambient_light_energy = maxf(env.ambient_light_energy, 0.34)
 			env.ambient_light_color = Color(0.10, 0.16, 0.30)
 		env.fog_light_color = horizon_col
-		env.fog_depth_end = minf(_base_fog_end, maxf(80.0, visibility_m * 0.25))
+		var rain_fog_cap: float = lerpf(_base_fog_end, 115.0, rain_intensity)
+		env.fog_depth_end = minf(_base_fog_end, minf(rain_fog_cap, maxf(80.0, visibility_m * 0.25)))
+		env.fog_depth_begin = lerpf(58.0, 24.0, rain_intensity)
 
 	if material_library != null:
 		material_library.update_environment_uniforms(origin_offset_m, wetness, night_factor, power_cut)

@@ -11,6 +11,16 @@ signal adana_district_selected(idx: int)
 signal start_gig_pressed
 signal optional_weather_toggled(enabled: bool)
 signal time_changed_requested(unix_utc: int)
+signal weather_preset_requested(mode: String)
+
+const WEATHER_PRESETS: Array[Array] = [
+	["sunny", "Weather: Sunny / Clear"],
+	["partly_cloudy", "Weather: Partly Cloudy"],
+	["overcast", "Weather: Cloudy / Overcast"],
+	["rain", "Weather: Rain"],
+	["fog", "Weather: Foggy"],
+	["auto", "Weather: Auto (Live Optional)"],
+]
 
 @export var default_lat: float = 36.9914
 @export var default_lon: float = 35.3308
@@ -95,9 +105,9 @@ var _online_tiles_check: CheckButton
 var _date_edit: LineEdit
 var _hour_spin: SpinBox
 var _minute_spin: SpinBox
-var _weather_check: CheckButton
 var _touch_check: CheckButton
 var _preset_option: OptionButton
+var _weather_select: OptionButton
 var _district_option: OptionButton
 var _close_button: Button
 
@@ -170,6 +180,15 @@ func _toggle_controls_hint() -> void:
 	else:
 		_controls_panel.visible = true
 		_controls_panel.modulate.a = 1.0
+
+
+func set_weather_mode_ui(mode: String) -> void:
+	if _weather_select == null:
+		return
+	for i: int in range(WEATHER_PRESETS.size()):
+		if str(WEATHER_PRESETS[i][0]) == mode:
+			_weather_select.select(i)
+			return
 
 
 func is_modal_visible() -> bool:
@@ -1003,7 +1022,7 @@ func _build_ui() -> void:
 	_state_subtitle_label.modulate = Color(0.92, 0.90, 0.90, 0.95)
 	state_vbox.add_child(_state_subtitle_label)
 
-	# World Travel / Adana Map / Pause Menu modal
+	# World Travel / Adana Map / Pause Menu modal (two-column horizontal dashboard)
 	_modal_panel = PanelContainer.new()
 	_modal_panel.theme = _theme
 	_modal_panel.visible = false
@@ -1011,54 +1030,57 @@ func _build_ui() -> void:
 	_modal_panel.anchor_right = 0.5
 	_modal_panel.anchor_top = 0.5
 	_modal_panel.anchor_bottom = 0.5
-	_modal_panel.offset_left = -310.0
-	_modal_panel.offset_right = 310.0
-	_modal_panel.offset_top = -282.0
-	_modal_panel.offset_bottom = 282.0
+	_modal_panel.offset_left = -440.0
+	_modal_panel.offset_right = 440.0
+	_modal_panel.offset_top = -260.0
+	_modal_panel.offset_bottom = 260.0
 	add_child(_modal_panel)
 
 	var modal_vbox: VBoxContainer = VBoxContainer.new()
-	modal_vbox.add_theme_constant_override("separation", 8)
+	modal_vbox.add_theme_constant_override("separation", 10)
 	_modal_panel.add_child(modal_vbox)
 
+	# Top bar: Title + Resume [Tab]
+	var top_bar: HBoxContainer = HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 8)
+	modal_vbox.add_child(top_bar)
+
 	var title_lbl: Label = Label.new()
-	title_lbl.text = "World Map (OpenStreetMap) & Time Controls"
+	title_lbl.text = "WORLD MAP · TELEPORT · SKY & TIME"
 	title_lbl.add_theme_font_size_override("font_size", 16)
-	modal_vbox.add_child(title_lbl)
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_bar.add_child(title_lbl)
 
-	var adana_row: HBoxContainer = HBoxContainer.new()
-	adana_row.add_theme_constant_override("separation", 6)
-	modal_vbox.add_child(adana_row)
+	_close_button = Button.new()
+	_close_button.text = "Resume [Tab]"
+	_close_button.pressed.connect(func() -> void: set_modal_visible(false))
+	var cta_norm: StyleBoxFlat = _make_glass_style(Color(0.91, 0.659, 0.353, 0.92), Color(1.0, 1.0, 1.0, 0.25), 6, 12, 6)
+	var cta_hover: StyleBoxFlat = _make_glass_style(Color(0.95, 0.72, 0.42, 1.0), Color(1.0, 1.0, 1.0, 0.4), 6, 12, 6)
+	_close_button.add_theme_stylebox_override("normal", cta_norm)
+	_close_button.add_theme_stylebox_override("hover", cta_hover)
+	_close_button.add_theme_color_override("font_color", Color(0.06, 0.07, 0.09, 1.0))
+	_close_button.add_theme_color_override("font_hover_color", Color(0.04, 0.05, 0.06, 1.0))
+	top_bar.add_child(_close_button)
 
-	var adana_lbl: Label = Label.new()
-	adana_lbl.text = "Adana:"
-	adana_row.add_child(adana_lbl)
+	# Main two-column body
+	var body_hbox: HBoxContainer = HBoxContainer.new()
+	body_hbox.add_theme_constant_override("separation", 14)
+	body_hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	modal_vbox.add_child(body_hbox)
 
-	_district_option = OptionButton.new()
-	_district_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	adana_row.add_child(_district_option)
+	# Left Column: Interactive OSM World Map + Map Toolbar
+	var left_col: VBoxContainer = VBoxContainer.new()
+	left_col.custom_minimum_size = Vector2(460.0, 0.0)
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.add_theme_constant_override("separation", 8)
+	body_hbox.add_child(left_col)
 
-	var adana_go_btn: Button = Button.new()
-	adana_go_btn.text = "Go Adana"
-	adana_go_btn.pressed.connect(func() -> void:
-		adana_district_selected.emit(_district_option.selected)
-		set_modal_visible(false)
-	)
-	adana_row.add_child(adana_go_btn)
-
-	var gig_btn: Button = Button.new()
-	gig_btn.text = "Courier Gig"
-	gig_btn.pressed.connect(func() -> void:
-		start_gig_pressed.emit()
-		set_modal_visible(false)
-	)
-	adana_row.add_child(gig_btn)
-
-	# Interactive OpenStreetMap World Map
 	_world_map = OsmWorldMapWidget.new()
 	_world_map.tiles_enabled = false
-	_world_map.custom_minimum_size = Vector2(580.0, 195.0)
+	_world_map.custom_minimum_size = Vector2(440.0, 380.0)
 	_world_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_world_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_world_map.coordinate_picked.connect(_sync_pin_to_edits)
 	_world_map.teleport_requested.connect(func(lat: float, lon: float) -> void:
 		if _lat_edit != null:
@@ -1067,21 +1089,21 @@ func _build_ui() -> void:
 			_lon_edit.text = "%.4f" % lon
 		_on_go_to_place_pressed()
 	)
-	modal_vbox.add_child(_world_map)
+	left_col.add_child(_world_map)
 
 	var map_bar: HBoxContainer = HBoxContainer.new()
 	map_bar.add_theme_constant_override("separation", 6)
-	modal_vbox.add_child(map_bar)
-
-	var zoom_in_btn: Button = Button.new()
-	zoom_in_btn.text = "+"
-	zoom_in_btn.pressed.connect(func() -> void: _world_map.zoom_by(1))
-	map_bar.add_child(zoom_in_btn)
+	left_col.add_child(map_bar)
 
 	var zoom_out_btn: Button = Button.new()
 	zoom_out_btn.text = "-"
 	zoom_out_btn.pressed.connect(func() -> void: _world_map.zoom_by(-1))
 	map_bar.add_child(zoom_out_btn)
+
+	var zoom_in_btn: Button = Button.new()
+	zoom_in_btn.text = "+"
+	zoom_in_btn.pressed.connect(func() -> void: _world_map.zoom_by(1))
+	map_bar.add_child(zoom_in_btn)
 
 	var world_btn: Button = Button.new()
 	world_btn.text = "World"
@@ -1109,10 +1131,45 @@ func _build_ui() -> void:
 	teleport_pin_btn.pressed.connect(_on_go_to_place_pressed)
 	map_bar.add_child(teleport_pin_btn)
 
+	# Right Column: ScrollContainer with Teleport, Weather, Time & Quality Controls
+	var right_scroll: ScrollContainer = ScrollContainer.new()
+	right_scroll.custom_minimum_size = Vector2(376.0, 0.0)
+	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body_hbox.add_child(right_scroll)
+
+	var right_vbox: VBoxContainer = VBoxContainer.new()
+	right_vbox.add_theme_constant_override("separation", 7)
+	right_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_scroll.add_child(right_vbox)
+
+	var adana_row: HBoxContainer = HBoxContainer.new()
+	adana_row.add_theme_constant_override("separation", 6)
+	right_vbox.add_child(adana_row)
+
+	_district_option = OptionButton.new()
+	_district_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	adana_row.add_child(_district_option)
+
+	var adana_go_btn: Button = Button.new()
+	adana_go_btn.text = "Go Adana"
+	adana_go_btn.pressed.connect(func() -> void:
+		adana_district_selected.emit(_district_option.selected)
+		set_modal_visible(false)
+	)
+	adana_row.add_child(adana_go_btn)
+
+	var gig_btn: Button = Button.new()
+	gig_btn.text = "Courier"
+	gig_btn.pressed.connect(func() -> void:
+		start_gig_pressed.emit()
+		set_modal_visible(false)
+	)
+	adana_row.add_child(gig_btn)
+
 	# OpenStreetMap World Search
 	var search_row: HBoxContainer = HBoxContainer.new()
 	search_row.add_theme_constant_override("separation", 6)
-	modal_vbox.add_child(search_row)
+	right_vbox.add_child(search_row)
 
 	_address_edit = LineEdit.new()
 	_address_edit.placeholder_text = "Search any city, street, or landmark (OSM)..."
@@ -1121,7 +1178,7 @@ func _build_ui() -> void:
 	search_row.add_child(_address_edit)
 
 	_search_btn = Button.new()
-	_search_btn.text = "Search Address"
+	_search_btn.text = "Search"
 	_search_btn.pressed.connect(_on_search_address_pressed)
 	search_row.add_child(_search_btn)
 
@@ -1129,12 +1186,12 @@ func _build_ui() -> void:
 	_search_status_label.text = ""
 	_search_status_label.add_theme_font_size_override("font_size", 11)
 	_search_status_label.modulate = Color(0.76, 0.86, 0.94, 0.92)
-	modal_vbox.add_child(_search_status_label)
+	right_vbox.add_child(_search_status_label)
 
-	# Lat / Lon + Offline + Go to Place
+	# Lat / Lon + Go to Place
 	var coord_row: HBoxContainer = HBoxContainer.new()
 	coord_row.add_theme_constant_override("separation", 6)
-	modal_vbox.add_child(coord_row)
+	right_vbox.add_child(coord_row)
 
 	var lat_lbl: Label = Label.new()
 	lat_lbl.text = "Lat:"
@@ -1155,16 +1212,95 @@ func _build_ui() -> void:
 	coord_row.add_child(_lon_edit)
 
 	var go_place_btn: Button = Button.new()
-	go_place_btn.text = "Go to Place"
+	go_place_btn.text = "Go"
 	go_place_btn.pressed.connect(_on_go_to_place_pressed)
 	coord_row.add_child(go_place_btn)
 
+	# Sky / Weather Selector
+	var weather_row: HBoxContainer = HBoxContainer.new()
+	weather_row.add_theme_constant_override("separation", 6)
+	right_vbox.add_child(weather_row)
+
+	var sky_lbl: Label = Label.new()
+	sky_lbl.text = "Sky:"
+	weather_row.add_child(sky_lbl)
+
+	_weather_select = OptionButton.new()
+	_weather_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for i: int in range(WEATHER_PRESETS.size()):
+		_weather_select.add_item(str(WEATHER_PRESETS[i][1]), i)
+	_weather_select.selected = 0
+	_weather_select.item_selected.connect(func(idx: int) -> void:
+		if idx >= 0 and idx < WEATHER_PRESETS.size():
+			weather_preset_requested.emit(str(WEATHER_PRESETS[idx][0]))
+	)
+	weather_row.add_child(_weather_select)
+
+	# Quick Time-of-Day presets
+	var time_row: HBoxContainer = HBoxContainer.new()
+	time_row.add_theme_constant_override("separation", 6)
+	right_vbox.add_child(time_row)
+
+	var dawn_btn: Button = Button.new()
+	dawn_btn.text = "Dawn"
+	dawn_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dawn_btn.pressed.connect(func() -> void: _apply_time_preset(6, 30))
+	time_row.add_child(dawn_btn)
+
+	var noon_btn: Button = Button.new()
+	noon_btn.text = "Noon"
+	noon_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	noon_btn.pressed.connect(func() -> void: _apply_time_preset(12, 0))
+	time_row.add_child(noon_btn)
+
+	var dusk_btn: Button = Button.new()
+	dusk_btn.text = "Dusk"
+	dusk_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dusk_btn.pressed.connect(func() -> void: _apply_time_preset(18, 30))
+	time_row.add_child(dusk_btn)
+
+	var night_btn: Button = Button.new()
+	night_btn.text = "Night"
+	night_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	night_btn.pressed.connect(func() -> void: _apply_time_preset(23, 0))
+	time_row.add_child(night_btn)
+
+	# Custom UTC Date / Hour / Minute + Apply
+	var custom_time_row: HBoxContainer = HBoxContainer.new()
+	custom_time_row.add_theme_constant_override("separation", 6)
+	right_vbox.add_child(custom_time_row)
+
+	_date_edit = LineEdit.new()
+	_date_edit.placeholder_text = "YYYY-MM-DD"
+	_date_edit.custom_minimum_size = Vector2(96.0, 0.0)
+	custom_time_row.add_child(_date_edit)
+
+	_hour_spin = SpinBox.new()
+	_hour_spin.min_value = 0
+	_hour_spin.max_value = 23
+	_hour_spin.step = 1
+	custom_time_row.add_child(_hour_spin)
+
+	_minute_spin = SpinBox.new()
+	_minute_spin.min_value = 0
+	_minute_spin.max_value = 59
+	_minute_spin.step = 1
+	custom_time_row.add_child(_minute_spin)
+
+	var apply_time_btn: Button = Button.new()
+	apply_time_btn.text = "Apply"
+	apply_time_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	apply_time_btn.pressed.connect(_apply_custom_time)
+	custom_time_row.add_child(apply_time_btn)
+	_sync_time_inputs_from_unix(_current_unix_utc)
+
+	# Network & Touch toggles
 	var net_row: HBoxContainer = HBoxContainer.new()
-	net_row.add_theme_constant_override("separation", 10)
-	modal_vbox.add_child(net_row)
+	net_row.add_theme_constant_override("separation", 8)
+	right_vbox.add_child(net_row)
 
 	_offline_check = CheckButton.new()
-	_offline_check.text = "Offline World Only"
+	_offline_check.text = "Offline World"
 	_offline_check.button_pressed = false
 	_offline_check.toggled.connect(func(on: bool) -> void:
 		if _world_map != null:
@@ -1185,121 +1321,29 @@ func _build_ui() -> void:
 	)
 	net_row.add_child(_online_tiles_check)
 
-	_weather_check = CheckButton.new()
-	_weather_check.text = "Optional Weather"
-	_weather_check.button_pressed = false
-	_weather_check.toggled.connect(func(on: bool) -> void: optional_weather_toggled.emit(on))
-	net_row.add_child(_weather_check)
+	_touch_check = CheckButton.new()
+	_touch_check.text = "Touch"
+	_touch_check.button_pressed = DisplayServer.is_touchscreen_available() or OS.has_feature("android")
+	_touch_check.toggled.connect(func(on: bool) -> void: touch_mode_toggled.emit(on))
+	net_row.add_child(_touch_check)
 
-	# Quick Time-of-Day presets (apply instantly at current location!)
-	var time_row: HBoxContainer = HBoxContainer.new()
-	time_row.add_theme_constant_override("separation", 6)
-	modal_vbox.add_child(time_row)
-
-	var now_btn: Button = Button.new()
-	now_btn.text = "Now"
-	now_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	now_btn.pressed.connect(func() -> void: _apply_time_preset(0, 0, true))
-	time_row.add_child(now_btn)
-
-	var morning_btn: Button = Button.new()
-	morning_btn.text = "Morning 08:00"
-	morning_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	morning_btn.pressed.connect(func() -> void: _apply_time_preset(8, 0))
-	time_row.add_child(morning_btn)
-
-	var noon_btn: Button = Button.new()
-	noon_btn.text = "Noon"
-	noon_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	noon_btn.pressed.connect(func() -> void: _apply_time_preset(12, 0))
-	time_row.add_child(noon_btn)
-
-	var sunset_btn: Button = Button.new()
-	sunset_btn.text = "Sunset 18:30"
-	sunset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sunset_btn.pressed.connect(func() -> void: _apply_time_preset(18, 30))
-	time_row.add_child(sunset_btn)
-
-	var night_btn: Button = Button.new()
-	night_btn.text = "Night 23:00"
-	night_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	night_btn.pressed.connect(func() -> void: _apply_time_preset(23, 0))
-	time_row.add_child(night_btn)
-
-	# Custom UTC Date / Hour / Minute + Apply Time Here
-	var custom_time_row: HBoxContainer = HBoxContainer.new()
-	custom_time_row.add_theme_constant_override("separation", 6)
-	modal_vbox.add_child(custom_time_row)
-
-	var date_lbl: Label = Label.new()
-	date_lbl.text = "UTC Date:"
-	custom_time_row.add_child(date_lbl)
-
-	_date_edit = LineEdit.new()
-	_date_edit.placeholder_text = "YYYY-MM-DD"
-	_date_edit.custom_minimum_size = Vector2(105.0, 0.0)
-	custom_time_row.add_child(_date_edit)
-
-	var hr_lbl: Label = Label.new()
-	hr_lbl.text = "H:"
-	custom_time_row.add_child(hr_lbl)
-
-	_hour_spin = SpinBox.new()
-	_hour_spin.min_value = 0
-	_hour_spin.max_value = 23
-	_hour_spin.step = 1
-	custom_time_row.add_child(_hour_spin)
-
-	var min_lbl: Label = Label.new()
-	min_lbl.text = "M:"
-	custom_time_row.add_child(min_lbl)
-
-	_minute_spin = SpinBox.new()
-	_minute_spin.min_value = 0
-	_minute_spin.max_value = 59
-	_minute_spin.step = 1
-	custom_time_row.add_child(_minute_spin)
-
-	var apply_time_btn: Button = Button.new()
-	apply_time_btn.text = "Apply Time Here"
-	apply_time_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	apply_time_btn.pressed.connect(_apply_custom_time)
-	custom_time_row.add_child(apply_time_btn)
-	_sync_time_inputs_from_unix(_current_unix_utc)
-
-	var opts_row: HBoxContainer = HBoxContainer.new()
-	opts_row.add_theme_constant_override("separation", 8)
-	modal_vbox.add_child(opts_row)
+	# Quality row
+	var qual_row: HBoxContainer = HBoxContainer.new()
+	qual_row.add_theme_constant_override("separation", 8)
+	right_vbox.add_child(qual_row)
 
 	var preset_lbl: Label = Label.new()
 	preset_lbl.text = "Quality:"
-	opts_row.add_child(preset_lbl)
+	qual_row.add_child(preset_lbl)
 
 	_preset_option = OptionButton.new()
+	_preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_preset_option.add_item("Low", 0)
 	_preset_option.add_item("Medium", 1)
 	_preset_option.add_item("High", 2)
 	_preset_option.add_item("Auto", 3)
 	_preset_option.selected = 0
-	opts_row.add_child(_preset_option)
-
-	_touch_check = CheckButton.new()
-	_touch_check.text = "Touch Controls"
-	_touch_check.button_pressed = DisplayServer.is_touchscreen_available() or OS.has_feature("android")
-	_touch_check.toggled.connect(func(on: bool) -> void: touch_mode_toggled.emit(on))
-	opts_row.add_child(_touch_check)
-
-	_close_button = Button.new()
-	_close_button.text = "Resume"
-	_close_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_close_button.pressed.connect(func() -> void: set_modal_visible(false))
-	var cta_norm: StyleBoxFlat = _make_glass_style(Color(0.91, 0.659, 0.353, 0.92), Color(1.0, 1.0, 1.0, 0.25), 6, 12, 7)
-	var cta_hover: StyleBoxFlat = _make_glass_style(Color(0.95, 0.72, 0.42, 1.0), Color(1.0, 1.0, 1.0, 0.4), 6, 12, 7)
-	_close_button.add_theme_stylebox_override("normal", cta_norm)
-	_close_button.add_theme_stylebox_override("hover", cta_hover)
-	_close_button.add_theme_color_override("font_color", Color(0.06, 0.07, 0.09, 1.0))
-	_close_button.add_theme_color_override("font_hover_color", Color(0.04, 0.05, 0.06, 1.0))
-	modal_vbox.add_child(_close_button)
+	qual_row.add_child(_preset_option)
 
 	# Honest Live OSM error banner with Retry / Offline Fallback
 	_osm_error_panel = PanelContainer.new()

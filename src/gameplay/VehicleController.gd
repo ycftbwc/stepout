@@ -50,6 +50,9 @@ var _visual_roll: float = 0.0
 var _visual_pitch: float = 0.0
 var _prev_vel: Vector3 = Vector3.ZERO
 var _grounded_wheels: int = 0
+var _active_smoke_count: int = 0
+var _last_braking_state: int = -1
+var _impact_cooldown_s: float = 0.0
 
 # Audio
 var _engine_player: AudioStreamPlayer
@@ -230,6 +233,7 @@ func shutdown_fx() -> void:
 	_smoke_mmi = null
 	_skid_mm = null
 	_smoke_mm = null
+	_active_smoke_count = 0
 
 
 func _exit_tree() -> void:
@@ -246,6 +250,19 @@ func _physics_process(delta: float) -> void:
 	if delta <= 0.0:
 		return
 	_ensure_children()
+
+	if (not driver_active) and (not ai_active) and (not siren_active) and not is_drifting and health >= 40.0 and _active_smoke_count <= 0 and _grounded_wheels >= 2 and linear_velocity.length_squared() < 0.04 and angular_velocity.length_squared() < 0.02:
+		_prev_vel = linear_velocity
+		speed_kmh = 0.0
+		_impact_cooldown_s = maxf(0.0, _impact_cooldown_s - delta)
+		if _screech_player != null and _screech_player.playing:
+			_screech_player.stop()
+		if _engine_player != null and _engine_player.playing:
+			_engine_player.stop()
+		if _taillight_mat != null and _last_braking_state != 0:
+			_taillight_mat.emission_energy_multiplier = 0.7
+			_last_braking_state = 0
+		return
 
 	var throttle: float = 0.0
 	var steer_in: float = 0.0
@@ -298,13 +315,17 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 	_wheel_spin_rad = fposmod(_wheel_spin_rad - (fwd_speed * delta) / maxf(0.1, wr), TAU)
 
 	var braking_or_reversing: bool = (throttle < -0.1 and fwd_speed > 0.6) or (handbrake and absf(fwd_speed) > 0.5) or throttle < -0.1
-	if _taillight_mat != null:
+	var braking_state: int = 1 if braking_or_reversing else 0
+	if _taillight_mat != null and braking_state != _last_braking_state:
+		_last_braking_state = braking_state
 		_taillight_mat.emission_energy_multiplier = 2.6 if braking_or_reversing else 0.7
 
+	_impact_cooldown_s = maxf(0.0, _impact_cooldown_s - delta)
 	var accel_vec: Vector3 = (linear_velocity - _prev_vel) / maxf(delta, 0.001)
 	_prev_vel = linear_velocity
 	var impact_mag: float = accel_vec.length()
-	if impact_mag > 42.0 and is_inside_tree() and _grounded_wheels > 0:
+	if impact_mag > 42.0 and is_inside_tree() and _grounded_wheels > 0 and _impact_cooldown_s <= 0.0:
+		_impact_cooldown_s = 0.25
 		var imp_norm: float = clampf((impact_mag - 42.0) / 80.0, 0.15, 1.0)
 		last_impact_intensity = imp_norm
 		health = maxf(0.0, health - imp_norm * 14.0)
@@ -449,7 +470,8 @@ func step_physics(delta: float, throttle: float, steer_in: float, handbrake: boo
 			_smoke_accum = 0.0
 			_spawn_smoke(global_position + fwd * float(_dims.get("half_l", 2.0)) * 0.72 + Vector3.UP * 0.9, 0.55 if is_wrecked else 0.45)
 
-	_update_audio(absf(fwd_speed), throttle, drift_intensity)
+	if driver_active or (_screech_player != null and _screech_player.playing) or (_engine_player != null and _engine_player.playing):
+		_update_audio(absf(fwd_speed), throttle, drift_intensity)
 	_update_smoke_particles(delta)
 
 
@@ -472,6 +494,7 @@ func _spawn_smoke(world_pos: Vector3, start_scale: float) -> void:
 		return
 	var idx: int = _smoke_cursor
 	_smoke_cursor = (_smoke_cursor + 1) % MAX_SMOKE_PUFFS
+	_active_smoke_count = mini(MAX_SMOKE_PUFFS, _active_smoke_count + 1)
 	_smoke_records[idx] = {
 		"pos": world_pos,
 		"vel": Vector3(randf_range(-0.6, 0.6), randf_range(1.2, 2.2), randf_range(-0.6, 0.6)),
@@ -482,14 +505,18 @@ func _spawn_smoke(world_pos: Vector3, start_scale: float) -> void:
 
 
 func _update_smoke_particles(delta: float) -> void:
-	if _smoke_mm == null:
+	if _smoke_mm == null or _active_smoke_count <= 0:
 		return
+	var still_alive: int = 0
 	for i: int in range(_smoke_records.size()):
 		var rec: Dictionary = _smoke_records[i]
 		var life: float = float(rec.get("life", 0.0))
 		if life <= 0.0:
-			_smoke_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(0.0, -9999.0, 0.0)))
+			if life > -100.0:
+				rec["life"] = -999.0
+				_smoke_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(0.0, -9999.0, 0.0)))
 			continue
+		still_alive += 1
 		life -= delta
 		rec["life"] = life
 		var pos: Vector3 = (rec["pos"] as Vector3) + (rec["vel"] as Vector3) * delta
@@ -497,6 +524,7 @@ func _update_smoke_particles(delta: float) -> void:
 		var age_t: float = 1.0 - clampf(life / maxf(0.01, float(rec["max_life"])), 0.0, 1.0)
 		var sc: float = float(rec["scale"]) * (1.0 + age_t * 2.2) * (1.0 - age_t * 0.6)
 		_smoke_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc, sc)), pos))
+	_active_smoke_count = still_alive
 
 
 func _update_audio(abs_spd: float, throttle: float, drift_intensity: float) -> void:

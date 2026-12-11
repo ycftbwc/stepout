@@ -25,6 +25,10 @@ var _prev_landing_dip: float = 0.0
 var _loc_hud_accum: float = 0.0
 var _env_sync_accum: float = 0.0
 var _interact_hud_accum: float = 0.0
+var _hud_vitals_accum: float = 0.0
+var _map_vectors_loaded: bool = false
+var _map_vectors_loading: bool = false
+var _map_vector_delay_s: float = 2.0
 var _traffic_dirty: bool = false
 var _last_origin_offset: Vector2i = Vector2i.ZERO
 var _discovered_places: Dictionary = {}
@@ -87,21 +91,19 @@ func _ready() -> void:
 			hud_node.set_offline_default(false)
 			if go_outside != null and hud_node.has_method(&"set_current_coordinates"):
 				hud_node.set_current_coordinates(go_outside.current_lat_deg, go_outside.current_lon_deg)
+			if go_outside != null and hud_node.has_method(&"set_weather_mode_ui"):
+				hud_node.set_weather_mode_ui(go_outside.weather_mode)
 			hud_node.play_reveal_fade()
 			hud_node.show_location_toast("Adana · Offline Sandbox")
-		if go_outside != null and hud_node != null:
-			var go_ref: GoOutsideController = go_outside
-			var hud_ref: GoOutsideHud = hud_node
-			WorkerThreadPool.add_task(func() -> void:
-				var vec_data: Dictionary = go_ref.get_offline_adana_map_vectors()
-				if is_instance_valid(hud_ref):
-					hud_ref.call_deferred(&"set_offline_adana_vectors", vec_data)
-			)
 
 
 func _process(delta: float) -> void:
 	if _ci_phase1 or _ci_smoke or _ci_switch_test:
 		return
+	if not _map_vectors_loaded and not _map_vectors_loading:
+		_map_vector_delay_s -= maxf(0.0, delta)
+		if _map_vector_delay_s <= 0.0:
+			_ensure_adana_map_vectors_async()
 	_loc_hud_accum += maxf(0.0, delta)
 	if _loc_hud_accum >= 0.25:
 		_loc_hud_accum = 0.0
@@ -126,19 +128,22 @@ func _process(delta: float) -> void:
 		chunk_streamer.update_player_position(player.position)
 	if _sandbox_systems != null and player != null:
 		_sandbox_systems.update_sandbox(delta, player.position, chunk_streamer, player, _active_vehicle)
-		if hud_node != null:
-			var gig_text: String = ""
-			if not _sandbox_systems.active_gig.is_empty():
-				var dest_p: Vector3 = _sandbox_systems.active_gig.get("dest_pos", player.position) as Vector3
-				var d_m: int = int(roundf(player.position.distance_to(dest_p)))
-				gig_text = "%s (%dm)" % [str(_sandbox_systems.active_gig.get("title", "Gig")), d_m]
-			hud_node.set_player_sandbox_stats(player.health, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, gig_text)
-			if hud_node.has_method(&"set_player_gta_vitals"):
-				hud_node.set_player_gta_vitals(player.health, player.armor, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, player.get_weapon_name(), gig_text)
-			if _active_vehicle != null and is_instance_valid(_active_vehicle):
-				hud_node.set_vehicle_hud(true, VehicleMeshFactory.type_name(_active_vehicle.vehicle_type), _active_vehicle.speed_kmh, _sandbox_systems.get_radio_station_name())
-			else:
-				hud_node.set_vehicle_hud(false, "", 0.0, "")
+		_hud_vitals_accum += maxf(0.0, delta)
+		if _hud_vitals_accum >= 0.08:
+			_hud_vitals_accum = 0.0
+			if hud_node != null:
+				var gig_text: String = ""
+				if not _sandbox_systems.active_gig.is_empty():
+					var dest_p: Vector3 = _sandbox_systems.active_gig.get("dest_pos", player.position) as Vector3
+					var d_m: int = int(roundf(player.position.distance_to(dest_p)))
+					gig_text = "%s (%dm)" % [str(_sandbox_systems.active_gig.get("title", "Gig")), d_m]
+				hud_node.set_player_sandbox_stats(player.health, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, gig_text)
+				if hud_node.has_method(&"set_player_gta_vitals"):
+					hud_node.set_player_gta_vitals(player.health, player.armor, player.cash, _sandbox_systems.wanted_stars, _sandbox_systems.evading_police, player.get_weapon_name(), gig_text)
+				if _active_vehicle != null and is_instance_valid(_active_vehicle):
+					hud_node.set_vehicle_hud(true, VehicleMeshFactory.type_name(_active_vehicle.vehicle_type), _active_vehicle.speed_kmh, _sandbox_systems.get_radio_station_name())
+				else:
+					hud_node.set_vehicle_hud(false, "", 0.0, "")
 		if touch_hud != null:
 			touch_hud.set_vehicle_button(_active_vehicle != null or _has_nearby_vehicle(), _active_vehicle != null)
 	if traffic_sim != null and player != null:
@@ -240,6 +245,8 @@ func _on_location_ready(status_text: String, _is_live_osm: bool) -> void:
 	_sync_hud_status()
 	if hud_node != null and go_outside != null and hud_node.has_method(&"set_current_coordinates"):
 		hud_node.set_current_coordinates(go_outside.current_lat_deg, go_outside.current_lon_deg)
+	if hud_node != null and go_outside != null and hud_node.has_method(&"set_weather_mode_ui"):
+		hud_node.set_weather_mode_ui(go_outside.weather_mode)
 	if not (_ci_phase1 or _ci_smoke or _ci_switch_test) and hud_node != null:
 		if go_outside.last_error_message.is_empty():
 			hud_node.hide_osm_error()
@@ -307,11 +314,31 @@ func _on_origin_rebased(new_offset: Vector2i) -> void:
 
 
 func _on_hud_modal_toggled(is_open: bool) -> void:
+	if is_open:
+		_ensure_adana_map_vectors_async()
 	if third_person_cam != null:
 		third_person_cam.orbit_enabled = not is_open
 	if _touch_layer != null:
 		_touch_layer.visible = not is_open
 	_set_mouse_capture(not is_open)
+
+
+func _ensure_adana_map_vectors_async() -> void:
+	if _map_vectors_loaded or _map_vectors_loading or go_outside == null or hud_node == null:
+		return
+	_map_vectors_loading = true
+	var go_ref: GoOutsideController = go_outside
+	WorkerThreadPool.add_task(func() -> void:
+		var vec_data: Dictionary = go_ref.get_offline_adana_map_vectors()
+		call_deferred(&"_on_map_vectors_ready", vec_data)
+	)
+
+
+func _on_map_vectors_ready(vec_data: Dictionary) -> void:
+	_map_vectors_loading = false
+	_map_vectors_loaded = true
+	if hud_node != null and is_instance_valid(hud_node):
+		hud_node.set_offline_adana_vectors(vec_data)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -631,6 +658,8 @@ func _build_scene_tree() -> void:
 	hud_node.interact_pressed.connect(_handle_interact)
 	if hud_node.has_signal(&"optional_weather_toggled"):
 		hud_node.optional_weather_toggled.connect(_on_optional_weather_toggled)
+	if hud_node.has_signal(&"weather_preset_requested"):
+		hud_node.weather_preset_requested.connect(_on_weather_preset_requested)
 	if hud_node.has_signal(&"time_changed_requested"):
 		hud_node.time_changed_requested.connect(_on_time_changed_requested)
 	hud_node.touch_mode_toggled.connect(func(enabled: bool) -> void:
@@ -679,6 +708,8 @@ func _build_scene_tree() -> void:
 func _on_preset_applied(effective_preset: int, _render_scale: float) -> void:
 	if render_env_ctrl != null:
 		render_env_ctrl.apply_preset(effective_preset)
+	if chunk_streamer != null and chunk_streamer.has_method(&"set_prop_shadows_enabled"):
+		chunk_streamer.set_prop_shadows_enabled(effective_preset >= AdaptiveQuality.Preset.HIGH)
 	if traffic_sim != null and chunk_streamer != null:
 		var car_data: Dictionary = chunk_streamer.get_car_mesh_and_mat()
 		var use_mesh: ArrayMesh = null if effective_preset == AdaptiveQuality.Preset.LOW else car_data.get("mesh", null)
@@ -1042,11 +1073,17 @@ func _on_radio_changed(station_name: String) -> void:
 		hud_node.show_location_toast("Radio: " + station_name)
 
 
+func _on_weather_preset_requested(mode: String) -> void:
+	if go_outside == null:
+		return
+	go_outside.set_weather_preset(mode)
+	_optional_weather_enabled = (mode == "auto")
+	_sync_environment()
+	_sync_hud_status()
+
+
 func _on_optional_weather_toggled(enabled: bool) -> void:
-	_optional_weather_enabled = enabled
-	if go_outside != null:
-		var now_unix: int = int(Time.get_unix_time_from_system())
-		go_outside.load_adana_offline(go_outside.current_lat_deg, go_outside.current_lon_deg, now_unix, _optional_weather_enabled)
+	_on_weather_preset_requested("auto" if enabled else "sunny")
 
 
 func _on_player_wasted(fine: int = 100, _hospital_pos: Vector3 = Vector3.ZERO) -> void:

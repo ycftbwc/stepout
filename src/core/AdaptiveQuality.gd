@@ -34,6 +34,7 @@ var p95_frame_ms: float = 16.6
 var last_uma_mb: float = 0.0
 
 var _sample_accum_s: float = 0.0
+var _rss_sample_accum_s: float = 3.0
 var _frame_samples: PackedFloat32Array = PackedFloat32Array()
 var _down_sustain_s: float = 0.0
 var _up_sustain_s: float = 0.0
@@ -55,9 +56,14 @@ func _process(delta: float) -> void:
 	var dt: float = _sample_accum_s
 	_sample_accum_s = 0.0
 	var frame_ms: float = delta * 1000.0
-	var rss_mb: float = AdaptiveQuality.read_process_rss_mb()
-	var vram_mb: float = float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / (1024.0 * 1024.0)
-	evaluate_sample(dt, frame_ms, rss_mb + vram_mb)
+	_rss_sample_accum_s += dt
+	var uma_mb: float = last_uma_mb
+	if _rss_sample_accum_s >= 3.0:
+		_rss_sample_accum_s = 0.0
+		var rss_mb: float = AdaptiveQuality.read_process_rss_mb()
+		var vram_mb: float = float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / (1024.0 * 1024.0)
+		uma_mb = rss_mb + vram_mb
+	evaluate_sample(dt, frame_ms, uma_mb)
 
 
 func apply_preset(new_preset: int) -> void:

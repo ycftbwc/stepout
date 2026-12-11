@@ -481,3 +481,40 @@ func test_player_controller_animation_states_and_triggers() -> void:
 	assert_float(player._hit_anim_timer).is_greater(0.0)
 
 	player.free()
+
+
+func test_osm_world_map_safe_polygons_and_zoom_bounds() -> void:
+	var w: OsmWorldMapWidget = OsmWorldMapWidget.new()
+	w.size = Vector2(440.0, 380.0)
+	w.set_adana_vectors({
+		"roads": [{"pts": PackedVector2Array([Vector2(36.99, 35.33), Vector2(36.995, 35.335)]), "cls": "primary"}],
+		"water": [PackedVector2Array([Vector2(36.98, 35.33), Vector2(36.985, 35.332)])], # 2-pt degenerate check
+		"parks": [PackedVector2Array([Vector2(36.99, 35.32), Vector2(36.992, 35.32), Vector2(36.991, 35.321), Vector2(36.993, 35.324), Vector2(36.989, 35.324)])],
+	})
+	for z: int in [4, 8, 13]:
+		w.center_on(36.9914, 35.3308, z)
+		assert_int(w.zoom).is_equal(z)
+	# Empty/degenerate polygon checks
+	w._draw_safe_polygon(PackedVector2Array([Vector2.ZERO, Vector2(10.0, 10.0)]), Color.GREEN, Color.GREEN)
+	w.free()
+
+
+func test_vehicle_idle_and_sandbox_police_despawn_zero_orphans() -> void:
+	var veh: VehicleController = VehicleController.new()
+	veh.configure_vehicle(VehicleMeshFactory.VehicleType.SEDAN, Color.WHITE)
+	veh.step_physics(0.016, 0.5, 0.1, false)
+	veh._spawn_smoke(Vector3.ZERO, 0.4)
+	assert_int(veh._active_smoke_count).is_greater(0)
+	veh.shutdown_fx()
+	assert_int(veh._active_smoke_count).is_equal(0)
+	veh.free()
+
+	var sb: SandboxSystems = SandboxSystems.new()
+	var cop: VehicleController = VehicleController.new()
+	cop.configure_vehicle(VehicleMeshFactory.VehicleType.POLICE, Color.WHITE)
+	sb._police_units.append(cop)
+	sb.wanted_stars = 0
+	sb.update_sandbox(6.5, Vector3.ZERO, null, null, null)
+	assert_int(sb._police_units.size()).is_equal(0)
+	sb.shutdown()
+	sb.free()

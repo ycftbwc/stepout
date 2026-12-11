@@ -16,7 +16,7 @@ enum ChunkState {
 }
 
 @export var use_threads: bool = true
-@export var active_collider_radius_m: float = 80.0
+@export var active_collider_radius_m: float = 45.0
 @export var commit_budget_usec: int = 2200
 @export var ring1_enabled: bool = true
 
@@ -54,6 +54,8 @@ var _lamp_glow_mat: StandardMaterial3D
 var _omni_pool: Array[OmniLight3D] = []
 var _night_factor: float = 0.0
 var _last_lamp_xforms: Array[Transform3D] = []
+var _cached_parked_positions: Array[Vector3] = []
+var _prop_shadows_enabled: bool = false
 
 const MAX_LAMP_LIGHTS: int = 2
 
@@ -188,6 +190,7 @@ func shutdown() -> void:
 		_horizon_skirt.free()
 	_horizon_skirt = null
 	_last_lamp_xforms.clear()
+	_cached_parked_positions.clear()
 	_global_props_dirty = false
 
 	if _mutex != null:
@@ -215,6 +218,7 @@ func reset_for_new_location(player_pos: Vector3) -> void:
 	_last_omni_night_factor = -1.0
 	_cached_surface_pos = Vector3(1e9, 0.0, 1e9)
 	_cached_surface_type = 0
+	_cached_parked_positions.clear()
 	if _mutex != null:
 		_mutex.lock()
 		_worker_provider = chunk_data_provider
@@ -979,6 +983,11 @@ func _flush_global_multimeshes_if_dirty() -> void:
 	all_lamps = _cap_nearest_transforms(all_lamps, _last_player_local_pos, MAX_GLOBAL_LAMPS)
 	all_signals = _cap_nearest_transforms(all_signals, _last_player_local_pos, MAX_GLOBAL_SIGNALS)
 	all_benches = _cap_nearest_transforms(all_benches, _last_player_local_pos, MAX_GLOBAL_BENCHES)
+	_cached_parked_positions.clear()
+	var car_positions: Array[Vector3] = []
+	for car_xf: Transform3D in all_cars:
+		car_positions.append(car_xf.origin)
+	_cached_parked_positions = car_positions
 	var capped_cars: Dictionary = _cap_nearest_cars(all_cars, all_car_colors, _last_player_local_pos, MAX_GLOBAL_CARS)
 	all_pools = _cap_nearest_transforms(all_pools, _last_player_local_pos, MAX_GLOBAL_POOLS)
 
@@ -995,6 +1004,7 @@ func _flush_global_multimeshes_if_dirty() -> void:
 
 
 func _clear_global_multimeshes() -> void:
+	_cached_parked_positions.clear()
 	for mmi: MultiMeshInstance3D in [_global_trees_mmi, _global_palms_mmi, _global_lamps_mmi, _global_signals_mmi, _global_benches_mmi, _global_cars_mmi, _global_pools_mmi]:
 		if mmi != null and mmi.multimesh != null:
 			mmi.multimesh.visible_instance_count = 0
@@ -1141,26 +1151,30 @@ func _update_collider_bubble() -> void:
 			root.position.z + GeoProjection.CHUNK_SIZE_M * 0.5
 		)
 		var player_xz: Vector2 = Vector2(_last_player_local_pos.x, _last_player_local_pos.z)
-		var should_enable: bool = center_xz.distance_squared_to(player_xz) <= max_dist_sq
-		_set_chunk_colliders_active(d, should_enable)
+		var dist_sq: float = center_xz.distance_squared_to(player_xz)
+		var should_enable: bool = dist_sq <= max_dist_sq
+		var allow_road_trimesh: bool = dist_sq <= (118.0 * 118.0)
+		_set_chunk_colliders_active(d, should_enable, allow_road_trimesh)
 
 
-func _set_chunk_colliders_active(d: Dictionary, enable: bool) -> void:
+func _set_chunk_colliders_active(d: Dictionary, enable: bool, allow_road_trimesh: bool = true) -> void:
 	var currently_active: bool = bool(d.get("colliders_active", false))
-	if currently_active == enable:
+	if currently_active == enable and (not enable or bool(d.get("has_road_trimesh", false)) == allow_road_trimesh):
 		return
 	var root: Node3D = d.get("root_node", null) as Node3D
 	if root == null:
 		return
 
-	if not enable:
-		var body: StaticBody3D = d.get("collider_body", null) as StaticBody3D
-		if body != null:
-			root.remove_child(body)
-			body.free()
+	if not enable or currently_active:
+		var old_body: StaticBody3D = d.get("collider_body", null) as StaticBody3D
+		if old_body != null:
+			root.remove_child(old_body)
+			old_body.free()
 		d["collider_body"] = null
 		d["colliders_active"] = false
-		return
+		d["has_road_trimesh"] = false
+		if not enable:
+			return
 
 	var body: StaticBody3D = StaticBody3D.new()
 	body.name = "Colliders"
@@ -1189,28 +1203,30 @@ func _set_chunk_colliders_active(d: Dictionary, enable: bool) -> void:
 		cs.rotation.y = -float(col_dict.get("yaw", 0.0))
 		body.add_child(cs)
 
-	var road_tris: PackedVector3Array = d.get("road_trimesh_faces", PackedVector3Array()) as PackedVector3Array
-	var r_slabs: Array = d.get("road_slabs", []) as Array
-	if not road_tris.is_empty() and road_tris.size() >= 3 and road_tris.size() % 3 == 0:
-		var road_shape: ConcavePolygonShape3D = ConcavePolygonShape3D.new()
-		road_shape.backface_collision = false
-		road_shape.set_faces(road_tris)
-		var road_cs: CollisionShape3D = CollisionShape3D.new()
-		road_cs.shape = road_shape
-		body.add_child(road_cs)
-	elif not r_slabs.is_empty():
-		for slab_var: Variant in r_slabs:
-			var slab: Dictionary = slab_var as Dictionary
-			var rbox: BoxShape3D = BoxShape3D.new()
-			rbox.size = slab.get("size", Vector3(6.0, 0.2, 10.0)) as Vector3
-			var rcs: CollisionShape3D = CollisionShape3D.new()
-			rcs.shape = rbox
-			rcs.position = slab.get("center", Vector3.ZERO) as Vector3
-			rcs.rotation.y = float(slab.get("yaw", 0.0))
-			body.add_child(rcs)
+	if allow_road_trimesh:
+		var road_tris: PackedVector3Array = d.get("road_trimesh_faces", PackedVector3Array()) as PackedVector3Array
+		var r_slabs: Array = d.get("road_slabs", []) as Array
+		if not road_tris.is_empty() and road_tris.size() >= 3 and road_tris.size() % 3 == 0:
+			var road_shape: ConcavePolygonShape3D = ConcavePolygonShape3D.new()
+			road_shape.backface_collision = false
+			road_shape.set_faces(road_tris)
+			var road_cs: CollisionShape3D = CollisionShape3D.new()
+			road_cs.shape = road_shape
+			body.add_child(road_cs)
+		elif not r_slabs.is_empty():
+			for slab_var: Variant in r_slabs:
+				var slab: Dictionary = slab_var as Dictionary
+				var rbox: BoxShape3D = BoxShape3D.new()
+				rbox.size = slab.get("size", Vector3(6.0, 0.2, 10.0)) as Vector3
+				var rcs: CollisionShape3D = CollisionShape3D.new()
+				rcs.shape = rbox
+				rcs.position = slab.get("center", Vector3.ZERO) as Vector3
+				rcs.rotation.y = float(slab.get("yaw", 0.0))
+				body.add_child(rcs)
 
 	d["collider_body"] = body
 	d["colliders_active"] = true
+	d["has_road_trimesh"] = allow_road_trimesh
 
 
 func _unload_chunk(chunk: Vector2i) -> void:
@@ -1387,25 +1403,33 @@ func _ensure_shared_prop_meshes() -> void:
 	var fallback_bench_mat: Material = null if _using_cc0_bench_mesh else _prop_mat
 
 	if _global_trees_mmi == null:
-		_global_trees_mmi = _create_global_mmi("GlobalTrees", _tree_mesh, fallback_tree_mat, false, true, MAX_GLOBAL_TREES)
+		_global_trees_mmi = _create_global_mmi("GlobalTrees", _tree_mesh, fallback_tree_mat, false, _prop_shadows_enabled, MAX_GLOBAL_TREES)
 		_global_trees_mmi.visibility_range_end = 175.0
 	if _global_palms_mmi == null:
-		_global_palms_mmi = _create_global_mmi("GlobalPalmTrees", _palm_mesh, _prop_mat, false, true, MAX_GLOBAL_PALMS)
+		_global_palms_mmi = _create_global_mmi("GlobalPalmTrees", _palm_mesh, _prop_mat, false, _prop_shadows_enabled, MAX_GLOBAL_PALMS)
 		_global_palms_mmi.visibility_range_end = 175.0
 	if _global_lamps_mmi == null:
-		_global_lamps_mmi = _create_global_mmi("GlobalStreetLamps", _lamp_mesh, null, false, true, MAX_GLOBAL_LAMPS)
+		_global_lamps_mmi = _create_global_mmi("GlobalStreetLamps", _lamp_mesh, null, false, _prop_shadows_enabled, MAX_GLOBAL_LAMPS)
 		_global_lamps_mmi.visibility_range_end = 175.0
 	if _global_signals_mmi == null:
-		_global_signals_mmi = _create_global_mmi("GlobalStreetSignals", _signal_mesh, _prop_mat, false, true, MAX_GLOBAL_SIGNALS)
+		_global_signals_mmi = _create_global_mmi("GlobalStreetSignals", _signal_mesh, _prop_mat, false, _prop_shadows_enabled, MAX_GLOBAL_SIGNALS)
 		_global_signals_mmi.visibility_range_end = 175.0
 	if _global_benches_mmi == null:
-		_global_benches_mmi = _create_global_mmi("GlobalStreetFurniture", _bench_mesh, fallback_bench_mat, false, true, MAX_GLOBAL_BENCHES)
+		_global_benches_mmi = _create_global_mmi("GlobalStreetFurniture", _bench_mesh, fallback_bench_mat, false, _prop_shadows_enabled, MAX_GLOBAL_BENCHES)
 		_global_benches_mmi.visibility_range_end = 175.0
 	if _global_cars_mmi == null:
-		_global_cars_mmi = _create_global_mmi("GlobalParkedCars", _car_mesh, _car_mat, true, true, MAX_GLOBAL_CARS)
+		_global_cars_mmi = _create_global_mmi("GlobalParkedCars", _car_mesh, _car_mat, true, _prop_shadows_enabled, MAX_GLOBAL_CARS)
 	if _global_pools_mmi == null:
 		_global_pools_mmi = _create_global_mmi("GlobalLampPools", _pool_mesh, material_library.lamp_pool_mat if material_library != null else null, false, false, MAX_GLOBAL_POOLS)
 	_ensure_hero_landmarks()
+
+
+func set_prop_shadows_enabled(enabled: bool) -> void:
+	_prop_shadows_enabled = enabled
+	var mode: GeometryInstance3D.ShadowCastingSetting = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for mmi: MultiMeshInstance3D in [_global_trees_mmi, _global_palms_mmi, _global_lamps_mmi, _global_signals_mmi, _global_benches_mmi, _global_cars_mmi]:
+		if mmi != null:
+			mmi.cast_shadow = mode
 
 
 func _create_global_mmi(node_name: String, mesh_ref: ArrayMesh, mat_ref: Material, use_colors: bool, casts_shadow: bool, max_instances: int = 0) -> MultiMeshInstance3D:
@@ -2041,6 +2065,8 @@ func get_parked_car_blips_relative(local_pos: Vector3, max_radius_m: float = 105
 
 
 func get_parked_car_positions() -> Array[Vector3]:
+	if not _global_props_dirty and (not _cached_parked_positions.is_empty() or _chunks.is_empty()):
+		return _cached_parked_positions
 	var out: Array[Vector3] = []
 	for c_v: Variant in _chunks.keys():
 		var c: Vector2i = c_v as Vector2i
@@ -2054,7 +2080,8 @@ func get_parked_car_positions() -> Array[Vector3]:
 		for xf_v: Variant in cars:
 			if xf_v is Transform3D:
 				out.append(c_origin + (xf_v as Transform3D).origin)
-	return out
+	_cached_parked_positions = out
+	return _cached_parked_positions
 
 
 func _update_horizon_skirt() -> void:

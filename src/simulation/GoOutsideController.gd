@@ -13,6 +13,7 @@ const ADANA_LAT: float = 36.9914
 const ADANA_LON: float = 35.3308
 const ADANA_LABEL: String = "Adana Offline (Overture+OSM)"
 const DEFAULT_FIXTURE_UNIX_UTC: int = 1718452800 # 2024-06-15 12:00:00 UTC (Saturday noon)
+const MAX_CHUNK_CACHE: int = 48
 
 const BUNDLED_OVERPASS_PATH: String = "res://assets/data/sample_district/overpass_sample.json"
 const BUNDLED_WEATHER_PATH: String = "res://assets/data/sample_district/open_meteo_sample.json"
@@ -30,6 +31,7 @@ var target_unix_utc: int = DEFAULT_FIXTURE_UNIX_UTC
 
 var current_astro: Dictionary = {}
 var current_weather: Dictionary = {}
+var weather_mode: String = "sunny"
 var current_pois: Array[Dictionary] = []
 var current_lat_deg: float = ADANA_LAT
 var current_lon_deg: float = ADANA_LON
@@ -53,6 +55,7 @@ var _pending_osm_blocks: Dictionary = {}
 var _fixture_dem_img: Image = null
 var _dem_tiles: Dictionary = {}
 var _chunk_cache: Dictionary = {}
+var _chunk_cache_order: Array[Vector2i] = []
 var _cache_mutex: Mutex = Mutex.new()
 var _worker_thread: Thread = null
 var _load_generation: int = 0
@@ -153,6 +156,7 @@ func configure_location(
 	_pending_osm_blocks.clear()
 	_dem_tiles.clear()
 	_chunk_cache.clear()
+	_chunk_cache_order.clear()
 	_base_elev_offset_m = 0.0
 	_plane_sx = 0.0
 	_plane_sz = 0.0
@@ -244,6 +248,7 @@ func configure_location(
 		_plane_sx = (h_east - h_west) / GeoProjection.CHUNK_SIZE_M
 		_plane_sz = (h_south - h_north) / GeoProjection.CHUNK_SIZE_M
 	_chunk_cache.clear()
+	_chunk_cache_order.clear()
 	_cache_mutex.unlock()
 
 	origin_data = provide_chunk_data(Vector2i.ZERO)
@@ -255,19 +260,88 @@ func configure_location(
 	doorstep_local_pos = Vector3(spawn_xz.x, ground_y + TerrainMeshBuilder.ROAD_Y_OFFSET_M + 0.05, spawn_xz.y)
 
 
+static func weather_dict_for_preset(mode: String, lat_deg: float = ADANA_LAT) -> Dictionary:
+	match mode:
+		"partly_cloudy":
+			return {
+				"wetness": 0.0,
+				"rain_intensity": 0.0,
+				"cloud_cover": 0.42,
+				"visibility_m": 20000.0,
+				"weather_label": "Partly Cloudy",
+				"temperature_c": 23.0,
+			}
+		"overcast":
+			return {
+				"wetness": 0.08,
+				"rain_intensity": 0.0,
+				"cloud_cover": 0.85,
+				"visibility_m": 12000.0,
+				"weather_label": "Overcast",
+				"temperature_c": 20.0,
+			}
+		"rain":
+			return {
+				"wetness": 0.88,
+				"rain_intensity": 0.78,
+				"cloud_cover": 0.94,
+				"visibility_m": 6500.0,
+				"weather_label": "Rain",
+				"temperature_c": 17.0,
+			}
+		"fog":
+			return {
+				"wetness": 0.18,
+				"rain_intensity": 0.0,
+				"cloud_cover": 0.65,
+				"visibility_m": 320.0,
+				"weather_label": "Foggy",
+				"temperature_c": 16.0,
+			}
+		_:
+			return {
+				"wetness": 0.0,
+				"rain_intensity": 0.0,
+				"cloud_cover": 0.08,
+				"visibility_m": 24000.0,
+				"weather_label": "Clear",
+				"temperature_c": clampf(29.0 - absf(lat_deg - 28.0) * 0.16, 16.0, 32.0),
+			}
+
+
+func set_weather_preset(mode: String) -> void:
+	var norm: String = mode.strip_edges().to_lower()
+	if norm not in ["sunny", "partly_cloudy", "overcast", "rain", "fog", "auto"]:
+		norm = "sunny"
+	weather_mode = norm
+	if norm == "auto":
+		if not offline_mode and not use_ci_fixture:
+			if _worker_thread != null and _worker_thread.is_started():
+				_worker_thread.wait_to_finish()
+				_worker_thread = null
+			_worker_thread = Thread.new()
+			_worker_thread.start(_worker_fetch_optional_weather.bind(current_lat_deg, current_lon_deg, target_unix_utc, _load_generation))
+		else:
+			current_weather = OpenMeteoClient.offline_default(current_lat_deg)
+	else:
+		current_weather = weather_dict_for_preset(norm, current_lat_deg)
+
+
 func load_adana_offline(
 	lat_deg: float,
 	lon_deg: float,
 	unix_utc: int,
-	fetch_optional_weather: bool = true
+	fetch_optional_weather: bool = false
 ) -> void:
 	configure_location(lat_deg, lon_deg, unix_utc, true, false)
 	is_loading = false
 	location_ready.emit(last_status_text, false)
-	if fetch_optional_weather:
+	if fetch_optional_weather or weather_mode == "auto":
 		var gen: int = _load_generation
 		_worker_thread = Thread.new()
 		_worker_thread.start(_worker_fetch_optional_weather.bind(lat_deg, lon_deg, unix_utc, gen))
+	elif weather_mode != "auto":
+		current_weather = weather_dict_for_preset(weather_mode, lat_deg)
 
 
 func _worker_fetch_optional_weather(
@@ -296,7 +370,7 @@ func _worker_fetch_optional_weather(
 
 
 func _apply_optional_weather(weather: Dictionary, gen: int) -> void:
-	if gen != _load_generation or weather.is_empty():
+	if gen != _load_generation or weather.is_empty() or weather_mode != "auto":
 		return
 	current_weather = weather
 
@@ -330,7 +404,7 @@ func _worker_load_location(
 	var anchor: Vector2 = GeoProjection.snap_region_anchor(lat_deg, lon_deg)
 	var proj: GeoProjection = GeoProjection.new(lat_deg, lon_deg, 0.0)
 	var astro: Dictionary = AstroSolver.solve(lat_deg, lon_deg, unix_utc)
-	var weather: Dictionary = OpenMeteoClient.offline_default(lat_deg)
+	var weather: Dictionary = OpenMeteoClient.offline_default(lat_deg) if weather_mode == "auto" else weather_dict_for_preset(weather_mode, lat_deg)
 
 	var new_buildings: Dictionary = {}
 	var new_roads: Dictionary = {}
@@ -359,20 +433,21 @@ func _worker_load_location(
 		http.max_retries = 1
 
 		# 1) Open-Meteo Weather
-		var dt: Dictionary = Time.get_datetime_dict_from_unix_time(unix_utc)
-		var hour_idx: int = clampi(int(dt.get("hour", 12)), 0, 23)
-		var date_str: String = "%04d-%02d-%02d" % [
-			int(dt.get("year", 2026)),
-			int(dt.get("month", 4)),
-			int(dt.get("day", 12))
-		]
-		var is_hist: bool = unix_utc < (int(Time.get_unix_time_from_system()) - 86400)
-		var w_url: String = OpenMeteoClient.build_url(lat_deg, lon_deg, date_str, date_str, is_hist)
-		var w_resp: Dictionary = http.fetch_sync(w_url, HTTPClient.METHOD_GET, "", PackedStringArray(), 6000)
-		if bool(w_resp.get("ok", false)):
-			var w_text: String = (w_resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
-			if w_text.strip_edges().begins_with("{"):
-				weather = OpenMeteoClient.parse_hourly_json(w_text, hour_idx)
+		if weather_mode == "auto":
+			var dt: Dictionary = Time.get_datetime_dict_from_unix_time(unix_utc)
+			var hour_idx: int = clampi(int(dt.get("hour", 12)), 0, 23)
+			var date_str: String = "%04d-%02d-%02d" % [
+				int(dt.get("year", 2026)),
+				int(dt.get("month", 4)),
+				int(dt.get("day", 12))
+			]
+			var is_hist: bool = unix_utc < (int(Time.get_unix_time_from_system()) - 86400)
+			var w_url: String = OpenMeteoClient.build_url(lat_deg, lon_deg, date_str, date_str, is_hist)
+			var w_resp: Dictionary = http.fetch_sync(w_url, HTTPClient.METHOD_GET, "", PackedStringArray(), 6000)
+			if bool(w_resp.get("ok", false)):
+				var w_text: String = (w_resp.get("body", PackedByteArray()) as PackedByteArray).get_string_from_utf8()
+				if w_text.strip_edges().begins_with("{"):
+					weather = OpenMeteoClient.parse_hourly_json(w_text, hour_idx)
 
 	var target_chunk_xz: Vector2 = Vector2(100.0, 100.0)
 	if use_adana_pack:
@@ -676,6 +751,7 @@ func _apply_loaded_location(payload: Dictionary) -> void:
 		if p_item is Dictionary:
 			_regional_poi_ids[int((p_item as Dictionary).get("id", 0))] = true
 	_chunk_cache.clear()
+	_chunk_cache_order.clear()
 	_cache_mutex.unlock()
 
 	current_lat_deg = float(payload.get("lat", current_lat_deg))
@@ -801,6 +877,12 @@ func provide_chunk_data(chunk: Vector2i) -> Dictionary:
 	}
 	_cache_mutex.lock()
 	_chunk_cache[chunk] = data
+	_chunk_cache_order.erase(chunk)
+	_chunk_cache_order.append(chunk)
+	while _chunk_cache.size() > MAX_CHUNK_CACHE and not _chunk_cache_order.is_empty():
+		var evict: Vector2i = _chunk_cache_order[0]
+		_chunk_cache_order.remove_at(0)
+		_chunk_cache.erase(evict)
 	_cache_mutex.unlock()
 	return data
 
@@ -815,6 +897,9 @@ func set_time_and_weather_override(unix_utc: int, weather_override: Dictionary =
 
 
 func _load_weather(lat_deg: float, unix_utc: int, use_fixture: bool) -> void:
+	if weather_mode != "auto":
+		current_weather = weather_dict_for_preset(weather_mode, lat_deg)
+		return
 	var dt: Dictionary = Time.get_datetime_dict_from_unix_time(unix_utc)
 	var hour_idx: int = clampi(int(dt.get("hour", 12)), 0, 23)
 	if not use_fixture:
@@ -1602,6 +1687,8 @@ func _on_stream_block_ready(payload: Dictionary) -> void:
 
 	for ck: Variant in affected_map.keys():
 		_chunk_cache.erase(ck)
+		if ck is Vector2i:
+			_chunk_cache_order.erase(ck as Vector2i)
 	_cache_mutex.unlock()
 
 	var existing_poi_ids: Dictionary = {}

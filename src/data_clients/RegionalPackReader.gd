@@ -8,6 +8,7 @@ const CHUNK_SIZE_M: float = 200.0
 const DEM_STEP_M: float = 6.25
 const LAT_M_PER_DEG: float = 111320.0
 const MAX_CACHED_SUPERBLOCKS: int = 12
+const MAP_VECTOR_CACHE_PATH: String = "user://adana_map_vectors_v2.json"
 
 var loaded: bool = false
 var pack_path: String = DEFAULT_PACK_PATH
@@ -412,6 +413,70 @@ func _world_pts_to_latlon(pts_enu: PackedVector2Array) -> PackedVector2Array:
 	return out
 
 
+static func _decimate_polyline(pts: PackedVector2Array) -> PackedVector2Array:
+	var n: int = pts.size()
+	if n <= 6:
+		return pts
+	var out: PackedVector2Array = PackedVector2Array()
+	var i: int = 0
+	while i < n:
+		out.append(pts[i])
+		i += 2
+	if (n - 1) % 2 != 0:
+		out.append(pts[n - 1])
+	return out
+
+
+static func _is_valid_polygon(pts: PackedVector2Array) -> bool:
+	var n: int = pts.size()
+	if n < 3:
+		return false
+	var min_x: float = pts[0].x
+	var max_x: float = pts[0].x
+	var min_y: float = pts[0].y
+	var max_y: float = pts[0].y
+	for i: int in range(1, n):
+		var p: Vector2 = pts[i]
+		if p.x < min_x:
+			min_x = p.x
+		elif p.x > max_x:
+			max_x = p.x
+		if p.y < min_y:
+			min_y = p.y
+		elif p.y > max_y:
+			max_y = p.y
+	var dx: float = max_x - min_x
+	var dy: float = max_y - min_y
+	return sqrt(dx * dx + dy * dy) >= 0.00018
+
+
+static func _pack_vec2_array(pts: PackedVector2Array) -> Array:
+	var out: Array = []
+	out.resize(pts.size())
+	for i: int in range(pts.size()):
+		var p: Vector2 = pts[i]
+		out[i] = [p.x, p.y]
+	return out
+
+
+static func _unpack_vec2_array(raw: Variant) -> PackedVector2Array:
+	var out: PackedVector2Array = PackedVector2Array()
+	if not (raw is Array):
+		return out
+	var arr: Array = raw as Array
+	out.resize(arr.size())
+	var idx: int = 0
+	for item: Variant in arr:
+		if item is Array:
+			var pair: Array = item as Array
+			if pair.size() >= 2:
+				out[idx] = Vector2(float(pair[0]), float(pair[1]))
+				idx += 1
+	if idx < out.size():
+		out.resize(idx)
+	return out
+
+
 func extract_offline_map_vectors() -> Dictionary:
 	## Extracts offline map vectors across all superblocks without evicting _superblock_cache.
 	## Each polyline/polygon point is stored as Vector2(lat, lon).
@@ -421,6 +486,43 @@ func extract_offline_map_vectors() -> Dictionary:
 	var parks: Array[PackedVector2Array] = []
 	if not loaded:
 		return {"roads": [], "water": water, "parks": parks, "districts": districts.duplicate()}
+
+	if FileAccess.file_exists(MAP_VECTOR_CACHE_PATH):
+		var rf: FileAccess = FileAccess.open(MAP_VECTOR_CACHE_PATH, FileAccess.READ)
+		if rf != null:
+			var raw_json: String = rf.get_as_text()
+			rf.close()
+			var parsed: Variant = JSON.parse_string(raw_json)
+			if typeof(parsed) == TYPE_DICTIONARY:
+				var pd: Dictionary = parsed as Dictionary
+				var raw_roads: Variant = pd.get("roads", [])
+				if raw_roads is Array and not (raw_roads as Array).is_empty():
+					var cached_roads: Array[Dictionary] = []
+					for rv: Variant in (raw_roads as Array):
+						if rv is Dictionary:
+							var rd: Dictionary = rv as Dictionary
+							cached_roads.append({
+								"pts": _unpack_vec2_array(rd.get("pts", [])),
+								"cls": str(rd.get("cls", "")),
+								"name": str(rd.get("name", "")),
+							})
+					var cached_water: Array[PackedVector2Array] = []
+					var raw_water: Variant = pd.get("water", [])
+					if raw_water is Array:
+						for wv: Variant in (raw_water as Array):
+							cached_water.append(_unpack_vec2_array(wv))
+					var cached_parks: Array[PackedVector2Array] = []
+					var raw_parks: Variant = pd.get("parks", [])
+					if raw_parks is Array:
+						for pv: Variant in (raw_parks as Array):
+							cached_parks.append(_unpack_vec2_array(pv))
+					var cached_districts: Variant = pd.get("districts", districts.duplicate())
+					return {
+						"roads": cached_roads,
+						"water": cached_water,
+						"parks": cached_parks,
+						"districts": cached_districts if cached_districts is Array else districts.duplicate(),
+					}
 
 	var major_classes: PackedStringArray = PackedStringArray(["motorway", "trunk", "primary", "secondary", "tertiary"])
 	var minor_classes: PackedStringArray = PackedStringArray(["residential", "unclassified", "living_street"])
@@ -454,8 +556,9 @@ func extract_offline_map_vectors() -> Dictionary:
 				var pts_enu: PackedVector2Array = _decode_vec2_list(rarr[6] as Array)
 				if pts_enu.size() < 2:
 					continue
+				var pts_ll: PackedVector2Array = _decimate_polyline(_world_pts_to_latlon(pts_enu))
 				var entry: Dictionary = {
-					"pts": _world_pts_to_latlon(pts_enu),
+					"pts": pts_ll,
 					"cls": cls_s,
 					"name": str(rarr[5]),
 				}
@@ -472,7 +575,9 @@ func extract_offline_map_vectors() -> Dictionary:
 					continue
 				var fp_wt: PackedVector2Array = _decode_vec2_list(wtarr[1] as Array)
 				if fp_wt.size() >= 3:
-					water.append(_world_pts_to_latlon(fp_wt))
+					var wt_ll: PackedVector2Array = _world_pts_to_latlon(fp_wt)
+					if _is_valid_polygon(wt_ll):
+						water.append(wt_ll)
 
 			for pkv: Variant in (cd.get("pk", []) as Array):
 				if not (pkv is Array):
@@ -482,23 +587,54 @@ func extract_offline_map_vectors() -> Dictionary:
 					continue
 				var fp_pk: PackedVector2Array = _decode_vec2_list(pkarr[1] as Array)
 				if fp_pk.size() >= 3:
-					parks.append(_world_pts_to_latlon(fp_pk))
+					var pk_ll: PackedVector2Array = _world_pts_to_latlon(fp_pk)
+					if _is_valid_polygon(pk_ll):
+						parks.append(pk_ll)
 
-	const MAX_ROADS: int = 4500
+	const MAX_MAJOR_ROADS: int = 5000
+	const MAX_MINOR_ROADS: int = 3500
 	var roads: Array[Dictionary] = []
-	if major_roads.size() + minor_roads.size() <= MAX_ROADS:
+	if major_roads.size() <= MAX_MAJOR_ROADS:
 		roads.append_array(major_roads)
-		roads.append_array(minor_roads)
-	elif major_roads.size() >= MAX_ROADS:
-		var step_maj: float = float(major_roads.size()) / float(MAX_ROADS)
-		for i: int in range(MAX_ROADS):
-			roads.append(major_roads[int(floor(float(i) * step_maj))])
 	else:
-		roads.append_array(major_roads)
-		var rem: int = MAX_ROADS - major_roads.size()
-		var step_min: float = float(minor_roads.size()) / float(rem)
-		for i: int in range(rem):
+		var step_maj: float = float(major_roads.size()) / float(MAX_MAJOR_ROADS)
+		for i: int in range(MAX_MAJOR_ROADS):
+			roads.append(major_roads[int(floor(float(i) * step_maj))])
+
+	if minor_roads.size() <= MAX_MINOR_ROADS:
+		roads.append_array(minor_roads)
+	else:
+		var step_min: float = float(minor_roads.size()) / float(MAX_MINOR_ROADS)
+		for i: int in range(MAX_MINOR_ROADS):
 			roads.append(minor_roads[int(floor(float(i) * step_min))])
+
+	var wf: FileAccess = FileAccess.open(MAP_VECTOR_CACHE_PATH, FileAccess.WRITE)
+	if wf != null:
+		var roads_ser: Array = []
+		roads_ser.resize(roads.size())
+		for i: int in range(roads.size()):
+			var r: Dictionary = roads[i]
+			roads_ser[i] = {
+				"pts": _pack_vec2_array(r["pts"] as PackedVector2Array),
+				"cls": r["cls"],
+				"name": r["name"],
+			}
+		var water_ser: Array = []
+		water_ser.resize(water.size())
+		for i: int in range(water.size()):
+			water_ser[i] = _pack_vec2_array(water[i])
+		var parks_ser: Array = []
+		parks_ser.resize(parks.size())
+		for i: int in range(parks.size()):
+			parks_ser[i] = _pack_vec2_array(parks[i])
+		var payload: Dictionary = {
+			"roads": roads_ser,
+			"water": water_ser,
+			"parks": parks_ser,
+			"districts": districts.duplicate(),
+		}
+		wf.store_string(JSON.stringify(payload))
+		wf.close()
 
 	return {
 		"roads": roads,

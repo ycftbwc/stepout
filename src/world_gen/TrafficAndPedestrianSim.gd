@@ -6,6 +6,8 @@ const MAX_PEDS: int = 14
 const CAR_SPEED_MPS: float = 9.5
 const PED_SPEED_MPS: float = 1.45
 const HAZARD_DIST_M: float = 7.5
+const MAX_NEAR_CAR_COLLIDERS: int = 4
+const NEAR_CAR_COLLIDER_DIST_SQ: float = 2500.0 # 50m radius
 
 const CAR_PALETTE: Array[Color] = [
 	Color(0.85, 0.85, 0.83, 1.0),
@@ -47,6 +49,8 @@ var _car_agents: Array[Dictionary] = []
 var _ped_agents: Array[Dictionary] = []
 var _heights_lookup: Callable = Callable()
 var _traffic_light_t: float = 0.0
+var _scratch_type_xforms: Dictionary = {}
+var _scratch_type_cols: Dictionary = {}
 
 
 func _ready() -> void:
@@ -434,11 +438,17 @@ func step(delta: float, player_pos: Vector3, parked_cars: Array[Vector3] = [], d
 	var ns_green: bool = fmod(_traffic_light_t, 18.0) < 9.0
 
 	var new_hazard_triggered: bool = false
-	var per_type_xforms: Dictionary = {}
-	var per_type_cols: Dictionary = {}
 	for vt_k: Variant in _type_mms.keys():
-		per_type_xforms[vt_k] = [] as Array[Transform3D]
-		per_type_cols[vt_k] = [] as Array[Color]
+		if not _scratch_type_xforms.has(vt_k):
+			_scratch_type_xforms[vt_k] = [] as Array[Transform3D]
+		else:
+			(_scratch_type_xforms[vt_k] as Array).clear()
+		if not _scratch_type_cols.has(vt_k):
+			_scratch_type_cols[vt_k] = [] as Array[Color]
+		else:
+			(_scratch_type_cols[vt_k] as Array).clear()
+
+	var enabled_colliders: int = 0
 
 	for i: int in range(_car_agents.size()):
 		var a: Dictionary = _car_agents[i]
@@ -530,22 +540,28 @@ func step(delta: float, player_pos: Vector3, parked_cars: Array[Vector3] = [], d
 		a["yaw"] = yaw
 		var vt: int = int(a.get("vtype", VehicleMeshFactory.VehicleType.SEDAN))
 		var xform := Transform3D(Basis(Vector3.UP, yaw), world_p)
-		(per_type_xforms[vt] as Array).append(xform)
-		(per_type_cols[vt] as Array).append(a.get("color", Color.WHITE) as Color)
+		(_scratch_type_xforms[vt] as Array).append(xform)
+		(_scratch_type_cols[vt] as Array).append(a.get("color", Color.WHITE) as Color)
 		if i < _car_bodies.size():
-			var dims: Vector3 = _vehicle_box_dims(vt)
-			_car_shapes[i].size = dims
-			_car_col_shapes[i].position = Vector3(0.0, dims.y * 0.5, 0.0)
-			_car_col_shapes[i].disabled = false
-			_car_bodies[i].transform = xform
+			var near_player: bool = world_p.distance_squared_to(player_pos) <= NEAR_CAR_COLLIDER_DIST_SQ
+			var near_driver: bool = driver_veh_pos.x < 1e8 and world_p.distance_squared_to(driver_veh_pos) <= NEAR_CAR_COLLIDER_DIST_SQ
+			if enabled_colliders < MAX_NEAR_CAR_COLLIDERS and (near_player or near_driver):
+				var dims: Vector3 = _vehicle_box_dims(vt)
+				_car_shapes[i].size = dims
+				_car_col_shapes[i].position = Vector3(0.0, dims.y * 0.5, 0.0)
+				_car_col_shapes[i].disabled = false
+				_car_bodies[i].transform = xform
+				enabled_colliders += 1
+			else:
+				_car_col_shapes[i].disabled = true
 
 	for k_unused: int in range(_car_agents.size(), _car_col_shapes.size()):
 		_car_col_shapes[k_unused].disabled = true
 
 	for vt_k: Variant in _type_mms.keys():
 		var mm: MultiMesh = _type_mms[vt_k] as MultiMesh
-		var xfs: Array = per_type_xforms[vt_k] as Array
-		var cols: Array = per_type_cols[vt_k] as Array
+		var xfs: Array = _scratch_type_xforms[vt_k] as Array
+		var cols: Array = _scratch_type_cols[vt_k] as Array
 		var cnt: int = mini(xfs.size(), mm.instance_count)
 		mm.visible_instance_count = cnt
 		for k: int in range(cnt):
@@ -584,7 +600,7 @@ func step(delta: float, player_pos: Vector3, parked_cars: Array[Vector3] = [], d
 			if _driver_veh_spd > 4.0 and driver_veh_pos.distance_squared_to(cur_pos) < 56.25:
 				if (cur_pos - driver_veh_pos).dot(_driver_veh_fwd) > 0.0:
 					spd_mult = 0.0
-			if spd_mult > 0.0:
+			if spd_mult > 0.0 and cur_pos.distance_squared_to(player_pos) <= 5625.0:
 				for c: Dictionary in _car_agents:
 					var c_spd: float = float(c.get("speed", 0.0))
 					if c_spd > 4.0:
@@ -709,6 +725,8 @@ func shutdown() -> void:
 	_car_bodies.clear()
 	_car_col_shapes.clear()
 	_car_shapes.clear()
+	_scratch_type_xforms.clear()
+	_scratch_type_cols.clear()
 
 
 static func _build_pedestrian_mesh() -> ArrayMesh:

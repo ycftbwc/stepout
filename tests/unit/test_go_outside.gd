@@ -247,3 +247,44 @@ func test_go_outside_live_location_context_taskopru_and_cukurova() -> void:
 		assert_float(absf(ctrl.current_lat_deg - lat)).is_less_equal(0.002)
 		assert_float(absf(ctrl.current_lon_deg - lon)).is_less_equal(0.002)
 		ctrl.free()
+
+
+func test_weather_presets_default_sunny_and_chunk_cache_cap() -> void:
+	var ctrl: GoOutsideController = GoOutsideController.new()
+	assert_str(ctrl.weather_mode).is_equal("sunny")
+	ctrl.configure_location(36.9914, 35.3308, 1718452800, true, false)
+	assert_float(float(ctrl.current_weather.get("rain_intensity", 1.0))).is_equal_approx(0.0, 0.001)
+
+	ctrl.set_weather_preset("rain")
+	assert_str(ctrl.weather_mode).is_equal("rain")
+	assert_float(float(ctrl.current_weather.get("rain_intensity", 0.0))).is_greater(0.5)
+
+	ctrl.set_weather_preset("fog")
+	assert_float(float(ctrl.current_weather.get("visibility_m", 10000.0))).is_less(500.0)
+
+	ctrl.set_weather_preset("overcast")
+	assert_float(float(ctrl.current_weather.get("cloud_cover", 0.0))).is_greater(0.7)
+
+	ctrl.set_weather_preset("sunny")
+	assert_float(float(ctrl.current_weather.get("cloud_cover", 1.0))).is_less(0.2)
+
+	ctrl.set_weather_preset("auto")
+	assert_str(ctrl.weather_mode).is_equal("auto")
+
+	# Populate > MAX_CHUNK_CACHE synthetic chunks and verify LRU eviction
+	for i: int in range(GoOutsideController.MAX_CHUNK_CACHE + 12):
+		ctrl.provide_chunk_data(Vector2i(1000 + i, 0))
+	assert_int(ctrl._chunk_cache.size()).is_less_equal(GoOutsideController.MAX_CHUNK_CACHE)
+
+	ctrl.shutdown()
+	ctrl.free()
+
+
+func test_go_outside_hud_weather_signal_and_zero_orphans() -> void:
+	var hud: GoOutsideHud = GoOutsideHud.new()
+	hud._ready()
+	assert_bool(hud.has_signal(&"weather_preset_requested")).is_true()
+	hud.set_weather_mode_ui("rain")
+	if hud._weather_select != null:
+		assert_int(hud._weather_select.selected).is_equal(3)
+	hud.free()
